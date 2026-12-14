@@ -501,9 +501,14 @@ export const stylePresetIdOf = args => planHead(args).stylePresetId;
  * sent to the host. plan.warnings lists the corrections made (and checkRecipeSource adds those that need the source
  * size); plan.stylePreset is what the preset wrote into the call (the readback's effective.stylePreset).
  */
-export function recipePlan(given, { stylePreset = null } = {}) {
+export function recipePlan(given, options) {
+  return resolveRecipe(given, options).plan;
+}
+
+/** The CLI also needs the plain arguments after style expansion, before host corrections. Apply the preset once. */
+export function resolveRecipe(given, { stylePreset = null } = {}) {
   const head = planHead(given);
-  if (head.canvas) return canvasPlan(given);
+  if (head.canvas) return { args: given, plan: canvasPlan(given) };
   const { mode, fields } = head, warnings = [];
   let args = given, applied = null;
   if (head.stylePresetId !== null) {
@@ -581,7 +586,7 @@ export function recipePlan(given, { stylePreset = null } = {}) {
     // Options a tool does not use are sent as the host defaults ('', happy, 0); colorize may have an empty prompt.
     plan.director = { tool, options: { defry, colorizePrompt: args.colorizePrompt ?? '', emotion: args.emotion ?? 'happy', emotionLevel } };
   }
-  return plan;
+  return { args, plan };
 }
 
 const canvasIdentifier = (value, label) => {

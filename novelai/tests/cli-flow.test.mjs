@@ -627,7 +627,7 @@ test('named batch: one receipt, one enqueue, compact originals and export-only r
   const receipt = JSON.parse(await readFile(prepared.out.receiptFile, 'utf8'));
   assert.deepEqual(receipt.items.map(item => item.name), ['雨', 'sun']);
   const enqueue = ['enqueue', '-f', 'ready.json', '--key', 'two-views'];
-  for (const options of [['--zip'], ['--out', 'out'], ['--out', 'out', '--wait', 'done', '--count', '2']])
+  for (const options of [['--zip'], ['--out', 'out'], ['-o', 'two.png', '--wait', 'done']])
     assert.equal((await h.nai([...enqueue, ...options])).code, EXIT.usage);
   assert.equal(h.jobs.length, 0);
   const args = [...enqueue, '--wait', 'done', '--out', 'views', '--zip', '--compact'];
@@ -733,7 +733,11 @@ test('generate: no key or names required, warnings are reported and do not pause
   assert.ok(key && notice.includes(`nai generate resume ${key}`));
   assert.deepEqual(preparationWarnings.map(w => [w.name, w.code]), [['01', 'size_adjusted'], ['02', 'size_adjusted']]);
   assert.deepEqual(JSON.parse(await readFile(saved.manifest)).results.map(r => r.file), ['01.png', '02.png']);
-  const resume = await h.nai(['generate', 'resume', key]);
+  await rm(saved.archive);
+  const resume = await h.nai(['generate', 'resume', key], { cwd: h.base });
+  assert.equal(resume.out.export.archive, saved.archive);
+  assert.equal(resume.out.export.directory, saved.directory);
+  assert.ok((await readFile(saved.archive)).length > 0);
   assert.equal(resume.out.reused, true);
   assert.equal(resume.out.batch.batchId, first.out.batch.batchId);
   assert.deepEqual(resume.out.preparationWarnings, preparationWarnings);
@@ -747,7 +751,7 @@ test('generate: the automatic key survives interruption before acceptance and an
   await writeFile(join(h.project, 'draft.json'), JSON.stringify({ ...batchDefaults(), scene: 'garden' }));
   let notice, atEnqueue;
   h.held.set('lookup_queue_request', () => { atEnqueue = notice; setImmediate(() => signals.emit('SIGINT')); });
-  const stop = await h.nai(['generate', '-f', 'draft.json'], { signals, stderr: text => { notice = text; } });
+  const stop = await h.nai(['generate', '-f', 'draft.json', '-o', 'garden.png'], { signals, stderr: text => { notice = text; } });
   h.held.clear();
   assert.equal(stop.code, EXIT.interrupted, stop.text);
   assert.ok(stop.out.key && atEnqueue.includes(stop.out.key));
@@ -756,7 +760,9 @@ test('generate: the automatic key survives interruption before acceptance and an
   const failed = await h.nai([...args, '--out', 'draft.json']);
   assert.equal(failed.code, EXIT.output, failed.text);
   assert.equal(failed.out.key, stop.out.key);
-  const done = await h.nai([...args, '--out', 'retry']);
+  const done = await h.nai(args, { cwd: h.base });
+  assert.equal(done.out.export.file, join(h.project, 'garden.png'));
+  assert.deepEqual(await readFile(done.out.export.file), PNG);
   assert.equal(done.code, EXIT.ok, done.text);
   assert.equal(done.out.export.exported, 1);
   assert.equal(done.out.enqueue.batchId, failed.out.result.enqueue.batchId);
@@ -791,5 +797,59 @@ test('generate: an empty draft style still uses the default; a frozen retry need
   const replay = await h.nai(args);
   assert.equal(replay.out.styles[0].revision, 2);
   assert.equal(reads, 1);
+  assert.equal(h.jobs.length, 1);
+});
+
+test('generate -o: one original only, or --count draws from one frozen recipe to a ZIP without a side folder', async t => {
+  const h = await host(t), file = join(h.project, 'one.json');
+  await writeFile(file, JSON.stringify({ ...batchDefaults(), scene: 'shore', characters: ['a sailor', 'a bird'] }));
+  const args = ['generate', '-f', 'one.json'];
+  for (const opts of [['--count', '2', '-o', 'one.png'], ['-o', 'one.png', '--zip'], ['--count', '201']])
+    assert.equal((await h.nai([...args, ...opts])).code, EXIT.usage);
+  assert.equal(h.calls.length, 0, 'no recipes prepared on a conflicting target');
+  const one = await h.nai([...args, '-o', 'art/one.png']);
+  assert.equal(one.code, EXIT.ok, one.text);
+  assert.deepEqual(await readdir(join(h.project, 'art')), ['one.png']);
+  assert.deepEqual(await readFile(one.out.export.file), PNG);
+  const draws = await h.nai([...args, '--count', '4', '-o', 'art/picks.zip']);
+  assert.equal(draws.code, EXIT.ok, draws.text);
+  assert.equal(draws.out.batch.count, 4);
+  assert.equal(draws.out.export.exported, 4);
+  assert.deepEqual((await readdir(join(h.project, 'art'))).sort(), ['one.png', 'picks.zip']);
+  assert.ok((await readFile(draws.out.export.archive)).includes('picks/image-04.png'));
+  assert.equal(h.methods().filter(m => m === 'put_queue_recipe').length, 2, 'one preparation per draft, not per draw');
+  assert.equal((await h.nai([...args, '--key', draws.out.key, '--count', '3'])).out.error.code, 'run_key_conflict');
+  await rm(draws.out.export.archive);
+  await rm(file);
+  const same = await h.nai(['generate', 'resume', draws.out.key], { cwd: h.base });
+  assert.equal(same.out.export.archive, draws.out.export.archive);
+  assert.equal(same.out.export.exported, 4);
+  const folder = await h.nai(['generate', 'resume', draws.out.key, '-o', 'again/']);
+  const manifest = JSON.parse(await readFile(folder.out.export.manifest));
+  assert.deepEqual(manifest.results.map(r => [r.file, r.actualSeed]), [1, 2, 3, 4].map(i => [`image-0${i}.png`, 41 + i]));
+  await mkdir(join(h.project, 'existing.png'));
+  const existing = await h.nai(['generate', 'resume', draws.out.key, '-o', 'existing.png']);
+  assert.equal(existing.out.export.directory, join(h.project, 'existing.png'));
+  assert.equal(h.jobs.length, 2);
+});
+
+test('different counts: resolve → batch prepare → enqueue → queue export keeps queue order and draw names', async t => {
+  const h = await host(t);
+  const draft = { defaults: { ...batchDefaults(), count: 3 }, items: [{ name: '雨', scene: 'rain' }, { name: 'snow', scene: 'snow', count: 2 }] };
+  await writeFile(join(h.project, 'draft.json'), JSON.stringify(draft));
+  const summary = await h.nai(['resolve', '-f', 'draft.json', '-o', 'plan.json']);
+  assert.equal(summary.out.images, 5);
+  assert.equal(h.calls.length, 0);
+  const prepared = await h.nai(['batch', 'prepare', '-f', 'plan.json', '-o', 'prepared.json']);
+  assert.equal(prepared.out.ready, 2, prepared.text);
+  const saved = await h.nai(['enqueue', '-f', 'prepared.json', '--key', 'mixed-draws', '--wait', 'done', '-o', 'first']);
+  assert.equal(saved.code, EXIT.ok, saved.text);
+  assert.equal(saved.out.export.exported, 5);
+  const retry = await h.nai(['queue', 'export', saved.out.batch.batchId, '-f', 'prepared.json', '-o', 'last']);
+  assert.equal(retry.code, EXIT.ok, retry.text);
+  for (const out of [saved.out, retry.out]) {
+    const { results } = JSON.parse(await readFile(out.export.manifest));
+    assert.deepEqual(results.map(r => r.file), ['雨-01.png', '雨-02.png', '雨-03.png', 'snow-01.png', 'snow-02.png']);
+  }
   assert.equal(h.jobs.length, 1);
 });

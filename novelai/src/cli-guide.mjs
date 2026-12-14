@@ -50,16 +50,18 @@ Outputs replace existing files and create missing folders. View them with your i
 
 ## Generate in one command
 
-- \`nai generate -f draft.json --out ./images --zip\` freezes, queues, waits and exports originals, manifest and ZIP.
-  For one image: \`nai generate --scene 'harbor at dawn' --width 1152 --height 896 --out ./dawn\`.
+- \`nai generate -f draft.json -o portrait.png\` freezes, queues, waits and saves one original (no conversion).
+  \`-o collection.zip\` saves just a ZIP with originals and manifest; \`-o images/\` writes a folder; add \`--zip\` for both.
+- \`nai generate -f draft.json --count 4 -o picks.zip\` draws four per recipe, overriding item or defaults \`count\`.
+  Max 200 images total. Upscale and Director take one per recipe.
 - \`nai style list\` and \`nai style default set <name-or-id>\` select a preset once. It can supply style and sampling,
   never size. A draft can be a single recipe, an array or \`{"defaults":{"width":896,"height":1152},"items":[{"scene":"rain"},{"scene":"sun"}]}\`.
   Mode defaults to t2i, seed to random. \`name\` is optional (01, 02, …). \`scene\` = positivePrompt; \`character\` = one
-  unpositioned box. The default applies to drafts even with a stylePrompt; a complete raw recipe stays as written.
+  unpositioned box. \`"characters":["a sailor","a merchant"]\` also accepts objects. The default applies to drafts even with a stylePrompt; a complete raw recipe stays as written.
 - Optional: \`--style <name-or-id>\`, \`--no-style\`, \`--character <prompt>\`, \`--negative-remove <tag>\` (repeatable),
   \`--allow-text\`. \`nai resolve -f draft.json [-o expanded.json]\` checks and expands a draft without generating.
-- Each keyless generate starts a NEW run. Recover with \`nai generate resume <key> --out ./images --zip\`, not another
-  keyless generate. The key appears on stderr before enqueue and as \`key\` in the result. For scripted retries pass
+- Each keyless generate starts a NEW run. Recover with \`nai generate resume <key>\` to the same destination, or pass
+  \`-o\` to change it. The key appears on stderr before enqueue and as \`key\` in the result. For scripted retries pass
   \`--key <key>\` from the start. Check \`batch.status\`, \`export.exported\` and any \`preparationWarnings\` (no extra step).
 
 ## Recipes as files
@@ -89,7 +91,7 @@ From the live canvas: \`nai workspace read\` gives workspaceId and revision, the
 ## Named batches
 
 - \`nai batch prepare -f plan.json -o prepared.json\`: \`{defaults, items:[{name?, …recipe fields}]}\`. Each unique name is a
-  local file stem; items replace top-level defaults, arrays included. One mode, one image per item. Prepares 4 at a
+  local file stem; items replace top-level defaults, arrays included. One mode, optional \`count\` per item. Prepares 4 at a
   time (\`--jobs 1–8\`); no generation. Only proceed on success, after checking warnings.
 - \`nai enqueue -f prepared.json --key <key> --wait done --out ./images --zip --compact\` exports originals and a
   manifest, plus \`./images.zip\`. If waiting or export did not finish, use \`nai queue export <batchId> -f prepared.json
@@ -131,12 +133,12 @@ nai study import|list|read|image|original|update
 nai asset list|read|recipe|image|export|censor|collections
 nai style list|show|create|update|export|default
 nai resolve -f <draft.json> [-o <plan.json>]
-nai generate -f <draft.json> [--key <key>] [--out <dir> --zip]
-nai generate resume <key> [--out <dir> --zip]
+nai generate -f <draft.json> [--count n] [--key <key>] [-o <target> [--zip]]
+nai generate resume <key> [-o <target> [--zip]]
 nai prepare -f <recipe.json> | --canvas <workspaceId> --expected-revision <n>
 nai batch prepare -f <plan.json> -o <prepared.json> [--jobs n]
-nai enqueue --key <key> -f <prepared.json>… [--wait done|next] [--out <dir> --zip] [--compact]
-nai queue export <batchId> --out <dir> [-f <prepared.json>] [--zip] [--wait done]
+nai enqueue --key <key> -f <prepared.json>… [--wait done|next] [-o <target> [--zip]] [--compact]
+nai queue export <batchId> -o <target> [-f <prepared.json>] [--zip] [--wait done]
 nai queue list | read <batchId> [--wait done|next] | result <batchId> [--item i]
 nai workspace read (ws)
 \`\`\`

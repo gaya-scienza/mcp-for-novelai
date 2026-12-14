@@ -2,7 +2,7 @@
 // prompts or paths, and a ZIP of exactly this export's files. Run alone with:
 //   node --test --import ./tests/isolate-data-dir.mjs tests/cli-export.test.mjs
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -136,4 +136,51 @@ test('an empty partial batch still writes a manifest', async () => {
   const out = await exportBatch({ batchId: 'b5', status: 'partial', items: [{ itemIndex: 0, status: 'unknown' }] }, { directory, zip: true, fetchImage: fetchFrom() });
   assert.equal(out.exported, 0);
   assert.deepEqual(zipEntries(await readFile(out.archive)).map(entry => entry.name), ['out/manifest.json']);
+});
+
+const gif = { mimeType: 'image/gif', data: Buffer.from('GIF89a-raw').toString('base64') };
+
+test('file: the one original as is, no manifest or folder; never a dropped image or a transcode', async () => {
+  const root = path.dirname(await folder());
+  const file = path.join(root, 'deep', 'one.gif');
+  const out = await exportBatch({ batchId: 'f1', status: 'succeeded', results: [{ itemIndex: 0 }] }, { file, fetchImage: async () => gif });
+  assert.deepEqual(out, { file, exported: 1, errors: [] });
+  assert.equal(await readFile(file, 'utf8'), 'GIF89a-raw');
+  assert.deepEqual(await readdir(path.join(root, 'deep')), ['one.gif']);
+  let fetched = 0;
+  const count = async () => { fetched++; return gif; };
+  await assert.rejects(exportBatch({ results: [{ itemIndex: 0 }, { itemIndex: 1 }] }, { file: path.join(root, 'two.gif'), fetchImage: count }), { code: 'output_unavailable' });
+  await assert.rejects(exportBatch({ results: [] }, { file: path.join(root, 'none.gif'), fetchImage: count }), { code: 'output_unavailable' });
+  assert.equal(fetched, 0);
+  const original = await exportBatch({ results: [{ itemIndex: 0 }] }, { file: path.join(root, 'original.png'), fetchImage: async () => gif });
+  assert.equal(original.file, path.join(root, 'original.gif'));
+  const jpeg = path.join(root, 'photo.JPEG');
+  await exportBatch({ results: [{ itemIndex: 0 }] }, { file: jpeg, fetchImage: async () => ({ mimeType: 'image/jpeg', data: 'AA==' }) });
+  assert.deepEqual((await readdir(root)).sort(), ['deep', 'original.gif', 'photo.JPEG']);
+});
+
+test('archive: only the ZIP (manifest and originals under its stem), nothing staged left behind', async () => {
+  const root = path.dirname(await folder());
+  const archive = path.join(root, 'new', 'set.zip');
+  const out = await exportBatch({ batchId: 'a1', status: 'partial', results: [{ itemIndex: 0 }, { itemIndex: 1 }] },
+    { archive, names: ['cover'], fetchImage: fetchFrom({ '1:0': () => { throw Object.assign(new Error('gone'), { code: 'not_found' }); } }) });
+  assert.deepEqual(out, { archive, exported: 1, errors: [{ itemIndex: 1, index: 0, code: 'not_found', message: 'gone' }] });
+  assert.deepEqual(zipEntries(await readFile(archive)).map(entry => entry.name), ['set/cover.png', 'set/manifest.json']);
+  assert.deepEqual(await readdir(path.join(root, 'new')), ['set.zip']);
+});
+
+test('archive: an abort or a write failure leaves no archive and no staging', async () => {
+  const root = path.dirname(await folder());
+  const controller = new AbortController();
+  const archive = path.join(root, 'stop.zip');
+  await assert.rejects(exportBatch({ results: [{ itemIndex: 0 }] }, { archive, signal: controller.signal,
+    fetchImage: async () => { controller.abort(new Error('stop')); return png(0); } }), /stop/);
+  assert.deepEqual(await readdir(root), []);
+  const taken = path.join(root, 'taken.zip');
+  await mkdir(path.join(taken, 'inside'), { recursive: true });
+  await assert.rejects(exportBatch({ results: [{ itemIndex: 0 }] }, { archive: taken, fetchImage: fetchFrom() }), { code: 'output_unavailable' });
+  assert.deepEqual(await readdir(root), ['taken.zip']);
+  await assert.rejects(exportBatch({ results: [] }, { archive: path.join(root, 'x.tar'), fetchImage: fetchFrom() }), { code: 'output_unavailable' });
+  await assert.rejects(exportBatch({ results: [] }, { archive, file: path.join(root, 'a.png'), fetchImage: fetchFrom() }), TypeError);
+  assert.deepEqual(await readdir(root), ['taken.zip']);
 });

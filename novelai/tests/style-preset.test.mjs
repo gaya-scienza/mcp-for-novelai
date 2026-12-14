@@ -54,6 +54,11 @@ test('top-level parts: a comma inside a weighted group, braces, brackets or pare
     assert.equal(topLevelPromptParts(text).join(','), text, text);
   assert.deepEqual(topLevelPromptParts('a, 1.2::b, c::, {d, e}, f').map(piece => piece.trim()), ['a', '1.2::b, c::', '{d, e}', 'f']);
   assert.deepEqual(topLevelPromptParts('a::b, c').map(piece => piece.trim()), ['a::b', 'c'], 'no number before "::": no group');
+  // A weighted group inside a weighted group: the outer one ends at its own "::"; a number inside a tag closes, not opens.
+  assert.deepEqual(topLevelPromptParts('2::a, 1.5::b::, c, {d, e}::, f, 1.2::year 2020::, g').map(piece => piece.trim()), ['2::a, 1.5::b::, c, {d, e}::', 'f', '1.2::year 2020::', 'g']);
+  assert.deepEqual(topLevelPromptParts('1.2::artist:1000::, h').map(piece => piece.trim()), ['1.2::artist:1000::', 'h']);
+  assert.deepEqual(topLevelPromptParts('{x, 1.2::y, z::}, 0.5::-1::p::, q::, r').map(piece => piece.trim()), ['{x, 1.2::y, z::}', '0.5::-1::p::, q::', 'r']);
+  assert.equal(topLevelPromptParts('2::a, 1.5::b::, c').length, 1, 'an unclosed outer group runs to the end');
   // A run is found whole and at comma boundaries, anywhere in the text.
   assert.equal(containsPromptRun('1girl, flat color, ink, smile', 'flat color,ink'), true);
   assert.equal(containsPromptRun('1girl, flat colors, ink', 'flat color, ink'), false);
@@ -87,6 +92,9 @@ test('the three text-suppression and character parts: textStylePrompt, character
   assert.equal(removed.args.negativePrompt, '3d, {photo, text}, 1.3::text, logo::, lowres, speech bubble, photo, text');
   assert.deepEqual(removed.applied.negative, { style: 'applied', text: 'applied', yours: 'appended', removed: ['photo', 'text'], notFound: ['logo', 'low'] });
   assert.equal('negativeRemove' in removed.args, false);
+  // A tag inside a nested weighted group is not top-level: only the plain one is taken out, the group is written as it was.
+  const nested = applyStylePreset({ ...call, negativeRemove: ['c', 'b'] }, item({ prompt: 'ink', negativePrompt: '2::a, 1.5::b::, c, d::, c, {1.2::c::}' }));
+  assert.deepEqual([nested.args.negativePrompt, nested.applied.negative.removed, nested.applied.negative.notFound], ['2::a, 1.5::b::, c, d::, {1.2::c::}', ['c'], ['b']]);
   // Everything of a part removed says so; a preset without these fields reads back as before.
   const all = applyStylePreset({ ...call, negativeRemove: ['text', 'speech bubble'] }, item({ prompt: 'ink', textNegativePrompt: 'text, speech bubble' }));
   assert.deepEqual([all.args.negativePrompt, all.applied.negative], ['', { style: 'none', text: 'removed', removed: ['text', 'speech bubble'] }]);
@@ -137,7 +145,7 @@ test('parity: the window writes a preset as this server does (client src/style-p
     assert.equal(client.stylePresetStyleText(payload), stylePresetStyleText(payload), label);
   }
   // The character style before the first character: the same prompt from the window and the server.
-  for (const prompt of ['1girl, red hair', '1girl, flat color, thick outline', ' , 1girl', '1.2::flat color, thick outline::, 1girl', 'flat color']) {
+  for (const prompt of ['1girl, red hair', '1girl, flat color, thick outline', ' , 1girl', '1.2::flat color, thick outline::, 1girl', 'flat color', '2::1girl, 1.5::flat color::, thick outline::, x', ' , ']) {
     const server = applyStylePreset({ ...call, characters: [{ prompt, useCoords: false }] }, item(presets[0]));
     assert.equal(client.characterStylePrefixed(prompt, presets[0].characterStylePrompt), server.args.characters[0].prompt, prompt);
   }

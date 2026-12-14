@@ -101,7 +101,7 @@ async function run(argv, io, write, print, setPretty) {
       const extra = { ...(enqueue && { enqueue }), ...(progress.key && { key: progress.key }) };
       if (controller.signal.aborted) {
         const message = progress.key
-          ? 'Interrupted. Continue with nai generate resume <key> and the same export options. A new key starts another run.'
+          ? 'Interrupted. Continue with nai generate resume <key>. A new key starts another run.'
           : progress.stage === 'enqueued' ? INTERRUPTED.waiting(enqueue?.batchId) : progress.stage === 'enqueue' ? INTERRUPTED.enqueue : INTERRUPTED.other;
         print(failureOutput('interrupted', message, extra));
         return stopped === 'SIGTERM' ? EXIT.terminated : EXIT.interrupted;

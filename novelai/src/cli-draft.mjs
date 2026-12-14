@@ -2,8 +2,7 @@
 import { CliUsageError } from './cli-spec.mjs';
 import { batchItems } from './cli-batch.mjs';
 import { readJsonFile } from './cli-files.mjs';
-import { MEDIUM_FILLED, MODE_FIELDS, recipePlan } from './recipe-queue.mjs';
-import { applyStylePreset } from './style-preset.mjs';
+import { MEDIUM_FILLED, MODE_FIELDS, resolveRecipe } from './recipe-queue.mjs';
 import { BridgeError } from './bridge-client.mjs';
 
 const usage = message => { throw new CliUsageError(message); };
@@ -21,7 +20,7 @@ export async function readDraft(ctx) {
   for (const field of ['width', 'height', 'seed']) if (o[field] !== undefined) overrides[field] = o[field];
   if (o['allow-text']) overrides.allowText = true;
   if (o['negative-remove']) overrides.negativeRemove = o['negative-remove'];
-  return { input, overrides, ...(o.style !== undefined && { style: o.style }), ...(o['no-style'] && { noStyle: true }) };
+  return { input, overrides, ...(o.count !== undefined && { count: o.count }), ...(o.style !== undefined && { style: o.style }), ...(o['no-style'] && { noStyle: true }) };
 }
 
 function namedPlan(input) {
@@ -35,9 +34,11 @@ function namedPlan(input) {
  * A complete raw recipe (a history recipe, an expanded plan): no scene/character shorthand and every field its mode
  * requires written out, stylePrompt and negativePrompt included. The CLI default style is not laid over it again.
  */
-const rawRecipe = (raw, args) => raw.scene === undefined && raw.character === undefined
+const rawRecipe = (raw, args) => raw.scene === undefined && raw.character === undefined && !textCharacters(raw.characters)
   && args.allowText === undefined && args.applyCharacterStyle === undefined && args.negativeRemove === undefined
   && MODE_FIELDS[args.mode]?.required?.every(key => Object.hasOwn(args, key) || (args.effort === 'medium' && MEDIUM_FILLED.includes(key)));
+
+const textCharacters = characters => Array.isArray(characters) && characters.some(item => typeof item === 'string');
 
 /** Shorthands may replace whole defaults, never silently discard a field supplied alongside them. */
 function shorthand({ scene, character, ...fields }) {
@@ -48,15 +49,19 @@ function shorthand({ scene, character, ...fields }) {
   if (character !== undefined) {
     if (fields.characters !== undefined) usage('Use character or characters, not both.');
     fields.characters = [{ prompt: character, useCoords: false }];
+  } else if (textCharacters(fields.characters)) {
+    // A plain description is a character without a position; written objects stay as they are.
+    fields.characters = fields.characters.map(item => typeof item === 'string' ? { prompt: item, useCoords: false } : item);
   }
   return fields;
 }
 
-export async function expandDraft({ input, overrides, style, noStyle }, lookup) {
+/** Expands to {items:[{name, count?, …recipe}], styles, warnings}; `count` (--count) replaces every item's count. */
+export async function expandDraft({ input, overrides, style, noStyle, count }, lookup) {
   const plan = namedPlan(input);
   if (plan.defaults !== undefined && !record(plan.defaults)) usage('defaults must be an object.');
   const defaults = { mode: 't2i', ...plan.defaults };
-  const { mode, recipes, names } = batchItems({ ...plan, defaults });
+  const { mode, recipes, names, counts } = batchItems({ ...plan, defaults }, { count });
   const postprocess = mode === 'upscale' || mode === 'director';
   const cache = new Map(), styles = new Map(), items = [], warnings = [];
   for (const [index, raw] of recipes.entries()) {
@@ -85,9 +90,9 @@ export async function expandDraft({ input, overrides, style, noStyle }, lookup) 
     }
     try {
       // Use the same per-mode checks and preset semantics as prepare_recipe, without writing any host recipes here.
-      const checked = recipePlan(args, { stylePreset: preset });
-      for (const warning of checked.warnings) warnings.push({ name, ...warning });
-      items.push({ name, ...(preset ? applyStylePreset(args, preset).args : args) });
+      const { plan, args: expanded } = resolveRecipe(args, { stylePreset: preset });
+      for (const warning of plan.warnings) warnings.push({ name, ...warning });
+      items.push({ name, ...(counts[index] !== undefined && { count: counts[index] }), ...expanded });
     } catch (error) {
       if (!(error instanceof BridgeError)) throw error;
       const hint = !preset && !noStyle && error.details?.fields?.includes('model') ? ' Select a style with --style <name> or nai style default set <name>.' : '';

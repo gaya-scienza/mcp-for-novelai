@@ -16,9 +16,14 @@
  * - negativeRemove: exact top-level tags taken out of the preset's negative texts; the call's own negativePrompt stays.
  * - Sampling settings: a setting the preset recommends is used where the call has none; the call's own value wins.
  *
- * Pure functions; the one host read is readStylePreset (asset_library read, the method recipe sources already use).
+ * The text rules (comma parts, artists, the character prefix) are client/shared/prompt/style-preset-text.mjs, shared
+ * with the window. Pure functions; the one host read is readStylePreset (asset_library read, the method recipe sources already use).
  */
 import { BridgeError } from './bridge-client.mjs';
+import { artistPromptText, characterStylePrefixed, containsPromptRun, joinPromptParts, promptPart as part, promptTags, stylePresetStyleText, topLevelPromptParts, writableArtists } from '../client/shared/prompt/style-preset-text.mjs';
+
+// The prompt text rules, one source with the window.
+export { artistPromptText, containsPromptRun, joinPromptParts, stylePresetStyleText, topLevelPromptParts };
 
 /** The sampling settings a style preset may recommend (contracts StylePresetParamsSchema). */
 export const STYLE_PRESET_PARAM_FIELDS = Object.freeze(['model', 'steps', 'cfgScale', 'cfgRescale', 'sampler', 'noiseSchedule', 'ucPreset', 'qualityPreset']);
@@ -27,53 +32,6 @@ export const STYLE_PRESET_TEXT_FIELDS = Object.freeze(['stylePrompt', 'negativeP
 const NOTES_MAX = 600;
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-/** A part of a prompt without the blanks and commas around it ('' when nothing is left). */
-const part = value => typeof value === 'string' ? value.replace(/^[\s,]+|[\s,]+$/g, '') : '';
-/** Prompt parts joined with ", ", empty ones left out. */
-export const joinPromptParts = (...parts) => parts.map(part).filter(Boolean).join(', ');
-
-/** The artists of a preset that can be written: a name and a finite weight. */
-const artistsOf = payload => (Array.isArray(payload?.artists) ? payload.artists : []).filter(artist => record(artist) && typeof artist.name === 'string' && part(artist.name) && Number.isFinite(artist.weight));
-/** One artist as prompt text: the name at weight 1, else weight::name:: (the weight with at most four decimals). */
-export function artistPromptText(artist) {
-  const name = part(artist.name), weight = Number(artist.weight.toFixed(4));
-  return weight === 1 ? name : `${weight}::${name}::`;
-}
-/** The style text of a preset: its enabled artists, then its prompt. */
-export const stylePresetStyleText = payload => joinPromptParts(...artistsOf(payload).filter(artist => artist.enabled === true).map(artistPromptText), payload?.prompt);
-
-/**
- * A prompt split at its top-level commas, each part as written (blanks included, so joining the parts with "," gives
- * the text back). A comma inside braces, brackets, parentheses or a weighted group (weight::…::) does not split.
- */
-export function topLevelPromptParts(text) {
-  const parts = [];
-  let start = 0, depth = 0, group = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === ':' && text[i + 1] === ':') {
-      // A number right before "::" opens a weighted group; the next "::" closes it.
-      if (group) group = false;
-      else if (/(?:^|[\s,{[(])-?(?:\d+\.?\d*|\.\d+)$/.test(text.slice(start, i))) group = true;
-      i++;
-      continue;
-    }
-    if (group) continue;
-    if (c === '{' || c === '[' || c === '(') depth++;
-    else if (c === '}' || c === ']' || c === ')') depth = Math.max(0, depth - 1);
-    else if (c === ',' && depth === 0) { parts.push(text.slice(start, i)); start = i + 1; }
-  }
-  parts.push(text.slice(start));
-  return parts;
-}
-const tagsOf = text => topLevelPromptParts(text).map(piece => piece.trim()).filter(Boolean);
-/** Whether `text` holds every top-level tag of `run`, in its order and next to each other (compared at comma boundaries). */
-export function containsPromptRun(text, run) {
-  const hay = tagsOf(text), needle = tagsOf(run);
-  if (!needle.length) return true;
-  for (let i = 0; i + needle.length <= hay.length; i++) if (needle.every((tag, j) => hay[i + j] === tag)) return true;
-  return false;
-}
 /** `text` without the top-level tags in `remove` (exact, after trimming); every other part stays as written. */
 function withoutTags(text, remove, removed) {
   if (typeof text !== 'string' || !remove.size) return text;
@@ -100,7 +58,7 @@ function withoutTags(text, remove, removed) {
  */
 export function applyStylePreset(args, item) {
   const payload = item.payload, allowText = args.allowText === true;
-  const artists = artistsOf(payload), enabled = artists.filter(artist => artist.enabled === true);
+  const artists = writableArtists(payload), enabled = artists.filter(artist => artist.enabled === true);
   const textStyle = part(payload.textStylePrompt);
   const stylePrompt = joinPromptParts(...enabled.map(artistPromptText), payload.prompt, allowText ? '' : textStyle, args.stylePrompt);
   const remove = new Set((Array.isArray(args.negativeRemove) ? args.negativeRemove : []).map(tag => typeof tag === 'string' ? tag.trim() : '').filter(Boolean)), removed = new Set();
@@ -117,16 +75,16 @@ export function applyStylePreset(args, item) {
     else params[field] = recommended[field];
   }
   // The character style: before the first character's prompt, if there is one that does not hold it yet.
-  const characterStyle = tagsOf(part(payload.characterStylePrompt)).join(', '), characters = {};
+  const characterStyle = promptTags(part(payload.characterStylePrompt)).join(', '), characters = {};
   let characterStatus = null;
   if (characterStyle) {
     const first = Array.isArray(args.characters) ? args.characters[0] : undefined;
     if (args.applyCharacterStyle === false) characterStatus = 'off';
     else if (!record(first) || typeof first.prompt !== 'string' || !/\S/.test(first.prompt)) characterStatus = 'no_character';
-    else if (containsPromptRun(first.prompt, characterStyle)) characterStatus = 'present';
     else {
-      characterStatus = 'prefixed';
-      characters.characters = [{ ...first, prompt: `${characterStyle}, ${first.prompt.replace(/^[\s,]+/, '')}` }, ...args.characters.slice(1)];
+      const prompt = characterStylePrefixed(first.prompt, characterStyle);
+      characterStatus = prompt === first.prompt ? 'present' : 'prefixed';
+      if (prompt !== first.prompt) characters.characters = [{ ...first, prompt }, ...args.characters.slice(1)];
     }
   }
   const { stylePresetId: _id, allowText: _allowText, applyCharacterStyle: _character, negativeRemove: _remove, ...rest } = args;

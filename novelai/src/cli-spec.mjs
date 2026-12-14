@@ -50,7 +50,7 @@ const force = { type: 'flag', help: 'Accepted for compatibility: outputs are alw
 const revision = { type: 'int', alias: 'r', value: '<n>', help: 'Exact revision (default: the current one).' };
 const offset = { type: 'int', value: '<n>', help: 'Rows to skip.' };
 const compact = { type: 'flag', help: 'Omit image paths and seeds from stdout; keep status, warnings and failures.' };
-const batchOut = { type: 'string', value: '<folder>', help: 'Export originals and manifest.json to this directory after the batch ends.' };
+const batchOut = { type: 'string', alias: 'o', value: '<file|folder>', help: 'One original (.png etc.), a .zip only, or a directory of originals and manifest.json.' };
 const zip = { type: 'flag', help: 'Also write <folder>.zip beside --out, containing the originals and manifest.' };
 const waitOptions = {
   wait: { type: 'enum', values: WAIT, value: 'done|next', help: 'Wait in this call: until the batch ended (done) or saved a new image (next).' },
@@ -62,6 +62,7 @@ const draftOptions = {
   style: { type: 'string', value: '<name|id>', help: 'Exact style preset. Otherwise use the configured default if any.' },
   'no-style': { type: 'flag', help: 'Do not apply the CLI default to this draft.' },
   scene: { type: 'string', value: '<prompt>', help: 'One scene instead of -f.' },
+  count: { type: 'int', value: '<n>', help: 'Draw n images per recipe, overriding count in the draft.' },
   character: { type: 'string', value: '<prompt>', help: 'One character with --scene.' },
   width: { type: 'int', value: '<px>' }, height: { type: 'int', value: '<px>' }, seed: { type: 'seed', value: '<n|null>' },
   'allow-text': { type: 'flag', help: 'Skip both parts of a preset that suppress writing.' },
@@ -151,7 +152,7 @@ export const COMMANDS = Object.freeze([
     options: { ...draftOptions, key: { type: 'string', value: '<key>', help: 'Reuse a key to retry. Omit for a new run; its key is returned in the JSON.' },
       ...generationOptions, ...deliveryOptions },
     notes: 'For t2i supply width and height. Omit item names to number them. Retry with nai generate resume <key>, not a new run.' },
-  { path: ['generate', 'resume'], positionals: [{ name: 'key', required: true }], summary: 'Continue a saved run. May GENERATE if not yet queued.', tools: 'enqueue_recipes, read_queue, get_queue_result', options: deliveryOptions },
+  { path: ['generate', 'resume'], positionals: [{ name: 'key', required: true }], summary: 'Continue a run to its original output or change it with -o. May GENERATE if not queued.', tools: 'enqueue_recipes, read_queue, get_queue_result', options: deliveryOptions },
   { path: ['prepare'], summary: 'Freeze a recipe (prepare_recipe) from a local JSON file, or from the live canvas.', tools: 'prepare_recipe',
     options: { file: { type: 'string', alias: 'f', value: '<recipe.json>', help: 'The recipe object (- for stdin).' }, output: { type: 'string', alias: 'o', value: '<prepared.json>', help: 'Write {recipeId, recipeRevision, inputHash, mode} here for nai enqueue -f (folders are created; never the -f file).' },
       preview: { type: 'flag', help: 'Dry run: check and build without saving (inpaint: saves the mask preview image).' }, seed: { type: 'seed', value: '<n|null>', help: 'Override seed (null: random at enqueue).' },
@@ -164,7 +165,7 @@ export const COMMANDS = Object.freeze([
     options: { file: { type: 'string', alias: 'f', required: true, value: '<plan.json>', help: '{defaults?, items:[{name?, ...recipe}]} (- for stdin). Each item overrides top-level defaults.' },
       output: { type: 'string', alias: 'o', required: true, value: '<prepared.json>', help: 'Write a single named receipt file for nai enqueue -f.' },
       jobs: { type: 'int', value: '<n>', help: 'Concurrent preparations (1–8, default 4). Does not change generation concurrency.' } },
-    notes: 'One mode, one image per item. Missing names are numbered (01, 02, …). Use a different file for -o.' },
+    notes: 'One mode. Each recipe is prepared once; count controls draws. Missing names are numbered (01, 02, …).' },
   { path: ['enqueue'], summary: 'GENERATE (paid): enqueue prepared recipes, optionally waiting for the batch.', tools: 'enqueue_recipes, read_queue, get_queue_result',
     options: { key: { type: 'string', value: '<key>', required: true, help: 'One key per intent. Reuse it to continue an interrupted enqueue.' }, ...generationOptions,
       file: { type: 'string', alias: 'f', repeat: true, value: '<prepared.json>', help: 'Files with {recipeId, recipeRevision, inputHash} (an object, an array of them, or {items:[…]}). Repeatable.' },
@@ -176,7 +177,7 @@ export const COMMANDS = Object.freeze([
   { path: ['queue', 'list'], summary: 'The shared queue: counts and the first batches.', tools: 'list_queue' },
   { path: ['queue', 'read'], positionals: [{ name: 'batchId', required: true }], options: { ...waitOptions, compact }, summary: 'One batch: status, saved images, failures; optionally waiting.', tools: 'read_queue' },
   { path: ['queue', 'export'], positionals: [{ name: 'batchId', required: true }], summary: 'Export a finished batch without generating again.', tools: 'read_queue, get_queue_result',
-    options: { out: { ...batchOut, required: true }, zip, file: { type: 'string', alias: 'f', value: '<prepared.json>', help: 'Use names in order from the same batch prepare receipt (one per image).' },
+    options: { out: { ...batchOut, required: true }, zip, file: { type: 'string', alias: 'f', value: '<prepared.json>', help: 'Use names and counts from the batch prepare receipt.' },
       ...waitOptions, wait: { ...waitOptions.wait, values: ['done'], value: 'done', help: 'Wait for the end before exporting.' } } },
   { path: ['queue', 'result'], positionals: [{ name: 'batchId', required: true }], summary: 'Save a batch\'s images: thumbnails of the whole batch, or one image with --item.', tools: 'get_queue_result',
     options: { item: { type: 'int', value: '<itemIndex>' }, index: { type: 'int', value: '<n>', help: 'With --item: which result of that item.' }, offset, out, force } },

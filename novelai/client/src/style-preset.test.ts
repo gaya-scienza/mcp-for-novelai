@@ -36,6 +36,7 @@ describe('a Style preset as prompt text and settings', () => {
     // A comma inside braces or a weighted group does not split (as the server reads prompts).
     expect(characterStylePrefixed('{chibi, sketch}, 1girl', '{chibi, sketch}')).toBe('{chibi, sketch}, 1girl');
     expect(characterStylePrefixed('1.2::chibi, sketch::, 1girl', 'flat', ['1.2::chibi, sketch::'])).toBe('flat, 1girl');
+    expect(characterStylePrefixed('2::1girl, 1.5::chibi::, sketch::, x', 'chibi, sketch')).toBe('chibi, sketch, 2::1girl, 1.5::chibi::, sketch::, x');
     // Applying the same preset again changes nothing.
     expect(characterStylePrefixed('chibi, 1girl', 'chibi', ['chibi'])).toBe('chibi, 1girl');
   });
@@ -76,5 +77,7 @@ describe('a preset made from existing text', () => {
     });
     expect(splitTextNegative('lowres, texture, text block art')).toEqual({ negativePrompt: 'lowres, texture, text block art', textNegativePrompt: '' });
     expect(splitTextNegative(' , ')).toEqual({ negativePrompt: '', textNegativePrompt: '' });
+    // A group of several tags is one part and stays whole, nested weighted groups too.
+    expect(splitTextNegative('{text, logo}, 1.2::text, 0.5::watermark::, lowres::, signature')).toEqual({ negativePrompt: '{text, logo}, 1.2::text, 0.5::watermark::, lowres::', textNegativePrompt: 'signature' });
   });
 });

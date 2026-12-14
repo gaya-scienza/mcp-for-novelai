@@ -105,7 +105,7 @@ names in the study inbox.
 | `nai prepare -f <recipe.json>` or `--canvas <workspaceId> --expected-revision <n>` | `prepare_recipe` | Freeze a recipe from a file or the live canvas |
 | `nai batch prepare -f <plan.json> -o <prepared.json>` | `prepare_recipe` | Freeze named recipes in parallel |
 | `nai enqueue --key <key> -f <prepared.json>… [--wait done\|next]` | `enqueue_recipes` (+ `read_queue`, `get_queue_result`) | **Generate** (paid), optionally waiting for the batch |
-| `nai queue export <batchId> --out <dir>` | `read_queue`, `get_queue_result` | Export the originals of a finished batch |
+| `nai queue export <batchId> -o <target>` | `read_queue`, `get_queue_result` | Export the originals of a finished batch |
 | `nai queue list\|read\|result` | `list_queue`, `read_queue`, `get_queue_result` | The queue, one batch (`--wait`), its images |
 | `nai workspace read` (`nai ws`) | `read_workspace` | The live canvas |
 
@@ -157,11 +157,11 @@ For example, save this as `draft.json` (the images will be named `01.png` and `0
 }
 ```
 
-`scene` is `positivePrompt`; `character` is one character prompt with `useCoords:false`. Use `characters` instead
-for more control. The default mode is `t2i`, seed is random, and `--width`, `--height` and `--seed` override the file.
+`scene` is `positivePrompt`; `character` is one character prompt with `useCoords:false`. Use `"characters":["a sailor", "a merchant"]`
+for several characters; mix in objects for placement or other controls. The default mode is `t2i`, seed is random, and `--width`, `--height` and `--seed` override the file.
 Give **one** of `--style`, the draft's `style` (name or id) or `stylePresetId` (id only). Without a selector the CLI
 default applies even if the draft has a `stylePrompt`: it is appended to the preset. Skip the default with `--no-style`.
-A complete raw recipe (all required fields, no `scene` or `character` shorthand), including an expanded plan or a
+A complete raw recipe (all required fields, no scene or character shorthand), including an expanded plan or a
 recipe from history, does not get styled again. Upscale and Director never use presets.
 Write any sampling fields the preset lacks. `--allow-text` skips both text-suppression fields. `--negative-remove`
 can be repeated for exact top-level preset tags; it never removes your own negatives. Use `applyCharacterStyle:false`
@@ -169,8 +169,21 @@ to skip the first-character prefix. `resolve` checks the draft locally after rea
 plan containing the full prompts. Source files, masks and host-specific checks still need `prepare_recipe`.
 
 ```sh
-nai generate -f draft.json --out ./images --zip
+nai generate -f draft.json -o collection.zip    # both items above
+nai generate -f single.json -o portrait.png     # a one-item draft
+nai generate -f single.json --count 4 -o picks.zip
 ```
+
+`-o` / `--out` works the same for `generate`, `enqueue --wait done` and `queue export`:
+
+- `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif`: one original, no manifest. No conversion: `export.file` reports the
+  actual extension. A multi-image draft with a single filename is rejected before enqueue.
+- `.zip`: only the archive, with originals and `manifest.json` inside.
+- Other paths, existing folders or paths ending in `/`: originals and manifest in a folder. Add `--zip` for both.
+
+`count` on an item overrides `defaults.count`; `--count` on `generate` or `resolve` overrides both for every item.
+Each recipe is prepared once. Multiple draws get names like `image-01.png`, `image-02.png`; fixed seeds increment.
+The total is limited to 200 images. Upscale and Director take one image per recipe.
 
 `generate` accepts the same draft options as `resolve`, waits for completion (default 300 s; `--wait-seconds` 1–1200)
 and uses compact output with `--out`. Check `batch.status` and the export count; a timeout is not a completed batch.
@@ -178,11 +191,12 @@ The optional `resolve` check is never required. Warnings are reported in `prepar
 confirmation step. An invalid draft or a blocked recipe stops before enqueue.
 
 **Every keyless invocation starts a new run.** Before the paid call, `generate` saves the frozen recipe identities,
-names, warnings, style revisions and a request digest in `<data folder>/nai-cli/runs/`. The automatic key is printed
+names, warnings, style revisions, absolute output target and a request digest in `<data folder>/nai-cli/runs/`. The automatic key is printed
 on stderr before enqueue, and returned as `key` in the JSON, including on interruption or export failure. To retry:
 
 ```sh
-nai generate resume <key> --out ./images --zip
+nai generate resume <key>                 # original location, even from a different folder
+nai generate resume <key> -o another.zip  # override just for this export
 ```
 
 Resume needs neither the draft nor the preset. It can enqueue a not-yet-accepted run; once the receipt is recorded it
@@ -256,13 +270,13 @@ nai enqueue -f prepared.json --key views-01 --group views --prefix views --wait 
 ```
 
 `defaults` is optional. Each item replaces top-level fields, including entire arrays. Names are optional, numbered
-`01`, `02`, … by default. Supplied names must be distinct file stems, not paths. All items must use one mode. No canvas, preview, revision, `count` or `seeds`. `--jobs` (1–8,
+`01`, `02`, … by default. Supplied names must be distinct file stems, not paths. All items must use one mode. Set `count` in the plan to keep draw names on re-export. No canvas, preview, revision or `seeds`. `--jobs` (1–8,
 default 4) only controls concurrent preparation, never generation. On failure, already saved recipes can remain but
 no receipt is written; do not use an older file at that path. Local names travel in the receipt, not the host queue.
 Named export on enqueue uses one receipt alone. `--compact` on `enqueue` and `queue read` omits per-image paths and
 seeds, keeping warnings and failures.
 
-`--out` on enqueue requires `--wait done`. Export writes originals and `manifest.json` (history IDs and seeds);
+`--out` on enqueue requires `--wait done`. Folder export writes originals and `manifest.json` (history IDs and seeds);
 `--zip` also writes a sibling `views.zip` of this export only. Existing output files are replaced. A partial batch
 keeps its successful images in their original slots. Check `batch.status` and `export.exported`: an unfinished
 batch or a batch without results skips export. After timeout, interruption while waiting, or output failure, **do not

@@ -1,7 +1,7 @@
 // nai draft expansion (src/cli-draft.mjs) with a scripted style lookup. Offline; nothing is written.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expandDraft } from '../src/cli-draft.mjs';
+import { expandDraft, readDraft } from '../src/cli-draft.mjs';
 import { CliUsageError } from '../src/cli-spec.mjs';
 
 const params = { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler', noiseSchedule: 'karras', ucPreset: 1, qualityPreset: 'light' };
@@ -86,4 +86,37 @@ test('names: unnamed items are numbered, written names avoid collisions, a lone 
   assert.equal((await expand({ name: 'cover', scene: 'a', ...size })).items[0].name, 'cover');
   await assert.rejects(expand([{ name: 'x', scene: 'a', ...size }, { name: 'X', scene: 'b', ...size }]), usageError(/repeats/));
   await assert.rejects(expand([{ name: 'a/b', scene: 'a', ...size }]), usageError(/safe file name/));
+});
+
+test('count: kept on the expanded item, out of the recipe; --count replaces every item\'s', async () => {
+  const { items } = await expand({ defaults: { count: 2 }, items: [{ scene: 'a', ...size }, { scene: 'b', count: 3, ...size }, { scene: 'c', ...size, count: 1 }] });
+  assert.deepEqual(items.map(item => [item.name, item.count]), [['01', 2], ['02', 3], ['03', 1]]);
+  assert.deepEqual(Object.keys(items[0]).slice(0, 2), ['name', 'count']);
+  const single = await expand({ scene: 'a', count: 4, ...size });
+  assert.equal(single.items[0].count, 4);
+  assert.equal(Object.hasOwn((await expand({ scene: 'a', ...size })).items[0], 'count'), false);
+  const forced = await expand([{ scene: 'a', count: 7, ...size }, { scene: 'b', ...size }], { count: 2 });
+  assert.deepEqual(forced.items.map(item => item.count), [2, 2]);
+  const again = await expand({ items: forced.items });
+  assert.deepEqual(again.items, forced.items, 'a resolved plan with counts re-expands unchanged');
+  await assert.rejects(expand({ scene: 'a', count: 201, ...size }), usageError(/count must be an integer/));
+  await assert.rejects(expand([{ scene: 'a', ...size }, { scene: 'b', ...size }], { count: 101 }), usageError(/202 images/));
+  await assert.rejects(expand({ mode: 'upscale', count: 2 }), usageError(/count must be 1/));
+});
+
+test('readDraft: --count joins the intent, not the recipe overrides', async () => {
+  const draft = await readDraft({ options: { scene: 'a', count: 3, width: 832 } });
+  assert.deepEqual(draft, { input: { scene: 'a' }, overrides: { width: 832 }, count: 3 });
+  assert.equal(Object.hasOwn(await readDraft({ options: { scene: 'a' } }), 'count'), false);
+  for (const count of [0, 1.5, 201]) await assert.rejects(expand({ scene: 'a', ...size }, { count }), usageError(/--count/));
+});
+
+test('characters: plain descriptions become unpositioned characters and make a draft; objects stay', async () => {
+  const placed = { prompt: 'boy', useCoords: true, x: 0.3, y: 0.5 };
+  const { items, calls } = await expand({ ...raw, characters: ['cat ears', placed] });
+  assert.deepEqual(items[0].characters, [{ prompt: 'cat ears', useCoords: false }, placed]);
+  assert.equal(items[0].stylePrompt, 'ink, pencil', 'a text character makes the item a draft');
+  assert.deepEqual(calls, [undefined]);
+  const objects = await expand({ ...raw, characters: [{ prompt: 'cat ears', useCoords: false }] });
+  assert.equal(objects.items[0].stylePrompt, 'pencil', 'written objects leave a raw recipe raw');
 });

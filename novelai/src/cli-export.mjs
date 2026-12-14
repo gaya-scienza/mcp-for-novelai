@@ -1,6 +1,8 @@
 /**
- * `nai` batch export: the original images of one queued batch (a read_queue answer) saved into a folder under stable
- * names, a manifest.json that maps each file back to its place in the batch, and optionally a ZIP next to the folder.
+ * `nai` batch export, to one of three targets: a folder (`directory`) holding the original images of one queued batch
+ * (a read_queue answer) under stable names and a manifest.json that maps each file back to its place in the batch,
+ * optionally with a ZIP next to it (`zip`); only a ZIP (`archive`) with that folder inside and no folder left on disk;
+ * or one original image as is (`file`), for a batch with exactly one result.
  *
  * Names follow the item, never the position in `results`: item <itemIndex> is names[itemIndex] when given, else
  * item-<itemIndex + 1, three digits>, so a missing item does not shift the others. An item with more than one result
@@ -8,10 +10,12 @@
  * further -<n>, so no image of this export overwrites another. A failed image is recorded by its code and the rest is
  * still exported; the manifest carries no prompts, paths or error messages. The ZIP holds exactly the files this export
  * wrote, stored uncompressed. An aborted `signal` stops before the next image, the manifest and the ZIP.
+ * Every file appears only complete (written beside its place and renamed over); an `archive` export is staged in a
+ * hidden folder beside the archive that is removed whether or not it succeeds.
  */
 import { randomBytes } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { rename, unlink } from 'node:fs/promises';
+import { mkdtemp, rename, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import yazl from 'yazl';
@@ -75,21 +79,22 @@ async function writeArchive(archive, entries, signal) {
   return archive;
 }
 
-/**
- * Exports `batch` (a read_queue answer) into `directory` (absolute). `fetchImage(row, {signal})` returns the original
- * image of one result as {mimeType, data: base64}. Returns {directory, manifest (its path), archive? (with zip),
- * exported, errors: [{itemIndex, index, code, message}]}; an aborted `signal` rejects with its reason.
- */
-export async function exportBatch(batch, { directory, zip = false, names, fetchImage, signal }) {
-  signal?.throwIfAborted();
+const imageOf = (image, where) => {
+  const extension = IMAGE_EXTENSIONS[image?.mimeType];
+  if (!extension) throw new CliFileError('invalid_image', `${where}: an image of type ${shown(image?.mimeType)} cannot be saved.`, 'output');
+  return { extension, bytes: Buffer.from(image.data, 'base64') };
+};
+const where = entry => `Item ${entry.itemIndex} result ${entry.index ?? 0}`;
+const sameExtension = (file, extension) => { const ext = path.extname(file).toLowerCase(); return ext === extension || (ext === '.jpeg' && extension === '.jpg'); };
+
+/** The images and the manifest of `batch` into `directory`; `root` names the folder inside a ZIP. */
+async function exportFolder(batch, { directory, root, archive, names, fetchImage, signal }) {
   await ensureImageDirectory(directory);
   const rows = plan(batch.results ?? [], names);
   await eachLimited(rows, EXPORT_CONCURRENCY, signal, async entry => {
     try {
       const image = await fetchImage(entry.row, { signal });
-      const extension = IMAGE_EXTENSIONS[image?.mimeType];
-      if (!extension) throw new CliFileError('invalid_image', `Item ${entry.itemIndex} result ${entry.index}: an image of type ${shown(image?.mimeType)} cannot be saved.`, 'output');
-      const bytes = Buffer.from(image.data, 'base64');
+      const { extension, bytes } = imageOf(image, where(entry));
       const name = `${entry.stem}${extension}`;
       entry.file = await writeOutputFile(path.join(directory, name), bytes);
       Object.assign(entry, { name, mimeType: image.mimeType, bytes: bytes.length });
@@ -108,13 +113,54 @@ export async function exportBatch(batch, { directory, zip = false, names, fetchI
   signal?.throwIfAborted();
   const manifestFile = await writeOutputFile(path.join(directory, MANIFEST_NAME), jsonFileText(manifest));
 
-  const answer = { directory, manifest: manifestFile, exported: saved.length,
+  const answer = { manifest: manifestFile, exported: saved.length,
     errors: failed.map(({ itemIndex, index, error }) => ({ itemIndex, index, code: codeOf(error), message: String(error?.message ?? error) })) };
-  if (zip) {
+  if (archive) {
     signal?.throwIfAborted();
-    const root = path.basename(directory);
-    answer.archive = await writeArchive(`${directory}.zip`,
+    answer.archive = await writeArchive(archive,
       [...saved.map(entry => ({ file: entry.file, name: `${root}/${entry.name}` })), { file: manifestFile, name: `${root}/${MANIFEST_NAME}` }], signal);
   }
   return answer;
+}
+
+/** The one original, without conversion. As with other image commands the extension follows the actual type. */
+async function exportFile(batch, { file, fetchImage, signal }) {
+  const results = batch.results ?? [];
+  if (results.length !== 1) throw new CliFileError('output_unavailable', `The batch has ${results.length} results; ${shown(file)} takes exactly one image.`, 'output');
+  const [row] = results;
+  const { extension, bytes } = imageOf(await fetchImage(row, { signal }), where(row));
+  if (!sameExtension(file, extension)) file = file.slice(0, -path.extname(file).length) + extension;
+  signal?.throwIfAborted();
+  return { file: await writeOutputFile(file, bytes), exported: 1, errors: [] };
+}
+
+/**
+ * Exports `batch` (a read_queue answer) to exactly one absolute target. `fetchImage(row, {signal})` returns the
+ * original image of one result as {mimeType, data: base64}. With `directory`: {directory, manifest (its path),
+ * archive? (with zip: <directory>.zip), exported, errors: [{itemIndex, index, code, message}]}; with `archive` (a .zip
+ * path): {archive, exported, errors}; with `file`: {file, exported: 1, errors: []}, any failure rejects. An aborted
+ * `signal` rejects with its reason.
+ */
+export async function exportBatch(batch, { file, archive, directory, zip = false, names, fetchImage, signal }) {
+  if ([file, archive, directory].filter(Boolean).length !== 1 || (zip && !directory))
+    throw new TypeError('exportBatch takes exactly one of file, archive or directory (zip only with directory).');
+  signal?.throwIfAborted();
+  if (file) return exportFile(batch, { file, fetchImage, signal });
+  if (directory) {
+    const results = await exportFolder(batch, { directory, root: path.basename(directory), archive: zip && `${directory}.zip`, names, fetchImage, signal });
+    return { directory, ...results };
+  }
+  if (path.extname(archive).toLowerCase() !== '.zip') throw new CliFileError('output_unavailable', `The archive ${shown(archive)} must end in .zip.`, 'output');
+  const parent = await ensureImageDirectory(path.dirname(archive));
+  let staging;
+  try {
+    staging = await mkdtemp(path.join(parent, `.${path.basename(archive)}.`));
+    const { exported, errors } = await exportFolder(batch, { directory: staging, root: path.basename(archive, path.extname(archive)), archive, names, fetchImage, signal });
+    return { archive, exported, errors };
+  } catch (error) {
+    if (staging || error instanceof CliFileError || signal?.aborted) throw error;
+    throw new CliFileError('output_unavailable', `The archive ${shown(archive)} cannot be staged (${error?.code ?? 'error'}).`, 'output');
+  } finally {
+    if (staging) await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+  }
 }

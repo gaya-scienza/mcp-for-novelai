@@ -1,7 +1,7 @@
 // nai batch preparation (src/cli-batch.mjs) with a scripted prepare callback. Offline; nothing is written.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { batchItems, prepareBatch, validateNames } from '../src/cli-batch.mjs';
+import { batchItems, batchNames, prepareBatch, validateNames } from '../src/cli-batch.mjs';
 import { CliUsageError } from '../src/cli-spec.mjs';
 
 const uuid = index => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
@@ -24,7 +24,7 @@ test('prepareBatch: plan checks before any call', async () => {
   const prepare = async () => { calls++; return readback(0); };
   await assert.rejects(prepareBatch({ ...plan(1), count: 3 }, prepare), usageError(/defaults and items/));
   for (const jobs of [0, 9, 1.5]) await assert.rejects(prepareBatch(plan(1), prepare, jobs), usageError(/jobs/));
-  for (const key of ['preview', 'recipeId', 'expectedRevision', 'canvas', 'count', 'seeds']) {
+  for (const key of ['preview', 'recipeId', 'expectedRevision', 'canvas', 'seeds']) {
     await assert.rejects(prepareBatch({ items: [{ name: 'a', mode: 't2i', [key]: 1 }] }, prepare), usageError(new RegExp(key)));
     await assert.rejects(prepareBatch({ defaults: { mode: 't2i', [key]: 1 }, items: [{ name: 'a' }] }, prepare), usageError(new RegExp(key)));
   }
@@ -99,4 +99,47 @@ test('batchItems: unnamed items are numbered by position, padded to the longest 
 test('prepareBatch: numbered names reach the receipt', async () => {
   const result = await prepareBatch({ defaults: { mode: 't2i' }, items: [{ positivePrompt: 'p0' }, { positivePrompt: 'p1' }] }, async args => readback(at(args)));
   assert.deepEqual(result.items.map(item => item.name), ['01', '02']);
+});
+
+test('count: per item or from defaults, prepared once without it, back on the receipt; bounded and single for upscale/director', async () => {
+  const calls = [];
+  const result = await prepareBatch({ defaults: { mode: 't2i', count: 2 }, items: [{ name: 'a', positivePrompt: 'p0' }, { name: 'b', positivePrompt: 'p1', count: 5 }, { name: 'c', positivePrompt: 'p2', count: 1 }] },
+    async args => { calls.push(args); return readback(at(args)); });
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(args => !Object.hasOwn(args, 'count')));
+  assert.deepEqual(result.items.map(item => [item.name, item.count]), [['a', 2], ['b', 5], ['c', 1]]);
+  const plain = await prepareBatch(plan(1), async args => readback(at(args)));
+  assert.equal(Object.hasOwn(plain.items[0], 'count'), false, 'no count given, none written');
+  assert.deepEqual(batchItems(plan(2), { count: 3 }).counts, [3, 3]);
+  assert.deepEqual(batchItems({ items: [{ mode: 't2i', count: 9 }] }, { count: 1 }).counts, [1], 'the override wins');
+  let none = 0;
+  const prepare = async () => { none++; return readback(0); };
+  for (const bad of [0, -1, 1.5, '2', 201]) await assert.rejects(prepareBatch({ items: [{ name: 'a', mode: 't2i', count: bad }] }, prepare), usageError(/count must be an integer/));
+  assert.throws(() => batchItems(plan(1), { count: 0 }), usageError(/--count/));
+  await assert.rejects(prepareBatch({ defaults: { mode: 't2i', count: 100 }, items: [{ name: 'a' }, { name: 'b' }, { name: 'c', count: 1 }] }, prepare), usageError(/201 images/));
+  assert.throws(() => batchItems(plan(3), { count: 67 }), usageError(/201 images/));
+  for (const mode of ['upscale', 'director']) {
+    await assert.rejects(prepareBatch({ items: [{ name: 'a', mode, count: 2 }] }, prepare), usageError(/count must be 1/));
+    assert.deepEqual(batchItems({ items: [{ mode, count: 1 }] }).counts, [1]);
+  }
+  assert.equal(none, 0);
+});
+
+test('batchNames: queue-order stems, single images keep their names, numbers skip written names', () => {
+  assert.deepEqual(batchNames([{ name: 'image', count: 4 }]), ['image-01', 'image-02', 'image-03', 'image-04']);
+  assert.deepEqual(batchNames([{ name: 'a' }, { name: 'b', count: 1 }]), ['a', 'b']);
+  assert.deepEqual(batchNames([{ name: 'a', count: 2 }, { name: 'b' }, { name: 'c', count: 2 }]), ['a-01', 'a-02', 'b', 'c-01', 'c-02']);
+  assert.deepEqual(batchNames([{ name: 'a', count: 2 }, { name: 'A-01' }]), ['a-02', 'a-03', 'A-01']);
+  assert.deepEqual(batchNames([{ name: 'a', count: 2 }, { name: 'a-01', count: 2 }]), ['a-02', 'a-03', 'a-01-01', 'a-01-02'], 'a written stem is never an output too');
+  assert.deepEqual(batchNames([{ name: 'x', count: 100 }]).slice(0, 2), ['x-001', 'x-002']);
+  const long = '字'.repeat(40);
+  assert.deepEqual(batchNames([{ name: long, count: 2 }]), [`${long}-01`, `${long}-02`]);
+});
+
+test('batchNames: an unchecked receipt is refused before any expansion', () => {
+  assert.throws(() => batchNames([{ name: 'a' }, { name: 'A', count: 2 }]), usageError(/repeats/));
+  for (const bad of [[{ name: '../x', count: 2 }], [{ name: 'a/b' }], [{ count: 2 }]]) assert.throws(() => batchNames(bad), CliUsageError);
+  for (const count of [0, 1.5, '3', 1e9]) assert.throws(() => batchNames([{ name: 'a', count }]), usageError(/count must be an integer/));
+  assert.throws(() => batchNames([{ name: 'a', count: 150 }, { name: 'b', count: 51 }]), usageError(/201 images/));
+  for (const bad of [[], {}, null, [null], Array.from({ length: 201 }, (_, i) => ({ name: `n${i}` }))]) assert.throws(() => batchNames(bad), usageError(/named receipt/));
 });

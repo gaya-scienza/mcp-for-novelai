@@ -75,9 +75,10 @@ nai queue result 0641ccfd-…
 {"status":"enqueued","batchId":"0641ccfd-1cb4-48ef-99aa-4fdfd2f6bb12","count":6}
 ```
 
-For a single command that prepares, generates, waits and exports originals, use `nai generate -f draft.json --out ./images --zip`.
+To prepare, generate, wait and save one original, use `nai generate -f draft.json -o portrait.png`.
+For four draws in a ZIP, use `nai generate -f draft.json --count 4 -o picks.zip`.
 A [default style preset](docs/cli.md#styles-and-generation) lets a draft contain just the scene, characters and size.
-Each call starts a new run unless you pass `--key`. Continue one with `nai generate resume <key>`.
+Each call starts a new run unless you pass `--key`. `nai generate resume <key>` continues to the original destination.
 
 A few more:
 

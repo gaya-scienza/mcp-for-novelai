@@ -14,6 +14,7 @@
  */
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createNovelAiMcpServer } from './mcp.mjs';
@@ -25,14 +26,14 @@ import { QUEUE_WAIT } from './queue-control.mjs';
 import { MATERIAL_EXPORTS, MATERIAL_INBOX } from './material-tools.mjs';
 import { STUDY_EXPORTS, STUDY_INBOX } from './study-tools.mjs';
 import { VERSION } from './version.mjs';
-import { prepareBatch, validateNames } from './cli-batch.mjs';
+import { batchNames, prepareBatch } from './cli-batch.mjs';
 import { resolveStyle, runStyle, StyleError } from './cli-style.mjs';
 import { readDraft, expandDraft } from './cli-draft.mjs';
 import { runGeneration, RunRecordError } from './cli-runs.mjs';
 import { validFileNamePrefix, validHistoryGroupName } from './recipe-queue.mjs';
 import { exportBatch } from './cli-export.mjs';
 import { CliUsageError, EXIT } from './cli-spec.mjs';
-import { CliFileError, jsonFileText, readJsonArgument, readJsonFile, sameFile, saveImages, shown, stageIntoInbox, writeOutputFile } from './cli-files.mjs';
+import { CliFileError, IMAGE_EXTENSIONS, jsonFileText, readJsonArgument, readJsonFile, sameFile, saveImages, shown, stageIntoInbox, writeOutputFile } from './cli-files.mjs';
 import { REFERENCES_NOTE, RecipeExtractionError, RecipeReferenceError, enqueueItemFromArgument, enqueueItemsFromFile, historyToRecipe, madeWith, parseSetValue, preparedReceipt, recipeSummary } from './cli-recipe.mjs';
 
 export const CLI_CLIENT_ENV = 'NOVELAI_CLI_CLIENT';
@@ -187,10 +188,27 @@ async function historyIdentity(ctx, id, kind = 'history') {
   return { revision: value?.item?.revision ?? value?.revision };
 }
 
-// Names stay on the CLI side: the host sees exactly the same recipe references and paid plan as before.
-function receiptNames(receipt) {
-  if (!Array.isArray(receipt?.items) || !receipt.items.length) usage('Expected a named receipt from nai batch prepare.');
-  return validateNames(receipt.items.map(item => item?.name));
+// Resolve relative paths now: a resume may run from a different working directory.
+async function outputTarget(ctx) {
+  const { out, zip } = ctx.options;
+  if (!out) {
+    if (zip) usage('--zip requires -o <folder>.');
+    return;
+  }
+  const target = ctx.shown(out);
+  const ext = path.extname(out).toLowerCase();
+  const isFile = ext === '.zip' || ext === '.jpeg' || Object.values(IMAGE_EXTENSIONS).includes(ext);
+  if (isFile && !/[\\/]$/.test(out) && !(await stat(target).catch(() => null))?.isDirectory()) {
+    if (ext === '.zip') return { archive: target };
+    if (zip) usage('Use -o <archive.zip> or -o <folder> --zip, not an image with --zip.');
+    return { file: target };
+  }
+  return { directory: target, zip: Boolean(zip) };
+}
+
+function checkTarget(target, items) {
+  if (target?.file && (items.length !== 1 || (items[0].count ?? items[0].seeds?.length ?? 1) !== 1))
+    usage('An image filename takes one image. Use -o <folder> or -o <archive.zip> for multiple images.');
 }
 
 const shortBatch = ({ results, dir, pathBase, ...status }) => status;
@@ -202,16 +220,16 @@ async function readBatch(ctx, batchId) {
 }
 
 // No partial directory on a wait timeout. Recover either a timeout or a local write failure with queue export.
-async function deliver(ctx, batch, names) {
+async function deliver(ctx, batch, names, target) {
   if (!['succeeded', 'partial', 'cancelled', 'blocked'].includes(batch.status) && !batch.cleaned)
-    return { exported: 0, skipped: ctx.progress.key ? 'Batch has not ended. Use nai generate resume <key> with the same export options.' : 'Batch has not ended. Use nai queue export with --wait done later.' };
+    return { exported: 0, skipped: ctx.progress.key ? 'Batch has not ended. Use nai generate resume <key>.' : 'Batch has not ended. Use nai queue export with --wait done later.' };
   if (!batch.results?.length) return { exported: 0, skipped: 'No saved images in this batch.' };
   const { batchId } = batch;
   const result = { enqueue: ctx.progress.enqueue, batch: shortBatch(batch) };
   try {
     if (names && names.length !== batch.count) throw new CliFileError('name_count_mismatch', `The receipt has ${names.length} names for ${batch.count} images.`, 'output');
     result.export = await exportBatch(batch, {
-      directory: ctx.shown(ctx.options.out), zip: ctx.options.zip, names, signal: ctx.signal,
+      ...target, names, signal: ctx.signal,
       fetchImage: async ({ itemIndex, index = 0, historyId }) => {
         const { value, images } = await invoke(ctx, 'get_queue_result', { batchId, itemIndex, index });
         if (images.length !== 1 || (historyId && value.historyId !== historyId))
@@ -224,7 +242,7 @@ async function deliver(ctx, batch, names) {
     throw new OutputFailure(error, result);
   }
   if (result.export.errors?.length) throw new OutputFailure(new CliFileError('export_incomplete',
-    `Some originals could not be exported. Retry with nai queue export ${batchId}, not enqueue.`), result);
+    ctx.progress.key ? 'Some originals could not be exported. Retry with nai generate resume <key>.' : `Some originals could not be exported. Retry with nai queue export ${batchId}, not enqueue.`), result);
   return result.export;
 }
 
@@ -246,7 +264,7 @@ async function submit(ctx, args) {
   return receipt;
 }
 
-async function follow(ctx, receipt, names) {
+async function follow(ctx, receipt, names, target) {
   const o = ctx.options;
   const enqueue = o.compact ? shortReceipt(receipt) : receipt;
   if (o.wait === undefined) return ok(enqueue);
@@ -259,7 +277,7 @@ async function follow(ctx, receipt, names) {
     throw error;
   }
   const result = { enqueue, batch: o.compact ? shortBatch(batch) : batch };
-  if (o.out) result.export = await deliver(ctx, batch, names);
+  if (target) result.export = await deliver(ctx, batch, names, target);
   return ok(result);
 }
 
@@ -272,8 +290,8 @@ async function generate(ctx) {
   const key = resuming ? ctx.positionals.key : o.key ?? randomUUID();
   if (o.group !== undefined && !validHistoryGroupName(o.group)) usage('Invalid history group.');
   if (o.prefix !== undefined && !validFileNamePrefix(o.prefix)) usage('Invalid file name prefix.');
-  if (o.zip && !o.out) usage('--zip requires --out <folder>.');
-  ctx.options = { ...o, wait: 'done', compact: o.compact || Boolean(o.out) };
+  const delivery = await outputTarget(ctx);
+  ctx.options = { ...o, wait: 'done' };
   checkWait(ctx.options);
   const output = defined({ group: o.group, prefix: o.prefix, interval: o.interval });
   const draft = resuming ? undefined : await readDraft(ctx);
@@ -281,12 +299,14 @@ async function generate(ctx) {
     cliDir: ctx.cliDir, key, intent: resuming ? undefined : { draft, ...output },
     prepare: async () => {
       const expanded = await expand(ctx, draft);
+      checkTarget(delivery, expanded.items);
       const { items, warnings } = await freeze(ctx, { items: expanded.items });
       // Expanded plans have no preset link: prepare_recipe cannot repeat these two warnings.
       const styleWarnings = expanded.warnings.filter(w => w.code === 'style_preset_archived' || w.code === 'negative_remove_unmatched');
-      return { items, warnings: [...styleWarnings, ...warnings].map(runWarning), styles: expanded.styles, ...output };
+      return { items, warnings: [...styleWarnings, ...warnings].map(runWarning), styles: expanded.styles, delivery, ...output };
     },
     enqueue: (prepared, requestKey) => {
+      checkTarget(delivery, prepared.items);
       // At this point the frozen input is durable. Even a hard stop before stdout can be recovered with this key.
       ctx.progress.key = key;
       if (!resuming && o.key === undefined) ctx.stderr?.(`Resume: nai generate resume ${key}\n`);
@@ -295,7 +315,10 @@ async function generate(ctx) {
     },
   });
   Object.assign(ctx.progress, { stage: 'enqueued', enqueue: run.receipt, key });
-  const result = await follow(ctx, run.receipt, receiptNames(run.prepared));
+  const target = delivery ?? run.prepared.delivery;
+  if (run.reused) checkTarget(delivery, run.prepared.items);
+  if (target) ctx.options.compact = true;
+  const result = await follow(ctx, run.receipt, target && batchNames(run.prepared.items), target);
   result.output.key = key;
   if (run.reused) result.output.reused = true;
   if (run.prepared.styles?.length) result.output.styles = run.prepared.styles;
@@ -309,8 +332,9 @@ const HANDLERS = {
     const { file, output } = ctx.options;
     if (output && file && file !== '-' && await sameFile(ctx.shown(file), ctx.shown(output))) usage('-o must not replace the input draft.');
     const { items, styles, warnings } = await expand(ctx, await readDraft(ctx));
-    const summary = { styles, warnings, items: items.map(({ name, mode, model, width, height, characters }) =>
-      defined({ name, mode, model, width, height, characters: characters?.length })) };
+    const summary = { styles, warnings, images: items.reduce((sum, item) => sum + (item.count ?? 1), 0),
+      items: items.map(({ name, count, mode, model, width, height, characters }) =>
+        defined({ name, count, mode, model, width, height, characters: characters?.length })) };
     if (output) {
       try { summary.file = await writeOutputFile(ctx.shown(output), jsonFileText({ items }), { display: output }); }
       catch (error) { throw outputFailure(error, summary); }
@@ -553,18 +577,17 @@ const HANDLERS = {
     const o = ctx.options;
     // Everything the wait needs is checked before the (paid) enqueue: a wrong value must not surface after it.
     checkWait(o);
-    if (o.zip && !o.out) usage('--zip requires --out <folder>.');
+    const target = await outputTarget(ctx);
     if (o.out && o.wait !== 'done') usage('--out requires --wait done.');
     const items = [];
-    let names;
+    let named;
     try {
       for (const file of o.file ?? []) {
         const input = await readJsonFile(file, { label: 'The prepared file', cwd: ctx.cwd });
         items.push(...enqueueItemsFromFile(input, file === '-' ? 'stdin' : shown(file)));
         if (o.out && Array.isArray(input?.items) && input.items.some(item => item?.name !== undefined)) {
-          if (o.file.length !== 1 || o.recipe || (o.count ?? 1) !== 1 || o.seeds || items.some(item => (item.count ?? 1) !== 1 || item.seeds))
-            usage('Named export takes one batch receipt, one image per name.');
-          names = receiptNames(input);
+          if (o.file.length !== 1 || o.recipe) usage('Named export takes one batch receipt.');
+          named = input.items;
         }
       }
       for (const text of o.recipe ?? []) items.push(enqueueItemFromArgument(text));
@@ -586,7 +609,9 @@ const HANDLERS = {
       item.count = o.count;
     }
     const args = defined({ requestKey: o.key, items, historyGroup: o.group, fileNamePrefix: o.prefix, intervalSeconds: o.interval });
-    return follow(ctx, await submit(ctx, args), names);
+    checkTarget(target, items);
+    const names = named && batchNames(named.map(({ name }, i) => ({ name, count: items[i].count ?? items[i].seeds?.length ?? 1 })));
+    return follow(ctx, await submit(ctx, args), names, target);
   },
 
   async 'queue list'(ctx) { return ok((await invoke(ctx, 'list_queue', {})).value); },
@@ -598,9 +623,9 @@ const HANDLERS = {
   },
   async 'queue export'(ctx) {
     checkWait(ctx.options);
-    const names = ctx.options.file ? receiptNames(await readJsonFile(ctx.options.file, { label: 'The batch receipt', cwd: ctx.cwd })) : undefined;
+    const names = ctx.options.file ? batchNames((await readJsonFile(ctx.options.file, { label: 'The batch receipt', cwd: ctx.cwd }))?.items) : undefined;
     const batch = await readBatch(ctx, ctx.positionals.batchId);
-    return ok({ batch: shortBatch(batch), export: await deliver(ctx, batch, names) });
+    return ok({ batch: shortBatch(batch), export: await deliver(ctx, batch, names, await outputTarget(ctx)) });
   },
   async 'queue result'(ctx) {
     const o = ctx.options;
