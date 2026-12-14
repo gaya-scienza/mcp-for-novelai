@@ -10,7 +10,7 @@ import { StylePresetImagesManager } from '../StylePresetImages';
 import type { StylePromptPreset } from '../../types';
 import { Popover, Select } from '../controls';
 import type { RecipeScope } from '../scope';
-import { stylePresetHas, stylePresetStyleText } from '../../style-preset';
+import { stylePresetAppliedStyle, stylePresetHas } from '../../style-preset';
 import { applyStylePresetToCanvas, stylePresetApplyOptions } from '../style-preset-apply';
 
 const EMPTY: StylePromptPreset[] = [];
@@ -46,7 +46,7 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
   const settings = useAppStore(state => state.settings);
   const options = stylePresetApplyOptions(settings);
   // The preset in use: the one whose style (artists and prompt) is the current Style.
-  const inUse = (preset: StylePromptPreset) => stylePresetStyleText(preset) === current.trim() && current.trim() !== '';
+  const inUse = (preset: StylePromptPreset) => stylePresetAppliedStyle(preset, options.allowText) === current.trim() && current.trim() !== '';
   const shown = presets.find(preset => preset.id === hovered) ?? presets.find(inUse);
   const groupName = (group: string) => group === DEFAULT_GROUP ? t('cv.style.default') : group;
   async function apply(preset: StylePromptPreset) {
@@ -57,7 +57,7 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
       if (written.params.includes('model')) await useAppStore.getState().refreshSettings();
     } catch (error) { showToast({ message: hostErrorText(error, language), tone: 'danger' }); return; }
     onClose();
-    const parts = [t('cv.style.part.style'), ...(written.negative ? [t('cv.style.part.negative')] : []), ...(written.params.length ? [t('cv.style.part.params')] : [])];
+    const parts = [t('cv.style.part.style'), ...(written.negative ? [t('cv.style.part.negative')] : []), ...(written.params.length ? [t('cv.style.part.params')] : []), ...(written.character ? [t('cv.style.part.character')] : [])];
     showToast({ message: parts.length > 1 ? t('cv.style.appliedParts', { name: preset.name, parts: parts.join(t('c.listSep')) }) : t('cv.style.applied', { name: preset.name }) });
   }
   async function setOption(key: 'stylePresetApplyParams' | 'stylePresetAllowText', value: boolean) {
@@ -76,7 +76,7 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
             <div className="cv-pop-gh">{groupName(group)}<span className="ui-faint">{members.length}</span></div>
             {members.map(preset => <div key={preset.id} className={clsx('cv-pop-item', inUse(preset) && 'is-on')} onMouseEnter={() => setHovered(preset.id)} onMouseLeave={() => setHovered(value => value === preset.id ? '' : value)}>
               <button type="button" className="cv-pop-main" onFocus={() => setHovered(preset.id)} onClick={() => void apply(preset)} data-testid={`cv-style-preset-${preset.id}`}>
-                <b>{preset.name}<StylePresetMarks preset={preset} /></b><span className="ui-mono">{stylePresetStyleText(preset)}</span>
+                <b>{preset.name}<StylePresetMarks preset={preset} /></b><span className="ui-mono">{stylePresetAppliedStyle(preset, options.allowText)}</span>
               </button>
               <button type="button" className="cv-iconbtn" title={t('cv.style.images', { n: (preset.previewImages ?? []).length })} aria-label={t('cv.style.images', { n: (preset.previewImages ?? []).length })} onClick={() => { setImagesFor(preset.id); onClose(); }}>
                 <Icon name="image" size={14} /><small className="ui-num">{(preset.previewImages ?? []).length}</small>
@@ -104,8 +104,9 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
 function StylePresetMarks({ preset }: { preset: StylePromptPreset }) {
   const { t } = useUiText();
   const has = stylePresetHas(preset);
-  if (!has.negative && !has.textNegative && !has.params) return null;
+  if (!has.negative && !has.textNegative && !has.params && !has.character) return null;
   return <span className="cv-pop-marks">
+    {has.character && <i title={t('cv.style.hasCharacter')}>{t('cv.style.part.character')}</i>}
     {(has.negative || has.textNegative) && <i title={t('cv.style.hasNegative')}>{t('cv.style.part.negative')}</i>}
     {has.params > 0 && <i title={t('cv.style.hasParams')}>{t('cv.style.part.params')}</i>}
   </span>;

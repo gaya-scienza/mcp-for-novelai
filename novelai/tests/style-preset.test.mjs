@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STYLE_PRESET_PARAM_FIELDS, applyStylePreset, artistPromptText, joinPromptParts, readStylePreset, stylePresetStyleText } from '../src/style-preset.mjs';
+import { STYLE_PRESET_PARAM_FIELDS, applyStylePreset, artistPromptText, containsPromptRun, joinPromptParts, topLevelPromptParts, readStylePreset, stylePresetStyleText } from '../src/style-preset.mjs';
 import { BridgeError } from '../src/bridge-client.mjs';
 import { validateContract, contractSchemas } from '../contracts/validate.mjs';
 
@@ -49,6 +49,50 @@ test('the preset is written into the call: its texts before the call\'s own, its
   assert.deepEqual([noted.notes.length, noted.notes.endsWith('…'), noted.archived], [601, true, true]);
 });
 
+test('top-level parts: a comma inside a weighted group, braces, brackets or parentheses does not split, and joining with "," gives the text back', () => {
+  for (const text of ['a, 1.2::b, c::, d', '{x, y}, [z, w], (u, v), e', 'n 0.8::p, q:: , r', '-1.5::artist:a::,\n s', 'unclosed 2::a, b', '', 'a::b, c'])
+    assert.equal(topLevelPromptParts(text).join(','), text, text);
+  assert.deepEqual(topLevelPromptParts('a, 1.2::b, c::, {d, e}, f').map(piece => piece.trim()), ['a', '1.2::b, c::', '{d, e}', 'f']);
+  assert.deepEqual(topLevelPromptParts('a::b, c').map(piece => piece.trim()), ['a::b', 'c'], 'no number before "::": no group');
+  // A run is found whole and at comma boundaries, anywhere in the text.
+  assert.equal(containsPromptRun('1girl, flat color, ink, smile', 'flat color,ink'), true);
+  assert.equal(containsPromptRun('1girl, flat colors, ink', 'flat color, ink'), false);
+  assert.equal(containsPromptRun('1girl, ink, flat color', 'flat color, ink'), false, 'in its order');
+  assert.equal(containsPromptRun('1.2::flat color, ink::, 1girl', 'flat color, ink'), false, 'not inside a weighted group');
+});
+
+test('the three text-suppression and character parts: textStylePrompt, characterStylePrompt (first character only, never created) and negativeRemove', () => {
+  const preset = item({ prompt: 'ink', textStylePrompt: '-1::text::', characterStylePrompt: ' flat color, thick outline, ', negativePrompt: '3d, {photo, text}, 1.3::text, logo::, lowres,\n photo', textNegativePrompt: 'text, speech bubble' });
+  const call = { mode: 't2i', stylePresetId: 'p', positivePrompt: '2girls', characters: [{ prompt: '1girl, red hair', useCoords: false }, { prompt: '1girl, blue hair', useCoords: false }] };
+  const { args, applied } = applyStylePreset({ ...call, stylePrompt: 'sketch' }, preset);
+  assert.equal(args.stylePrompt, 'ink, -1::text::, sketch', 'after the preset prompt, before the call\'s own');
+  assert.deepEqual(args.characters, [{ prompt: 'flat color, thick outline, 1girl, red hair', useCoords: false }, call.characters[1]]);
+  assert.equal(call.characters[0].prompt, '1girl, red hair', 'the call itself is not changed');
+  assert.deepEqual([applied.textStyle, applied.characterStyle], ['applied', { prompt: 'flat color, thick outline', status: 'prefixed' }]);
+  // allowText leaves out both text parts; the character style stays.
+  const allowed = applyStylePreset({ ...call, allowText: true }, preset);
+  assert.deepEqual([allowed.args.stylePrompt, allowed.args.negativePrompt, allowed.applied.textStyle, allowed.applied.negative.text], ['ink', '3d, {photo, text}, 1.3::text, logo::, lowres,\n photo', 'skipped', 'skipped']);
+  // Already there whole (anywhere, at comma boundaries): not repeated; a part of it is not enough.
+  for (const [prompt, status] of [['1girl, flat color,thick outline', 'present'], ['flat color, thick outline, 1girl', 'present'], ['1girl, flat color', 'prefixed'], ['1girl, flat colors, thick outline', 'prefixed']]) {
+    const got = applyStylePreset({ ...call, characters: [{ prompt, useCoords: false }] }, preset);
+    assert.deepEqual([got.applied.characterStyle.status, got.args.characters[0].prompt], [status, status === 'present' ? prompt : `flat color, thick outline, ${prompt}`], prompt);
+  }
+  // No character, or applyCharacterStyle:false: nothing is created or changed, and the switch is not passed on.
+  const none = applyStylePreset({ mode: 't2i', stylePresetId: 'p', positivePrompt: '1girl' }, preset);
+  assert.deepEqual(['characters' in none.args, none.applied.characterStyle.status], [false, 'no_character']);
+  const off = applyStylePreset({ ...call, applyCharacterStyle: false }, preset);
+  assert.deepEqual([off.args.characters, off.applied.characterStyle.status, 'applyCharacterStyle' in off.args], [call.characters, 'off', false]);
+  // negativeRemove: exact top-level tags of the preset's negatives only; groups, braces, look-alikes and the call's own stay.
+  const removed = applyStylePreset({ ...call, negativePrompt: 'photo, text', negativeRemove: [' photo ', 'text', 'logo', 'low'] }, preset);
+  assert.equal(removed.args.negativePrompt, '3d, {photo, text}, 1.3::text, logo::, lowres, speech bubble, photo, text');
+  assert.deepEqual(removed.applied.negative, { style: 'applied', text: 'applied', yours: 'appended', removed: ['photo', 'text'], notFound: ['logo', 'low'] });
+  assert.equal('negativeRemove' in removed.args, false);
+  // Everything of a part removed says so; a preset without these fields reads back as before.
+  const all = applyStylePreset({ ...call, negativeRemove: ['text', 'speech bubble'] }, item({ prompt: 'ink', textNegativePrompt: 'text, speech bubble' }));
+  assert.deepEqual([all.args.negativePrompt, all.applied.negative], ['', { style: 'none', text: 'removed', removed: ['text', 'speech bubble'] }]);
+  assert.deepEqual(Object.keys(applyStylePreset(call, item({ prompt: 'ink' })).applied), ['id', 'revision', 'name', 'stylePrompt', 'negativePrompt', 'negative']);
+});
+
 test('every sampling value a stored preset may hold is one the call may take, and the payload the examples use is a valid stored preset', () => {
   const payload = { id: 'p', name: 'Preset', prompt: 'ink', group: '', createdAt: 'now', artists: [{ name: 'artist:a', weight: -1.5, enabled: true }], negativePrompt: '3d', textNegativePrompt: 'text', params: { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler', noiseSchedule: 'karras', ucPreset: 1, qualityPreset: 'light' }, notes: 'x' };
   validateContract(payload, contractSchemas.libraryPayloads.style_preset);
@@ -80,7 +124,7 @@ test('parity: the window writes a preset as this server does (client src/style-p
   assert.deepEqual([...client.STYLE_PRESET_PARAM_FIELDS].sort(), [...STYLE_PRESET_PARAM_FIELDS].sort());
   const presets = [
     { prompt: ' ink lineart, flat color, ', artists: [{ name: ' artist:alpha ', weight: 1, enabled: true }, { name: 'artist:beta', weight: 1.3, enabled: true }, { name: 'artist:gamma', weight: -1.5, enabled: true }, { name: 'artist:off', weight: 1, enabled: false }, { name: ' ', weight: 1, enabled: true }, { name: 'artist:third', weight: 0.1 + 0.2, enabled: true }],
-      negativePrompt: ' 3d, photo ,', textNegativePrompt: 'text, speech bubble', params: { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler', noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'light' } },
+      negativePrompt: ' 3d, photo ,', textNegativePrompt: 'text, speech bubble', textStylePrompt: ' -1::text::, ', characterStylePrompt: 'flat color,thick outline', params: { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler', noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'light' } },
     { prompt: 'watercolor' }, { prompt: '', artists: [{ name: 'artist:only', weight: 2, enabled: true }], textNegativePrompt: 'text' }, { prompt: ' , ', negativePrompt: '', params: { steps: 23 } },
   ];
   const call = { mode: 't2i', stylePresetId: 'p', positivePrompt: '1girl', seed: null, width: 832, height: 1216 };
@@ -91,6 +135,11 @@ test('parity: the window writes a preset as this server does (client src/style-p
     assert.equal(window.negativePrompt ?? '', server.args.negativePrompt, label);
     assert.deepEqual(window.params, Object.fromEntries((server.applied.params ?? []).map(key => [key, server.args[key]])), label);
     assert.equal(client.stylePresetStyleText(payload), stylePresetStyleText(payload), label);
+  }
+  // The character style before the first character: the same prompt from the window and the server.
+  for (const prompt of ['1girl, red hair', '1girl, flat color, thick outline', ' , 1girl', '1.2::flat color, thick outline::, 1girl', 'flat color']) {
+    const server = applyStylePreset({ ...call, characters: [{ prompt, useCoords: false }] }, item(presets[0]));
+    assert.equal(client.characterStylePrefixed(prompt, presets[0].characterStylePrompt), server.args.characters[0].prompt, prompt);
   }
   // Without the switch the window applies no settings; the server always takes them as defaults of the call.
   assert.deepEqual(client.stylePresetApplication(presets[0], {}).params, {});

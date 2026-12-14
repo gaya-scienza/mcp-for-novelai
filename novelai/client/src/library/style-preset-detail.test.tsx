@@ -37,7 +37,7 @@ const api = { assetLibrary: vi.fn(async () => ({})) };
 describe('the edit draft of a Style preset', () => {
   it('reads the stored fields, numbers as the text being typed, and writes back only what changed', () => {
     const draft = stylePresetDraftOf(stored);
-    expect(draft).toEqual({ artists: stored.artists, negativePrompt: '3d, photo', textNegativePrompt: 'text, speech bubble', params: { model: 'nai-diffusion-5-full', steps: '28', cfgScale: '5', sampler: 'k_euler_ancestral', noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'standard' } });
+    expect(draft).toEqual({ artists: stored.artists, textStylePrompt: '', characterStylePrompt: '', negativePrompt: '3d, photo', textNegativePrompt: 'text, speech bubble', params: { model: 'nai-diffusion-5-full', steps: '28', cfgScale: '5', sampler: 'k_euler_ancestral', noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'standard' } });
     expect(stylePresetPatch(draft, stored)).toEqual({});
     expect(stylePresetDraftParams(draft)).toEqual(stored.params);
     // One artist switched off, one setting cleared, one changed: each changed field as a whole value.
@@ -46,9 +46,13 @@ describe('the edit draft of a Style preset', () => {
       params: { model: 'nai-diffusion-5-full', steps: 23, cfgScale: 5, noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'standard' } });
     // A preset from before the structured fields keeps its plain shape when nothing of them is filled in.
     const plain = { id: 'old', name: 'Old', prompt: 'watercolor', group: '', createdAt: stored.createdAt };
-    expect(stylePresetDraftOf(plain)).toEqual({ artists: [], negativePrompt: '', textNegativePrompt: '', params: {} });
+    expect(stylePresetDraftOf(plain)).toEqual({ artists: [], textStylePrompt: '', characterStylePrompt: '', negativePrompt: '', textNegativePrompt: '', params: {} });
     expect(stylePresetPatch(stylePresetDraftOf(plain), plain)).toEqual({});
     expect(stylePresetPatch({ ...stylePresetDraftOf(plain), negativePrompt: 'blurry' }, plain)).toEqual({ negativePrompt: 'blurry' });
+    expect(stylePresetPatch({ ...stylePresetDraftOf(plain), textStylePrompt: 'no text', characterStylePrompt: 'chibi' }, plain)).toEqual({ textStylePrompt: 'no text', characterStylePrompt: 'chibi' });
+    const withTexts = { ...plain, textStylePrompt: 'no text', characterStylePrompt: 'chibi' };
+    expect(stylePresetDraftOf(withTexts)).toMatchObject({ textStylePrompt: 'no text', characterStylePrompt: 'chibi' });
+    expect(stylePresetPatch({ ...stylePresetDraftOf(withTexts), characterStylePrompt: '' }, withTexts)).toEqual({ characterStylePrompt: '' });
   });
   it('names the first thing that cannot be saved', () => {
     const draft = stylePresetDraftOf(stored);
@@ -84,6 +88,17 @@ describe('the Style preset in the drawer (SSR)', () => {
     const six = { ...stored, previewImages: Array.from({ length: 6 }, (_, index) => ({ ...stored.previewImages[0], id: `s${index}` })) };
     expect(renderToStaticMarkup(<StylePresetView api={api} detail={detail(six)} />)).toMatch(/<button[^>]*disabled=""[^>]*data-testid="style-preset-add-sample"|data-testid="style-preset-add-sample"[^>]*disabled=""/);
     expect(renderToStaticMarkup(<StylePresetView api={api} detail={{ ...detail(), item: item(stored, { archived: true }) }} />)).not.toContain('从素材库添加');
+  });
+  it('shows and edits the text-suppressing Style tags at the end of the applied Style and the first-character prefix', () => {
+    setLanguage('zh-CN');
+    const texted = { ...stored, textStylePrompt: 'no text', characterStylePrompt: 'chibi' };
+    const view = renderToStaticMarkup(<StylePresetView api={api} detail={detail(texted)} />);
+    for (const part of ['无字控制词', 'artist:alpha, 1.3::artist:beta::, ink lineart, flat color, no text', '第一角色画风前缀', 'chibi']) expect(view, part).toContain(part);
+    expect(renderToStaticMarkup(<StylePresetView api={api} detail={detail()} />)).not.toContain('第一角色画风前缀');
+    const form = renderToStaticMarkup(<StylePresetFields draft={{ ...stylePresetDraftOf(texted), artists: [] }} prompt="ink" onChange={() => undefined} onPrompt={() => undefined} />);
+    for (const part of ['无字控制词', '>no text<', 'ink, no text', '第一角色画风前缀', '>chibi<']) expect(form, part).toContain(part);
+    setLanguage('en-US');
+    expect(renderToStaticMarkup(<StylePresetFields draft={stylePresetDraftOf(texted)} prompt="ink" onChange={() => undefined} onPrompt={() => undefined} />).match(CJK)).toBeNull();
   });
   it('edits the artists, the rest of the Style with the applied text, the negatives and the settings; English has no Chinese', () => {
     setLanguage('zh-CN');

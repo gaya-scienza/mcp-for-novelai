@@ -75,6 +75,10 @@ nai queue result 0641ccfd-…
 {"status":"enqueued","batchId":"0641ccfd-1cb4-48ef-99aa-4fdfd2f6bb12","count":6}
 ```
 
+For a single command that prepares, generates, waits and exports originals, use `nai generate -f draft.json --out ./images --zip`.
+A [default style preset](docs/cli.md#styles-and-generation) lets a draft contain just the scene, characters and size.
+Each call starts a new run unless you pass `--key`. Continue one with `nai generate resume <key>`.
+
 A few more:
 
 ```sh
@@ -89,12 +93,12 @@ nai skill                           # the agent guide for the installed version
 
 | MCP tool | `nai` | What it does |
 | --- | --- | --- |
-| `asset_library` | `nai asset …` | Search, read, view, organise, delete and restore everything in the library; write style presets; censor an image |
+| `asset_library` | `nai asset …`, `nai style …` | Search, read, view, organise, delete and restore everything in the library; write style presets; censor an image |
 | `material_library` | `nai material …` | Prompt materials: tags, combos and notes; tag search; tag covers |
 | `material_studies` | `nai study …` | Import images with their generation metadata and read them |
 | `tag_details` | `nai tags` | Danbooru facts about tags: canonical name, aliases, post count, wiki, co-occurring tags |
 | `prepare_recipe` | `nai prepare` | Freeze one recipe (Txt2Img, Img2Img, Inpaint, Enhance, Upscale, Director) and read back the exact effective input |
-| `enqueue_recipes` | `nai enqueue` | **Generate:** put frozen recipes into the queue (paid, no further confirmation) |
+| `enqueue_recipes` | `nai enqueue`, `nai generate` | **Generate:** put frozen recipes into the queue (paid, no further confirmation) |
 | `list_queue` | `nai queue list` | The queue: counts by status and the first 8 batches, agent and manual ones |
 | `read_queue` | `nai queue read` | One batch: status, progress, saved images; can wait until it is done |
 | `get_queue_result` | `nai queue result` | View one saved image, or a batch's results as thumbnails |

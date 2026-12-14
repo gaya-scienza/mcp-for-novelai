@@ -13,6 +13,7 @@
  * enqueue.
  */
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createNovelAiMcpServer } from './mcp.mjs';
@@ -25,6 +26,10 @@ import { MATERIAL_EXPORTS, MATERIAL_INBOX } from './material-tools.mjs';
 import { STUDY_EXPORTS, STUDY_INBOX } from './study-tools.mjs';
 import { VERSION } from './version.mjs';
 import { prepareBatch, validateNames } from './cli-batch.mjs';
+import { resolveStyle, runStyle, StyleError } from './cli-style.mjs';
+import { readDraft, expandDraft } from './cli-draft.mjs';
+import { runGeneration, RunRecordError } from './cli-runs.mjs';
+import { validFileNamePrefix, validHistoryGroupName } from './recipe-queue.mjs';
 import { exportBatch } from './cli-export.mjs';
 import { CliUsageError, EXIT } from './cli-spec.mjs';
 import { CliFileError, jsonFileText, readJsonArgument, readJsonFile, sameFile, saveImages, shown, stageIntoInbox, writeOutputFile } from './cli-files.mjs';
@@ -90,12 +95,13 @@ export async function runCommand(parsed, { io = {}, resolved = {}, serverOptions
   const key = parsed.command.path.join(' ');
   const imageDirectory = parsed.global['image-dir'] !== undefined ? path.resolve(cwd, parsed.global['image-dir']) : path.join(projectRoot, '.tmp', 'nai-cli');
   const ctx = {
+    key, cliDir: path.join(resolved.dataRoot ?? resolveDataPaths().root, 'nai-cli'),
     parsed, options: parsed.options, positionals: parsed.positionals, cwd, env, signal, resolved, projectRoot, imageDirectory,
-    progress: io.progress ?? {}, folders: projectDirectories(projectRoot), clientInfo: cliClientInfo(env), session: null,
+    progress: io.progress ?? {}, stderr: io.stderr, folders: projectDirectories(projectRoot), clientInfo: cliClientInfo(env), session: null,
     // Every path nai writes itself is reported absolute (docs/cli.md): tool answers carry their own pathBase.
     shown: file => path.resolve(cwd, file),
   };
-  const handler = HANDLERS[key];
+  const handler = parsed.command.path[0] === 'style' ? styleCommand : HANDLERS[key];
   if (!handler) throw new CliUsageError(`nai ${key} cannot run here.`);
   // A file option given as an empty word (an unset shell variable) names nothing.
   for (const name of ['out', 'output', 'file', 'inbox', 'manifest']) {
@@ -105,6 +111,13 @@ export async function runCommand(parsed, { io = {}, resolved = {}, serverOptions
   try {
     if (!LOCAL.has(key)) ctx.session = await connect({ serverOptions, clientInfo: ctx.clientInfo });
     return await handler(ctx);
+  } catch (error) {
+    if (error instanceof StyleError) throw new ToolFailure(error.error);
+    if (error instanceof RunRecordError) {
+      if (error.receipt) throw new OutputFailure(error, { enqueue: error.receipt });
+      throw new ToolFailure({ code: error.code, message: error.message });
+    }
+    throw error;
   } finally { await ctx.session?.close(); }
 }
 
@@ -162,7 +175,7 @@ function checkWait(o) {
 
 
 // ------------------------------------------------------------------ handlers
-const LOCAL = new Set(['env']);
+const LOCAL = new Set(['env', 'style default clear']);
 
 /** The history read that gives a revision and assetId, when the command line did not. */
 async function historyIdentity(ctx, id, kind = 'history') {
@@ -191,7 +204,7 @@ async function readBatch(ctx, batchId) {
 // No partial directory on a wait timeout. Recover either a timeout or a local write failure with queue export.
 async function deliver(ctx, batch, names) {
   if (!['succeeded', 'partial', 'cancelled', 'blocked'].includes(batch.status) && !batch.cleaned)
-    return { exported: 0, skipped: 'Batch has not ended. Use nai queue export with --wait done later.' };
+    return { exported: 0, skipped: ctx.progress.key ? 'Batch has not ended. Use nai generate resume <key> with the same export options.' : 'Batch has not ended. Use nai queue export with --wait done later.' };
   if (!batch.results?.length) return { exported: 0, skipped: 'No saved images in this batch.' };
   const { batchId } = batch;
   const result = { enqueue: ctx.progress.enqueue, batch: shortBatch(batch) };
@@ -215,7 +228,95 @@ async function deliver(ctx, batch, names) {
   return result.export;
 }
 
+const styleCall = ctx => async args => (await invoke(ctx, 'asset_library', args)).value;
+const styleCommand = async ctx => ok(await runStyle(ctx, styleCall(ctx)));
+const expand = (ctx, draft) => expandDraft(draft, selector => resolveStyle(ctx, styleCall(ctx), selector));
+
+async function freeze(ctx, plan, jobs) {
+  const prepared = await prepareBatch(plan, async args => (await invoke(ctx, 'prepare_recipe', args)).value, jobs);
+  if (!prepared.ready) throw new ToolFailure({ code: 'recipe_blocked', message: 'Batch not ready. No receipt written; nothing queued.', details: prepared });
+  return prepared;
+}
+
+// The only paid call for both enqueue and generate. Persist the receipt before waiting or touching export files.
+async function submit(ctx, args) {
+  ctx.progress.stage = 'enqueue';
+  const { value: receipt } = await invoke(ctx, 'enqueue_recipes', args);
+  ctx.progress.stage = 'enqueued'; ctx.progress.enqueue = receipt;
+  return receipt;
+}
+
+async function follow(ctx, receipt, names) {
+  const o = ctx.options;
+  const enqueue = o.compact ? shortReceipt(receipt) : receipt;
+  if (o.wait === undefined) return ok(enqueue);
+  if (typeof receipt?.batchId !== 'string') return ok({ enqueue: receipt, wait: { skipped: 'The answer names no batch to wait for.' } });
+  let batch;
+  try { batch = await readBatch(ctx, receipt.batchId); }
+  catch (error) {
+    // The batch is queued: whatever the wait met, the answer says so first, never "nothing was sent".
+    if (error instanceof ToolFailure) throw new ToolFailure({ code: 'wait_failed', message: `The enqueue was accepted (batch ${receipt.batchId}); only the wait failed (${error.error?.code ?? 'error'}). Follow the batch with nai queue read ${receipt.batchId} --wait done; do not enqueue again.`, waitError: error.error }, { enqueue: receipt });
+    throw error;
+  }
+  const result = { enqueue, batch: o.compact ? shortBatch(batch) : batch };
+  if (o.out) result.export = await deliver(ctx, batch, names);
+  return ok(result);
+}
+
+// Medium warnings normally quote the whole negative prompt. A run record needs only the correction, not that text.
+const runWarning = warning => warning.field === 'negativePrompt'
+  ? { name: warning.name, code: warning.code, field: warning.field, message: 'Medium ignores the negative prompt.' } : warning;
+
+async function generate(ctx) {
+  const o = ctx.options, resuming = ctx.key === 'generate resume';
+  const key = resuming ? ctx.positionals.key : o.key ?? randomUUID();
+  if (o.group !== undefined && !validHistoryGroupName(o.group)) usage('Invalid history group.');
+  if (o.prefix !== undefined && !validFileNamePrefix(o.prefix)) usage('Invalid file name prefix.');
+  if (o.zip && !o.out) usage('--zip requires --out <folder>.');
+  ctx.options = { ...o, wait: 'done', compact: o.compact || Boolean(o.out) };
+  checkWait(ctx.options);
+  const output = defined({ group: o.group, prefix: o.prefix, interval: o.interval });
+  const draft = resuming ? undefined : await readDraft(ctx);
+  const run = await runGeneration({
+    cliDir: ctx.cliDir, key, intent: resuming ? undefined : { draft, ...output },
+    prepare: async () => {
+      const expanded = await expand(ctx, draft);
+      const { items, warnings } = await freeze(ctx, { items: expanded.items });
+      // Expanded plans have no preset link: prepare_recipe cannot repeat these two warnings.
+      const styleWarnings = expanded.warnings.filter(w => w.code === 'style_preset_archived' || w.code === 'negative_remove_unmatched');
+      return { items, warnings: [...styleWarnings, ...warnings].map(runWarning), styles: expanded.styles, ...output };
+    },
+    enqueue: (prepared, requestKey) => {
+      // At this point the frozen input is durable. Even a hard stop before stdout can be recovered with this key.
+      ctx.progress.key = key;
+      if (!resuming && o.key === undefined) ctx.stderr?.(`Resume: nai generate resume ${key}\n`);
+      return submit(ctx, defined({ requestKey, items: enqueueItemsFromFile(prepared, 'saved run'),
+        historyGroup: prepared.group, fileNamePrefix: prepared.prefix, intervalSeconds: prepared.interval }));
+    },
+  });
+  Object.assign(ctx.progress, { stage: 'enqueued', enqueue: run.receipt, key });
+  const result = await follow(ctx, run.receipt, receiptNames(run.prepared));
+  result.output.key = key;
+  if (run.reused) result.output.reused = true;
+  if (run.prepared.styles?.length) result.output.styles = run.prepared.styles;
+  if (run.prepared.warnings.length) result.output.preparationWarnings = run.prepared.warnings;
+  return result;
+}
+
 const HANDLERS = {
+  generate, 'generate resume': generate,
+  async resolve(ctx) {
+    const { file, output } = ctx.options;
+    if (output && file && file !== '-' && await sameFile(ctx.shown(file), ctx.shown(output))) usage('-o must not replace the input draft.');
+    const { items, styles, warnings } = await expand(ctx, await readDraft(ctx));
+    const summary = { styles, warnings, items: items.map(({ name, mode, model, width, height, characters }) =>
+      defined({ name, mode, model, width, height, characters: characters?.length })) };
+    if (output) {
+      try { summary.file = await writeOutputFile(ctx.shown(output), jsonFileText({ items }), { display: output }); }
+      catch (error) { throw outputFailure(error, summary); }
+    }
+    return ok(summary);
+  },
   async env(ctx) {
     const app = resolveOwnApp();
     const policy = autostartPolicy({ env: ctx.env });
@@ -442,9 +543,7 @@ const HANDLERS = {
     const target = ctx.shown(output);
     if (file !== '-' && await sameFile(ctx.shown(file), target)) usage('-o must not replace the batch plan given with -f.');
     const plan = await readJsonFile(file, { label: 'The batch plan', cwd: ctx.cwd });
-    const prepared = await prepareBatch(plan, async args => (await invoke(ctx, 'prepare_recipe', args)).value, jobs);
-    if (!prepared.ready) throw new ToolFailure({ code: 'recipe_blocked', message: 'Batch not ready. No receipt written; nothing queued.', details: prepared });
-    const { items, warnings } = prepared;
+    const { items, warnings } = await freeze(ctx, plan, jobs);
     try { await writeOutputFile(target, jsonFileText({ items }), { display: output }); }
     catch (error) { throw outputFailure(error, { items, warnings }); }
     return ok({ ready: items.length, warnings, receiptFile: target });
@@ -487,22 +586,7 @@ const HANDLERS = {
       item.count = o.count;
     }
     const args = defined({ requestKey: o.key, items, historyGroup: o.group, fileNamePrefix: o.prefix, intervalSeconds: o.interval });
-    ctx.progress.stage = 'enqueue';
-    const { value: receipt } = await invoke(ctx, 'enqueue_recipes', args);
-    ctx.progress.stage = 'enqueued'; ctx.progress.enqueue = receipt;
-    const enqueue = o.compact ? shortReceipt(receipt) : receipt;
-    if (o.wait === undefined) return ok(enqueue);
-    if (typeof receipt?.batchId !== 'string') return ok({ enqueue: receipt, wait: { skipped: 'The answer names no batch to wait for.' } });
-    let batch;
-    try { batch = await readBatch(ctx, receipt.batchId); }
-    catch (error) {
-      // The batch is queued: whatever the wait met, the answer says so first, never "nothing was sent".
-      if (error instanceof ToolFailure) throw new ToolFailure({ code: 'wait_failed', message: `The enqueue was accepted (batch ${receipt.batchId}); only the wait failed (${error.error?.code ?? 'error'}). Follow the batch with nai queue read ${receipt.batchId} --wait done; do not enqueue again.`, waitError: error.error }, { enqueue: receipt });
-      throw error;
-    }
-    const result = { enqueue, batch: o.compact ? shortBatch(batch) : batch };
-    if (o.out) result.export = await deliver(ctx, batch, names);
-    return ok(result);
+    return follow(ctx, await submit(ctx, args), names);
   },
 
   async 'queue list'(ctx) { return ok((await invoke(ctx, 'list_queue', {})).value); },

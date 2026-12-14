@@ -58,9 +58,9 @@ test('asset_library writes style presets: create, the structured update fields a
   const params = { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler_ancestral', noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'standard' };
   const items = [{ kind: 'style_preset', id: 'preset-1', expectedRevision: 1 }];
   const inputs = [
-    { action: 'create', kind: 'style_preset', patch: { name: 'Ink', group: 'Line', prompt: 'ink lineart', artists, negativePrompt: '3d', textNegativePrompt: 'text, speech bubble', params, notes: 'One character: Base only.' } },
+    { action: 'create', kind: 'style_preset', patch: { name: 'Ink', group: 'Line', prompt: 'ink lineart', artists, negativePrompt: '3d', textNegativePrompt: 'text, speech bubble', characterStylePrompt: 'thick outlines', textStylePrompt: 'no text', params, notes: 'One character: Base only.' } },
     { action: 'create', kind: 'style_preset', patch: { name: 'Bare' } },
-    { action: 'mutate', command: 'update', items, patch: { artists: [], params: { steps: 23 }, negativePrompt: '', textNegativePrompt: 'text', notes: 'n' } },
+    { action: 'mutate', command: 'update', items, patch: { artists: [], params: { steps: 23 }, negativePrompt: '', textNegativePrompt: 'text', characterStylePrompt: '', textStylePrompt: 'no text', notes: 'n' } },
     { action: 'mutate', command: 'add-preview', items, image: { kind: 'history', id: 'h1', revision: 1, assetId: 'path:abc' }, label: 'one character' },
     { action: 'mutate', command: 'add-preview', items, image: { kind: 'study', id: '00000000-0000-4000-8000-000000000001', revision: 2 } },
     { action: 'mutate', command: 'label-preview', items, previewId: 'sample-1', label: '' },
@@ -84,7 +84,7 @@ test('asset_library writes style presets: create, the structured update fields a
     { action: 'create', kind: 'style_preset' }, { action: 'create', kind: 'positive_preset', patch: { name: 'x' } }, { action: 'create', kind: 'style_preset', patch: { name: 'x' }, id: 'chosen' },
     { action: 'create', kind: 'style_preset', patch: { name: 'x', artists: [{ name: 'artist:a', weight: 1 }] } }, { action: 'create', kind: 'style_preset', patch: { name: 'x', artists: [{ name: 'artist:a', weight: 1, enabled: true, raw: 'x' }] } },
     { action: 'create', kind: 'style_preset', patch: { name: 'x', params: { steps: 51 } } }, { action: 'create', kind: 'style_preset', patch: { name: 'x', params: { noiseSchedule: 'linear' } } }, { action: 'create', kind: 'style_preset', patch: { name: 'x', params: { seed: 1 } } },
-    { action: 'mutate', command: 'update', items, patch: { params: { model: 'no-such-model' } } }, { action: 'mutate', command: 'update', items, patch: { artists: 'artist:a' } },
+    { action: 'mutate', command: 'update', items, patch: { params: { model: 'no-such-model' } } }, { action: 'mutate', command: 'update', items, patch: { artists: 'artist:a' } }, { action: 'mutate', command: 'update', items, patch: { textStylePrompt: 1 } },
     { action: 'mutate', command: 'add-preview', items }, { action: 'mutate', command: 'add-preview', items, image: { kind: 'style_preset', id: 'x', revision: 1 } }, { action: 'mutate', command: 'add-preview', items, image: { kind: 'history', id: 'h1', revision: 1, assetId: 'a', filePath: '/outside.png' } },
     { action: 'mutate', command: 'add-preview', items, image: { kind: 'history', id: 'h1', revision: 1, assetId: 'a' }, label: 'x'.repeat(61) }, { action: 'mutate', command: 'add-preview', items: [...items, ...items], image: { kind: 'history', id: 'h1', revision: 1, assetId: 'a' } },
     { action: 'mutate', command: 'add-preview', items: [{ kind: 'positive_preset', id: 'p', expectedRevision: 1 }], image: { kind: 'history', id: 'h1', revision: 1, assetId: 'a' } },
@@ -94,7 +94,7 @@ test('asset_library writes style presets: create, the structured update fields a
   const tool = (await client.listTools()).tools.find(item => item.name === 'asset_library');
   for (const action of ['create']) assert.ok(tool.inputSchema.properties.action.enum.includes(action));
   for (const command of ['add-preview', 'label-preview', 'remove-preview']) assert.ok(tool.inputSchema.properties.command.enum.includes(command));
-  for (const text of [/artists \[\{name,weight,enabled\}\]/, /create \{kind:"style_preset",patch\}/, /add-preview/, /previewId/]) assert.match(tool.description, text);
+  for (const text of [/artists \[\{name,weight,enabled\}\]/, /characterStylePrompt/, /textStylePrompt/, /create \{kind:"style_preset",patch\}/, /add-preview/, /previewId/]) assert.match(tool.description, text);
 });
 
 test('asset_library style preset writes on an older client: its contract refuses the request this server validated, which is reported as host_outdated; other refusals pass as they are', async t => {
@@ -104,6 +104,7 @@ test('asset_library style preset writes on an older client: its contract refuses
   const items = [{ kind: 'style_preset', id: 'preset-1', expectedRevision: 1 }];
   const writes = [
     { action: 'create', kind: 'style_preset', patch: { name: 'Ink' } }, { action: 'mutate', command: 'update', items, patch: { artists: [] } }, { action: 'mutate', command: 'update', items, patch: { params: { steps: 28 } } },
+    { action: 'mutate', command: 'update', items, patch: { characterStylePrompt: 'thick outlines' } }, { action: 'mutate', command: 'update', items, patch: { textStylePrompt: 'no text' } },
     { action: 'mutate', command: 'add-preview', items, image: { kind: 'study', id: 's', revision: 1 } }, { action: 'mutate', command: 'label-preview', items, previewId: 'a', label: 'x' }, { action: 'mutate', command: 'remove-preview', items, previewId: 'a' },
   ];
   reply = new BridgeError('invalid_argument', 'Invalid library request: data/action must be equal to constant, data must match a schema in anyOf');

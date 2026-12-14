@@ -201,9 +201,12 @@ const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif
 const GENERATION_FIELDS = ['model', 'steps', 'cfgScale', 'sampler', 'noiseSchedule', 'ucPreset', 'qualityPreset', 'stylePrompt', 'positivePrompt', 'negativePrompt', 'seed'];
 /**
  * stylePresetId (issue #1): a style preset of the library written into the call before it is validated
- * (src/style-preset.mjs); allowText leaves out the preset's text-suppressing negative. The generation modes take them.
+ * (src/style-preset.mjs); allowText leaves out the preset's text-suppressing parts, applyCharacterStyle:false its
+ * character style, negativeRemove takes exact tags out of its negative. The generation modes take them.
  */
-const STYLE_PRESET_FIELDS = Object.freeze(['stylePresetId', 'allowText']);
+const STYLE_PRESET_FIELDS = Object.freeze(['stylePresetId', 'allowText', 'applyCharacterStyle', 'negativeRemove']);
+export const NEGATIVE_REMOVE_MAX = 64;
+const NEGATIVE_REMOVE_TAG_MAX = 512;
 /**
  * Per mode: required and optional prepare_recipe fields. A field of another mode is refused, never ignored. i2i may
  * leave out width/height (sized from the source, 0.2.0); upscale's only scale is 2, so it may be left out.
@@ -217,7 +220,7 @@ export const MODE_FIELDS = Object.freeze({
   director: { required: ['source', 'tool'], optional: ['defry', 'colorizePrompt', 'emotion', 'emotionLevel', 'acceptDownscale', 'effort'] },
 });
 /** What effort medium fills in: a recipe on Medium may leave these out (any given value is replaced, with a warning). */
-const MEDIUM_FILLED = Object.freeze(['steps', 'sampler', 'ucPreset', 'negativePrompt']);
+export const MEDIUM_FILLED = Object.freeze(['steps', 'sampler', 'ucPreset', 'negativePrompt']);
 const COMMON_KEYS = ['recipeId', 'expectedRevision', 'mode', 'preview'];
 const PREPARE_KEYS = [...new Set([...COMMON_KEYS, 'canvas', ...Object.values(MODE_FIELDS).flatMap(fields => [...fields.required, ...fields.optional])])];
 /** prepare_recipe {canvas}: the only fields beside it, and its own keys. */
@@ -475,8 +478,14 @@ function planHead(args) {
   const foreign = Object.keys(args).filter(key => !COMMON_KEYS.includes(key) && !fields.required.includes(key) && !fields.optional.includes(key));
   if (foreign.length) invalid(`mode ${mode} does not accept: ${foreign.join(', ')}. Fields of other modes are refused, not ignored.`, { reason: 'field_not_in_mode', fields: foreign });
   if (args.allowText !== undefined) boolean(args.allowText, 'allowText');
+  if (args.applyCharacterStyle !== undefined) boolean(args.applyCharacterStyle, 'applyCharacterStyle');
+  if (args.negativeRemove !== undefined && (!Array.isArray(args.negativeRemove) || args.negativeRemove.length > NEGATIVE_REMOVE_MAX
+    || !args.negativeRemove.every(tag => typeof tag === 'string' && /\S/.test(tag) && tag.length <= NEGATIVE_REMOVE_TAG_MAX)))
+    invalid(`negativeRemove must be an array of at most ${NEGATIVE_REMOVE_MAX} tags, each a non-blank string of at most ${NEGATIVE_REMOVE_TAG_MAX} characters.`, { reason: 'negative_remove_invalid' });
   if (args.stylePresetId === undefined) {
-    if (args.allowText !== undefined) invalid('allowText only says whether the text-suppressing negative of a style preset is left out; it needs stylePresetId. Without a preset, write the negative prompt you want.', { reason: 'allow_text_without_preset' });
+    if (args.allowText !== undefined) invalid('allowText only says whether the text-suppressing parts of a style preset are left out; it needs stylePresetId. Without a preset, write the prompts you want.', { reason: 'allow_text_without_preset' });
+    if (args.applyCharacterStyle !== undefined) invalid('applyCharacterStyle only says whether the character style of a style preset is put before the first character; it needs stylePresetId. Without a preset, write the character prompt you want.', { reason: 'apply_character_style_without_preset' });
+    if (args.negativeRemove !== undefined) invalid('negativeRemove only takes tags out of a style preset\'s negative; it needs stylePresetId. Without a preset, write the negative prompt you want.', { reason: 'negative_remove_without_preset' });
     return { mode, fields, stylePresetId: null };
   }
   if (typeof args.stylePresetId !== 'string' || !/\S/.test(args.stylePresetId) || args.stylePresetId.length > 512) invalid('stylePresetId must be the id of a style preset (asset_library list {kinds:["style_preset"]}).', { reason: 'style_preset_id_invalid' });
@@ -502,6 +511,11 @@ export function recipePlan(given, { stylePreset = null } = {}) {
     ({ args, applied } = applyStylePreset(given, stylePreset));
     for (const field of STYLE_PRESET_TEXT_FIELDS) if (args[field].length > MAX_TEXT)
       invalid(`${field} is ${args[field].length} characters with style preset ${JSON.stringify(applied.name)} written into it; at most ${MAX_TEXT} fit. Shorten your own ${field} or the preset.`, { reason: 'style_preset_text_too_long', field });
+    const firstCharacter = Array.isArray(args.characters) && record(args.characters[0]) && typeof args.characters[0].prompt === 'string' ? args.characters[0].prompt : '';
+    if (applied.characterStyle?.status === 'prefixed' && firstCharacter.length > MAX_TEXT)
+      invalid(`characters[0].prompt is ${firstCharacter.length} characters with the character style of style preset ${JSON.stringify(applied.name)} put before it; at most ${MAX_TEXT} fit. Shorten the prompt, or pass applyCharacterStyle:false.`, { reason: 'style_preset_text_too_long', field: 'characters[0].prompt' });
+    if (applied.negative.notFound) warnings.push({ code: 'negative_remove_unmatched', field: 'negativeRemove', tags: applied.negative.notFound,
+      message: `negativeRemove: ${applied.negative.notFound.map(tag => JSON.stringify(tag)).join(', ')} ${applied.negative.notFound.length === 1 ? 'is' : 'are'} not a top-level tag of style preset ${JSON.stringify(applied.name)}'s negative; nothing was removed for ${applied.negative.notFound.length === 1 ? 'it' : 'them'} (tags are matched exactly, never inside a weighted group).` });
     if (applied.archived) warnings.push({ code: 'style_preset_archived', field: 'stylePresetId', message: `Style preset ${JSON.stringify(applied.name)} is archived; it was applied as it is.` });
   }
   const effort = effortOf(args, mode, warnings);

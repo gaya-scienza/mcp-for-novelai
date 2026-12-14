@@ -232,9 +232,10 @@ const materialStudies = core({
 const { detail: _detail, ...assetLibraryPublicProperties } = assetLibraryFlatSchema.properties;
 const assetLibraryPublicSchema = { ...assetLibraryFlatSchema, properties: assetLibraryPublicProperties };
 
-/** A request only a client with the style preset writes of issue #1 knows: create, the sample-image commands, an update of the structured fields. */
+/** A request only a client with the style preset writes of issue #1 knows: create, the sample-image commands, an update of the structured fields
+ * (characterStylePrompt and textStylePrompt came later; a client of issue #1 without them refuses them the same way). */
 const stylePresetWrite = request => request.action === 'create' || (request.action === 'mutate' && (['add-preview', 'label-preview', 'remove-preview'].includes(request.command)
-  || (request.command === 'update' && request.patch !== null && typeof request.patch === 'object' && ['artists', 'negativePrompt', 'textNegativePrompt', 'params'].some(key => key in request.patch))));
+  || (request.command === 'update' && request.patch !== null && typeof request.patch === 'object' && ['artists', 'negativePrompt', 'textNegativePrompt', 'characterStylePrompt', 'textStylePrompt', 'params'].some(key => key in request.patch))));
 const assetLibrary = core({
   // An agent's read has one answer per kind, so the public schema has no detail; the summary and full projections of
   // the response module stay reachable for its tests (wholeInputSchema).
@@ -268,7 +269,7 @@ const assetLibrary = core({
       // A client from before agents could write style presets (issue #1) has no create action, no sample-image commands
       // and no structured style preset fields in its contract, and refuses the request this server already validated.
       if (error instanceof BridgeError && stylePresetWrite(hostRequest) && ['invalid_argument', 'invalid_arguments'].includes(error.code) && /^Invalid library request:/.test(error.message ?? ''))
-        throw new BridgeError('host_outdated', 'The NovelAI client is older than this MCP server and cannot create style presets, write their artists, negative texts, settings or notes, or change their sample images. Fully rebuild and restart the client. Nothing was changed.', { hostCode: error.code });
+        throw new BridgeError('host_outdated', 'The NovelAI client is older than this MCP server and cannot create style presets, write their artists, negative or character and text style texts, settings or notes, or change their sample images. Fully rebuild and restart the client. Nothing was changed.', { hostCode: error.code });
       throw error;
     }
     // An agent's read of a history image is everything it was made with, once (historyRecipeView), and its lists are

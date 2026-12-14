@@ -209,7 +209,7 @@ test('--help, help, skill and --version read and start nothing: no business modu
     const result = await run(argv, { cwd: base, env: { NODE_TEST_CONTEXT: 'child' }, nodeArgs: ['--import', pathToFileURL(hook).href] });
     assert.equal(result.code, EXIT.ok, `${argv.join(' ')}: ${result.stdout}${result.stderr}`);
     const loaded = result.stderr.split('\n').filter(line => line.startsWith('LOAD ')).map(line => line.slice(5).split('/').pop());
-    assert.deepEqual(loaded.filter(name => !['cli.mjs', 'cli-spec.mjs', 'cli-env.mjs', 'cli-guide.mjs', 'version.mjs', 'data-paths.cjs', 'hook.mjs'].includes(name)), [], `${argv.join(' ')} loaded ${loaded.join(', ')}`);
+    assert.deepEqual(loaded.filter(name => !['cli.mjs', 'cli-spec.mjs', 'cli-style-spec.mjs', 'cli-env.mjs', 'cli-guide.mjs', 'version.mjs', 'data-paths.cjs', 'hook.mjs'].includes(name)), [], `${argv.join(' ')} loaded ${loaded.join(', ')}`);
   }
   assert.equal((await run(['--version'], { cwd: base })).stdout, `${VERSION}\n`);
   assert.match((await run(['skill'], { cwd: base })).stdout, /^# nai /);

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { AssetDetail, AssetItem } from '../asset-library/types';
 import { NAI_MODELS, NAI_SAMPLERS, NAI_UC_PRESETS, type StylePromptPreset } from '../types';
 import { STYLE_PRESET_PREVIEW_LIMIT } from '../preset-previews';
-import { STYLE_PRESET_ARTIST_LIMIT, splitArtists, splitTextNegative, stylePresetParamsPatch, stylePresetStyleText, joinPromptParts, type StylePresetArtist, type StylePresetParams } from '../style-preset';
+import { STYLE_PRESET_ARTIST_LIMIT, splitArtists, splitTextNegative, stylePresetParamsPatch, stylePresetAppliedStyle, joinPromptParts, type StylePresetArtist, type StylePresetParams } from '../style-preset';
 import { Button, Dialog, Field, Icon, IconButton, SearchInput, Seg, Spinner, Tag, TextArea, TextInput, Toggle, showToast } from '../ui';
 import { useUiText, type UiText } from '../ui/i18n';
 import { Select, optionLabel } from '../canvas/controls';
@@ -15,13 +15,17 @@ import { Thumb } from './Thumb';
 
 /**
  * A Style preset in the library (issue #1): what it holds beside its name and group, shown and edited.
- * - Shown: the Style as it is applied (enabled artists, then the text), the artists, the two negative texts, the
+ * - Shown: the Style as it is applied (enabled artists, the text, the text-suppressing tags), the artists, the
+ *   text-suppressing Style tags, the first-character prefix, the two negative texts, the
  *   recommended settings and the sample images. Samples are added from the library (a history image or an imported
  *   image, copied into the preset) or from local files, labelled and removed here; each such change saves at once.
- * - Edited (the drawer's edit form): the artist list, the rest of the Style, the negative texts and the settings.
+ * - Edited (the drawer's edit form): the artist list, the rest of the Style, the text-suppressing Style tags, the
+ *   first-character prefix, the negative texts and the settings.
  *   The artists are written into a prompt only when the preset is used; they are never written back into the text.
  */
-export interface StylePresetDraft { artists: StylePresetArtist[]; negativePrompt: string; textNegativePrompt: string; params: Record<string, string | number> }
+export interface StylePresetDraft { artists: StylePresetArtist[]; textStylePrompt: string; characterStylePrompt: string; negativePrompt: string; textNegativePrompt: string; params: Record<string, string | number> }
+/** The free texts of a draft, compared and written as they are. */
+const TEXT_KEYS = ['textStylePrompt', 'characterStylePrompt', 'negativePrompt', 'textNegativePrompt'] as const;
 const PARAM_KEYS = ['model', 'steps', 'cfgScale', 'cfgRescale', 'sampler', 'noiseSchedule', 'ucPreset', 'qualityPreset'] as const;
 type ParamKey = typeof PARAM_KEYS[number];
 /** The number settings and their ranges (the ranges the app generates with). */
@@ -36,6 +40,7 @@ export function stylePresetDraftOf(stored: Record<string, any> | null | undefine
   const payload = stored as Partial<StylePromptPreset> | null | undefined;
   return {
     artists: (Array.isArray(payload?.artists) ? payload!.artists : []).map(artist => ({ name: String(artist.name ?? ''), weight: Number(artist.weight), enabled: artist.enabled !== false })),
+    textStylePrompt: String(payload?.textStylePrompt ?? ''), characterStylePrompt: String(payload?.characterStylePrompt ?? ''),
     negativePrompt: String(payload?.negativePrompt ?? ''), textNegativePrompt: String(payload?.textNegativePrompt ?? ''),
     // In the form a number is the text being typed ('' = not set); it is read as a number when saved.
     params: Object.fromEntries(Object.entries(stylePresetParamsPatch({ prompt: '', params: payload?.params })).map(([key, value]) => [key, key in NUMBER_PARAMS ? String(value) : value as string | number])),
@@ -71,7 +76,7 @@ export function stylePresetPatch(draft: StylePresetDraft, stored: Record<string,
   const before = stylePresetDraftOf(stored), patch: Record<string, unknown> = {};
   const artists = draft.artists.map(artist => ({ name: artist.name.trim(), weight: artist.weight, enabled: artist.enabled }));
   if (JSON.stringify(artists) !== JSON.stringify(before.artists)) patch.artists = artists;
-  for (const key of ['negativePrompt', 'textNegativePrompt'] as const) if (draft[key] !== before[key]) patch[key] = draft[key];
+  for (const key of TEXT_KEYS) if (draft[key] !== before[key]) patch[key] = draft[key];
   const params = stylePresetDraftParams(draft);
   if (JSON.stringify(params) !== JSON.stringify(stylePresetDraftParams(before))) patch.params = params;
   return patch;
@@ -108,10 +113,12 @@ export function StylePresetView({ api, detail }: { api: LibraryApi; detail: Asse
   const params = stylePresetParamsPatch(payload) as Record<string, unknown>;
   const texts = useParamTexts();
   return <>
-    <Section title={t('spd.style')}>{stylePresetStyleText(payload) ? <Copyable t={t} text={stylePresetStyleText(payload)} /> : <p className="lib-text ui-muted">{t('spd.style.none')}</p>}</Section>
+    <Section title={t('spd.style')}>{stylePresetAppliedStyle(payload) ? <Copyable t={t} text={stylePresetAppliedStyle(payload)} /> : <p className="lib-text ui-muted">{t('spd.style.none')}</p>}</Section>
     {artists.length > 0 && <Section title={t('spd.artists')} aside={<span className="ui-faint ui-num">{artists.filter(artist => artist.enabled).length}/{artists.length}</span>}>
       <ul className="lib-members">{artists.map((artist, index) => <li key={index} className={artist.enabled ? undefined : 'lib-sp-off'}><span className="ui-mono">{artist.name}</span><span className="ui-faint ui-num">×{artist.weight}</span>{!artist.enabled && <Tag>{t('spd.artist.off')}</Tag>}</li>)}</ul>
     </Section>}
+    {payload.textStylePrompt?.trim() && <Section title={t('spd.textStyle')}><Copyable t={t} text={payload.textStylePrompt} /><p className="lib-text ui-faint">{t('spd.textStyleHint')}</p></Section>}
+    {payload.characterStylePrompt?.trim() && <Section title={t('spd.character')}><Copyable t={t} text={payload.characterStylePrompt} /><p className="lib-text ui-faint">{t('spd.characterHint')}</p></Section>}
     {payload.negativePrompt?.trim() && <Section title={t('spd.negative')}><Copyable t={t} text={payload.negativePrompt} /></Section>}
     {payload.textNegativePrompt?.trim() && <Section title={t('spd.textNegative')}><Copyable t={t} text={payload.textNegativePrompt} /><p className="lib-text ui-faint">{t('spd.textNegativeHint')}</p></Section>}
     {Object.keys(params).length > 0 && <Section title={t('spd.params')}>
@@ -205,7 +212,8 @@ function SamplePicker({ api, name, onClose, onPick }: { api: LibraryApi; name: s
 
 /**
  * The edit fields of a Style preset beside its name and group: the artists, the rest of the Style (`prompt`), the
- * Style as it will be applied, the two negative texts and the recommended settings.
+ * text-suppressing Style tags, the Style as it will be applied, the first-character prefix, the two negative texts and
+ * the recommended settings.
  */
 export function StylePresetFields({ draft, prompt, onChange, onPrompt }: { draft: StylePresetDraft; prompt: string; onChange(patch: Partial<StylePresetDraft>): void; onPrompt(prompt: string): void }) {
   const { t } = useUiText();
@@ -226,7 +234,7 @@ export function StylePresetFields({ draft, prompt, onChange, onPrompt }: { draft
     onChange({ negativePrompt: split.negativePrompt, textNegativePrompt: joinPromptParts(draft.textNegativePrompt, split.textNegativePrompt) });
   };
   const setParam = (key: ParamKey, value: string | number) => onChange({ params: { ...draft.params, [key]: value } });
-  const applied = stylePresetStyleText({ prompt, artists: draft.artists });
+  const applied = stylePresetAppliedStyle({ prompt, artists: draft.artists, textStylePrompt: draft.textStylePrompt });
   return <>
     <Field label={t('spd.artists')} hint={t('spd.artist.hint')}><div className="lib-edit-members" data-testid="style-preset-artists">
       {draft.artists.map((artist, index) => <div key={index} className="lib-sp-artist">
@@ -241,7 +249,9 @@ export function StylePresetFields({ draft, prompt, onChange, onPrompt }: { draft
       </div>
     </div></Field>
     <Field label={draft.artists.length ? t('spd.prompt') : t('edit.prompt')}><TextArea rows={5} className="ui-mono" value={prompt} onChange={event => onPrompt(event.target.value)} /></Field>
-    {draft.artists.length > 0 && <Field label={t('spd.style')}><p className="lib-ptext ui-mono" data-testid="style-preset-applied">{applied || t('spd.style.none')}</p></Field>}
+    <Field label={t('spd.textStyle')} hint={t('spd.textStyleHint')}><TextArea rows={2} className="ui-mono" value={draft.textStylePrompt} onChange={event => onChange({ textStylePrompt: event.target.value })} /></Field>
+    {(draft.artists.length > 0 || draft.textStylePrompt.trim() !== '') && <Field label={t('spd.style')}><p className="lib-ptext ui-mono" data-testid="style-preset-applied">{applied || t('spd.style.none')}</p></Field>}
+    <Field label={t('spd.character')} hint={t('spd.characterHint')}><TextArea rows={2} className="ui-mono" value={draft.characterStylePrompt} onChange={event => onChange({ characterStylePrompt: event.target.value })} /></Field>
     <Field label={t('spd.negative')}><TextArea rows={3} className="ui-mono" value={draft.negativePrompt} onChange={event => onChange({ negativePrompt: event.target.value })} /></Field>
     <Field label={t('spd.textNegative')} hint={t('spd.textNegativeHint')}>
       <TextArea rows={2} className="ui-mono" value={draft.textNegativePrompt} onChange={event => onChange({ textNegativePrompt: event.target.value })} />

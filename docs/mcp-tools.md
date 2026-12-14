@@ -146,8 +146,9 @@ The library as the app shows it, without the canvas. Items are identified by `ki
   - `mutate` `update` takes, beside `name`, `group` and `prompt`: `artists` `[{name, weight, enabled}]` (the name as
     it is written in a prompt, for example `artist:someone`; weight 1 is written plain, any other as
     `weight::name::`, negative weights included; at most 64), `negativePrompt` (negative text of the style),
-    `textNegativePrompt` (negative text that keeps writing out of the image, which `prepare_recipe` leaves out with
-    `allowText`), `params` (`model`, `steps` 1–50, `cfgScale` 0–10, `cfgRescale` 0–1, `sampler`, `noiseSchedule`,
+    `textNegativePrompt` (negative text that keeps writing out of the image) and `textStylePrompt` (its positive
+    counterpart), which `prepare_recipe` leaves out with `allowText`, `characterStylePrompt` (put before the first
+    character's prompt), `params` (`model`, `steps` 1–50, `cfgScale` 0–10, `cfgRescale` 0–1, `sampler`, `noiseSchedule`,
     `ucPreset`, `qualityPreset`: defaults for a recipe that names the preset) and `notes`. Each field replaces the
     stored value as a whole: to change one setting, send all of `params`; an empty value clears a field.
   - `mutate` `add-preview` `{items: [the preset], image, label?}` copies one library image into the preset as a
@@ -277,8 +278,8 @@ parameters and seed) and from the queue (`read_queue` gives each image's status,
   elsewhere).
 - `references` (optional; t2i, i2i and enhance on V4.5 and V5 models): Precise Reference images. See
   [Precise references](#precise-references).
-- `stylePresetId` and `allowText` (optional; t2i, i2i, enhance and inpaint): a style preset of the library written
-  into the call, so its text is not copied by hand. See [Style presets in a recipe](#style-presets-in-a-recipe).
+- `stylePresetId`, with `allowText`, `applyCharacterStyle` and `negativeRemove` (optional; t2i, i2i, enhance and
+  inpaint): a style preset of the library written into the call, so its text is not copied by hand. See [Style presets in a recipe](#style-presets-in-a-recipe).
 - `effort` (optional, default `high`): V5 Full's Effort toggle. `medium` runs NovelAI's distilled Medium model and
   exists only for `nai-diffusion-5-full` txt2img, img2img and inpaint; anywhere else the recipe runs on High (warning
   `effort_not_applied`). See [V5 Full Effort](#v5-full-effort-medium).
@@ -404,16 +405,32 @@ recommended sampling settings. `stylePresetId` writes one into a `prepare_recipe
   weights too, for example `-1.5::artist:someone::`).
 - **Negative**: the preset's `negativePrompt`, then its `textNegativePrompt`, then the call's own `negativePrompt`.
   `textNegativePrompt` is the part that keeps writing out of the image (`text, speech bubble` and the like).
-  `allowText: true` leaves it out, for an image that should have speech bubbles or other writing; nothing else does
-  (the prompts are never searched for bubbles). `allowText` without `stylePresetId` is refused.
+- **Text style**: the preset's `textStylePrompt` is the positive counterpart (weighted text against writing, for
+  example `-1::text::`); it goes into the style after the preset's `prompt` and before the call's own `stylePrompt`.
+- `allowText: true` leaves out both `textStylePrompt` and `textNegativePrompt`, for an image that should have speech
+  bubbles or other writing; nothing else does (the prompts are never searched for bubbles).
+- **Character style**: the preset's `characterStylePrompt` is put before the prompt of the **first** character
+  (`characters[0]`), as the app does. When that prompt already holds the whole character style (its tags in order,
+  compared at comma boundaries, anywhere in the prompt) it is not repeated; the rest of the prompt and the other
+  characters stay as written. No character is created for it: a call without characters (and inpaint) leaves it
+  out. `applyCharacterStyle: false` leaves it out too.
+- **`negativeRemove`** `["tag", …]` (at most 64) takes those tags out of the preset's negative texts for this call:
+  only a top-level tag that is exactly the same (blanks around it aside) is removed, everywhere it occurs. A tag
+  inside a weighted group (`1.2::a, b::`), in braces or brackets, or one that merely contains the text stays; the rest
+  of the preset's text stays as written, and the call's own `negativePrompt` is never touched. A tag that matches
+  nothing is reported with the warning `negative_remove_unmatched` (`tags`).
+- `allowText`, `applyCharacterStyle` and `negativeRemove` without `stylePresetId` are refused.
 - **Sampling settings**: a setting the preset recommends (`model`, `steps`, `cfgScale`, `cfgRescale`, `sampler`,
   `noiseSchedule`, `ucPreset`, `qualityPreset`) may be left out of the call; a value the call writes itself wins.
 - With a preset, `stylePrompt` and `negativePrompt` may be left out. A setting the preset does not recommend is still
   required (the error names them), and so are the picture's own fields (`positivePrompt`, `seed`, the size, the
   source).
 - `effective.stylePreset` says what the preset wrote: its `id`, `revision` and `name`; the `stylePrompt` and
-  `negativePrompt` as they are frozen; `negative` `{style, text, yours?}` with `applied`, `skipped` (by `allowText`),
-  `none`, `appended` (the call's own) or `not_sent_on_medium`; `artists` `{used, off}`; `params`, the names of the
+  `negativePrompt` as they are frozen; `negative` `{style, text, yours?, removed?, notFound?}` with `applied`,
+  `skipped` (by `allowText`), `none`, `removed` (every tag of that part taken out by `negativeRemove`), `appended` (the
+  call's own) or `not_sent_on_medium`, and the tags `negativeRemove` took out or did not find; `textStyle` (`applied`
+  or `skipped`) and `characterStyle` `{prompt, status}` with `prefixed`, `present` (already in the first character),
+  `no_character` or `off` (by `applyCharacterStyle`), each only when the preset has that text; `artists` `{used, off}`; `params`, the names of the
   settings taken from the preset (their values are the `effective` entries, as for any value the call did not write);
   `overridden`, the settings the preset recommends that the call wrote itself; and the preset's `notes`.
 - The recipe **freezes** the resulting text and values and keeps no link to the preset: it is the same recipe, with

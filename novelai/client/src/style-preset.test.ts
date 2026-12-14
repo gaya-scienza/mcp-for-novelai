@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { artistPromptText, joinPromptParts, splitArtists, splitTextNegative, stylePresetHas, stylePresetNegativeText, stylePresetParamsPatch, stylePresetStyleText } from './style-preset';
+import { artistPromptText, characterStylePrefixed, stylePresetAppliedStyle, stylePresetApplication, joinPromptParts, splitArtists, splitTextNegative, stylePresetHas, stylePresetNegativeText, stylePresetParamsPatch, stylePresetStyleText } from './style-preset';
 
 // The window's side of a Style preset's rules (issue #1). The server's tests compare these functions with its own
 // (novelai/tests/style-preset.test.mjs), so the canvas and prepare_recipe stylePresetId write the same text.
@@ -11,6 +11,34 @@ const preset = {
 };
 
 describe('a Style preset as prompt text and settings', () => {
+  it('writes the text-suppressing Style tags last and leaves them out with the text negative when text is allowed', () => {
+    const texted = { ...preset, textStylePrompt: ' no text, ', characterStylePrompt: 'chibi' };
+    expect(stylePresetAppliedStyle(texted)).toBe('artist:alpha, 1.3::artist:beta::, -1.5::artist:gamma::, ink lineart, flat color, no text');
+    expect(stylePresetStyleText(texted)).toBe(stylePresetStyleText(preset));
+    expect(stylePresetApplication(texted)).toMatchObject({ stylePrompt: 'artist:alpha, 1.3::artist:beta::, -1.5::artist:gamma::, ink lineart, flat color, no text', negativePrompt: '3d, photo, text, speech bubble' });
+    expect(stylePresetApplication(texted, { allowText: true })).toMatchObject({ stylePrompt: 'artist:alpha, 1.3::artist:beta::, -1.5::artist:gamma::, ink lineart, flat color', negativePrompt: '3d, photo' });
+    expect(stylePresetAppliedStyle({ prompt: '', textStylePrompt: 'no text' }, true)).toBe('');
+    expect(stylePresetHas(texted)).toMatchObject({ textStyle: true, character: true });
+  });
+  it('puts the character prefix first once, at comma boundaries, and swaps the previous preset\'s prefix', () => {
+    expect(characterStylePrefixed('1girl, red hair, ', ' chibi, sketch ')).toBe('chibi, sketch, 1girl, red hair, ');
+    // Already there as whole parts (anywhere): unchanged; a part that only contains the words is not the prefix.
+    expect(characterStylePrefixed('chibi, sketch, 1girl', 'chibi, sketch')).toBe('chibi, sketch, 1girl');
+    expect(characterStylePrefixed('1girl, chibi,sketch', 'chibi, sketch')).toBe('1girl, chibi,sketch');
+    expect(characterStylePrefixed('chibi girl, 1girl', 'chibi')).toBe('chibi, chibi girl, 1girl');
+    expect(characterStylePrefixed('1girl', '')).toBe('1girl');
+    // Switching: the earlier preset's leading prefix is taken off, not stacked; a prefix not at the start stays.
+    expect(characterStylePrefixed('chibi, 1girl, ', 'sketch', ['chibi'])).toBe('sketch, 1girl, ');
+    expect(characterStylePrefixed('chibi, 1girl', '', [undefined, 'chibi'])).toBe('1girl');
+    expect(characterStylePrefixed('1girl, chibi', 'sketch', ['chibi'])).toBe('sketch, 1girl, chibi');
+    expect(characterStylePrefixed('chibi, sketch, 1girl', 'chibi', ['chibi, sketch'])).toBe('chibi, 1girl');
+    expect(characterStylePrefixed('chibi', 'sketch', ['chibi'])).toBe('sketch');
+    // A comma inside braces or a weighted group does not split (as the server reads prompts).
+    expect(characterStylePrefixed('{chibi, sketch}, 1girl', '{chibi, sketch}')).toBe('{chibi, sketch}, 1girl');
+    expect(characterStylePrefixed('1.2::chibi, sketch::, 1girl', 'flat', ['1.2::chibi, sketch::'])).toBe('flat, 1girl');
+    // Applying the same preset again changes nothing.
+    expect(characterStylePrefixed('chibi, 1girl', 'chibi', ['chibi'])).toBe('chibi, 1girl');
+  });
   it('writes the enabled artists before the prompt, and the text negative only when text is not allowed', () => {
     expect(stylePresetStyleText(preset)).toBe('artist:alpha, 1.3::artist:beta::, -1.5::artist:gamma::, ink lineart, flat color');
     expect(stylePresetStyleText({ prompt: ' watercolor ' })).toBe('watercolor');
@@ -23,8 +51,8 @@ describe('a Style preset as prompt text and settings', () => {
   it('gives the recommended settings in the order they are applied, the model first, and says what a preset holds', () => {
     expect(Object.keys(stylePresetParamsPatch({ prompt: '', params: { qualityPreset: 'light', steps: 23, model: 'nai-diffusion-5-full' } }))).toEqual(['model', 'steps', 'qualityPreset']);
     expect(stylePresetParamsPatch({ prompt: '' })).toEqual({});
-    expect(stylePresetHas(preset)).toEqual({ artists: 4, negative: true, textNegative: true, params: 7 });
-    expect(stylePresetHas({ prompt: 'ink', artists: [], negativePrompt: ' ', params: {} })).toEqual({ artists: 0, negative: false, textNegative: false, params: 0 });
+    expect(stylePresetHas(preset)).toEqual({ artists: 4, negative: true, textNegative: true, params: 7, textStyle: false, character: false });
+    expect(stylePresetHas({ prompt: 'ink', artists: [], negativePrompt: ' ', params: {} })).toEqual({ artists: 0, negative: false, textNegative: false, params: 0, textStyle: false, character: false });
   });
 });
 

@@ -83,6 +83,30 @@ describe('explicit use of unified assets', () => {
     expect(api.setSetting.mock.calls).toEqual([['modelMode', 'furry']]);
     expect(store.setParam.mock.calls).toEqual([['stylePrompt', 'ink'], ['model', 'nai-diffusion-furry-3']]);
   });
+  it('prefixes only an existing, non-empty first character, without stacking on repeats or switches, and never in inpaint', async () => {
+    const a = { id: 'a', name: 'A', group: '', createdAt: '', prompt: 'ink', textStylePrompt: 'no text', characterStylePrompt: 'chibi' }, b = { ...a, id: 'b', prompt: 'oil', textStylePrompt: '', characterStylePrompt: 'sketch, flat' };
+    const { store, apply } = context();
+    store.settings = { stylePromptPresets: [a, b] } as never;
+    store.updateCharCaption.mockImplementation((id: string, patch: { prompt: string }) => { store.charCaptions = store.charCaptions.map(c => c.id === id ? { ...c, ...patch } : c); });
+    store.setParam.mockImplementation((key: string, value: string) => { (store.params as Record<string, unknown>)[key] = value; });
+    expect(await apply(item('style_preset', a))).toBe('替换基础风格（含首角色画风）完成，尚未生成。');
+    expect(store.params.stylePrompt).toBe('ink, no text');
+    expect(store.charCaptions.map(c => c.prompt)).toEqual(['chibi, adult gardener', 'adult teacher']);
+    await apply(item('style_preset', a));
+    expect(store.updateCharCaption).toHaveBeenCalledTimes(1);
+    await apply(item('style_preset', b));
+    expect(store.charCaptions[0].prompt).toBe('sketch, flat, adult gardener');
+    await apply(item('style_preset', { prompt: 'plain' }));
+    expect(store.charCaptions[0].prompt).toBe('adult gardener');
+    // Inpaint never touches characters; an empty first character or none at all is left alone.
+    store.updateCharCaption.mockClear();
+    await apply(item('style_preset', a), 'inpaint');
+    store.charCaptions = [{ ...store.charCaptions[0], prompt: ' ' }];
+    await apply(item('style_preset', a));
+    store.charCaptions = [];
+    await apply(item('style_preset', a));
+    expect(store.updateCharCaption).not.toHaveBeenCalled();
+  });
   it('uses the selected historical precise parameters and current bytes of the same original', async () => {
     const { store, api, apply } = context();
     const saved={kind:'precise',preciseType:'style',strength:0,fidelity:.7,width:320,height:320,filePath:'/owned/reference.png',fileUrl:'localmedia://fixture'};

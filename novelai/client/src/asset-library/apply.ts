@@ -83,7 +83,7 @@ export async function applyLibraryItem(item: AssetItem, scope: Scope, store: Ret
   // exactly as the canvas's own Style preset picker applies it.
   if (item.kind === 'style_preset') {
     const written = await applyStylePresetToCanvas(payload as StylePromptPreset, scope, stylePresetApplyOptions(store.settings), store, api);
-    const extra = [...(written.negative ? ['负面提示词'] : []), ...(written.params.length ? ['推荐参数'] : [])];
+    const extra = [...(written.negative ? ['负面提示词'] : []), ...(written.params.length ? ['推荐参数'] : []), ...(written.character ? ['首角色画风'] : [])];
     return `${assetApplicationLabel(item, scope, target)}${extra.length ? `（含${extra.join('、')}）` : ''}完成，尚未生成。`;
   }
   const field = promptTarget(target);

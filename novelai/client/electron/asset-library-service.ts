@@ -23,7 +23,7 @@ const kindOf = (value: unknown): LibraryKind => (LIBRARY_KINDS as readonly unkno
 const revision = (value: unknown): number => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : error('invalid_argument', 'The exact item revision is required.', 'library.revision_required');
 const fields = (value: Record<string, any>, allowed: string[]) => { const unknown = Object.keys(value).filter(key => !allowed.includes(key)); if (unknown.length) error('invalid_argument', `Unsupported fields: ${unknown.join(', ')}.`, 'library.unsupported_fields', { fields: unknown.join(', ') }); };
 /** What a style preset holds beside its name, group, prompt and notes (contracts StylePresetPayloadSchema); an agent writes them with create and update. */
-const STYLE_PRESET_AUTHORED = ['artists', 'negativePrompt', 'textNegativePrompt', 'params'] as const;
+const STYLE_PRESET_AUTHORED = ['artists', 'negativePrompt', 'textNegativePrompt', 'characterStylePrompt', 'textStylePrompt', 'params'] as const;
 const PREVIEW_COMMANDS = ['add-preview', 'label-preview', 'remove-preview'];
 export function createAssetLibraryService(options: {
   repository: LibraryRepository;

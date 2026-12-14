@@ -93,19 +93,21 @@ async function run(argv, io, write, print, setPretty) {
     const local = (code, message, extra) => failureOutput(code, String(message), extra);
     const progress = {};
     try {
-      const { exit, output } = await runCommand(parsed, { io: { cwd, env, signal: controller.signal, progress }, resolved, ...(io.runOptions ?? {}) });
+      const { exit, output } = await runCommand(parsed, { io: { cwd, env, signal: controller.signal, progress, stderr: io.stderr }, resolved, ...(io.runOptions ?? {}) });
       print(output);
       return exit;
     } catch (error) {
       const enqueue = progress.enqueue ?? error?.context?.enqueue;
-      const extra = enqueue ? { enqueue } : {};
+      const extra = { ...(enqueue && { enqueue }), ...(progress.key && { key: progress.key }) };
       if (controller.signal.aborted) {
-        const message = progress.stage === 'enqueued' ? INTERRUPTED.waiting(enqueue?.batchId) : progress.stage === 'enqueue' ? INTERRUPTED.enqueue : INTERRUPTED.other;
+        const message = progress.key
+          ? 'Interrupted. Continue with nai generate resume <key> and the same export options. A new key starts another run.'
+          : progress.stage === 'enqueued' ? INTERRUPTED.waiting(enqueue?.batchId) : progress.stage === 'enqueue' ? INTERRUPTED.enqueue : INTERRUPTED.other;
         print(failureOutput('interrupted', message, extra));
         return stopped === 'SIGTERM' ? EXIT.terminated : EXIT.interrupted;
       }
       if (error instanceof ToolFailure) { print({ ok: false, error: error.error, ...extra }); return EXIT.toolError; }
-      if (error instanceof OutputFailure) { print({ ok: false, error: { ...error.error, stage: 'output' }, result: error.result }); return EXIT.output; }
+      if (error instanceof OutputFailure) { print({ ok: false, error: { ...error.error, stage: 'output' }, ...(progress.key && { key: progress.key }), result: error.result }); return EXIT.output; }
       if (error instanceof CliUsageError || error instanceof CliFileError) {
         print(local(error.code, error.message));
         return error.exit === 'output' ? EXIT.output : EXIT.usage;
@@ -128,7 +130,7 @@ function isMainModule() {
 if (isMainModule()) {
   // A reader that closed the pipe early (`nai … | head`) is not an error of nai.
   process.stdout.on('error', error => { if (error?.code === 'EPIPE') process.exit(process.exitCode ?? 0); });
-  const code = await main(process.argv.slice(2));
+  const code = await main(process.argv.slice(2), { stderr: text => process.stderr.write(text) });
   process.exitCode = code;
   // Leave once everything written to stdout is flushed (writes complete in order; a pipe may be asynchronous), without
   // waiting for idle keep-alive connections of the tag lookups.

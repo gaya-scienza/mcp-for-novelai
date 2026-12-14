@@ -1,7 +1,7 @@
 // nai batch preparation (src/cli-batch.mjs) with a scripted prepare callback. Offline; nothing is written.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareBatch, validateNames } from '../src/cli-batch.mjs';
+import { batchItems, prepareBatch, validateNames } from '../src/cli-batch.mjs';
 import { CliUsageError } from '../src/cli-spec.mjs';
 
 const uuid = index => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
@@ -80,4 +80,23 @@ test('prepareBatch: any blocked item yields no enqueue list', async () => {
   const readiness = { status: 'blocked', issues: [{ code: 'source_missing' }] };
   const result = await prepareBatch(plan(3), async args => at(args) === 1 ? readback(1, { ready: false, readiness, next: 'fix it', warnings: [{ code: 'x', message: 'y' }] }) : readback(at(args)), 2);
   assert.deepEqual(result, { ready: false, mode: 't2i', blocked: [{ name: '图1', recipeId: uuid(1), recipeRevision: 1, readiness, next: 'fix it' }], warnings: [{ name: '图1', code: 'x', message: 'y' }] });
+});
+
+test('batchItems: unnamed items are numbered by position, padded to the longest number, never onto a written name', () => {
+  const names = items => batchItems({ defaults: { mode: 't2i' }, items }).names;
+  assert.deepEqual(names([{}, {}, {}]), ['01', '02', '03']);
+  assert.deepEqual(names([{}, { name: 'cover' }, {}]), ['01', 'cover', '03']);
+  assert.deepEqual(names([{}, { name: '03' }, {}, {}]), ['01', '03', '04', '05']);
+  assert.deepEqual(names([{ name: '０１' }, {}]), ['０１', '02'], 'written names are compared as validateNames compares them');
+  assert.deepEqual(names(Array.from({ length: 100 }, () => ({}))).slice(0, 2), ['001', '002']);
+  // A written name pushing the last number past the width widens every number.
+  const pushed = names([...Array.from({ length: 98 }, () => ({})), { name: '99' }, {}]);
+  assert.deepEqual([pushed[0], pushed[98], pushed[99]], ['001', '99', '100']);
+  for (const bad of [null, '', 'a/b', 3]) assert.throws(() => names([{}, { name: bad }]), CliUsageError, JSON.stringify(bad));
+  assert.throws(() => names([{ name: 'a' }, { name: 'A' }]), usageError(/repeats/));
+});
+
+test('prepareBatch: numbered names reach the receipt', async () => {
+  const result = await prepareBatch({ defaults: { mode: 't2i' }, items: [{ positivePrompt: 'p0' }, { positivePrompt: 'p1' }] }, async args => readback(at(args)));
+  assert.deepEqual(result.items.map(item => item.name), ['01', '02']);
 });

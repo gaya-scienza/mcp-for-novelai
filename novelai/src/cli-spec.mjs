@@ -6,12 +6,14 @@
  * (src/cli-run.mjs); `call` reaches any tool with raw JSON arguments.
  */
 
+import { styleCommands } from './cli-style-spec.mjs';
+
 /** Process exit codes of `nai`. */
 export const EXIT = Object.freeze({
   ok: 0,
   /** The tool answered an error ({ok:false, error} on stdout). */
   toolError: 1,
-  /** The command line or a local input file was wrong; nothing was sent to the app. */
+  /** The command line or a local input file was wrong; a style lookup may have run. */
   usage: 2,
   /** The call succeeded but its output (an image, a recipe or receipt file) could not be written; the result says what happened. */
   output: 3,
@@ -52,7 +54,26 @@ const batchOut = { type: 'string', value: '<folder>', help: 'Export originals an
 const zip = { type: 'flag', help: 'Also write <folder>.zip beside --out, containing the originals and manifest.' };
 const waitOptions = {
   wait: { type: 'enum', values: WAIT, value: 'done|next', help: 'Wait in this call: until the batch ended (done) or saved a new image (next).' },
-  'wait-seconds': { type: 'number', value: '<s>', help: 'Longest wait, 1–1200 seconds (default 300); checked before anything is sent.' },
+  'wait-seconds': { type: 'number', value: '<s>', help: 'Longest wait, 1–1200 seconds (default 300).' },
+};
+
+const draftOptions = {
+  file: { type: 'string', alias: 'f', value: '<plan.json>', help: 'A single recipe, an array of items, or {defaults?,items}. Use - for stdin.' },
+  style: { type: 'string', value: '<name|id>', help: 'Exact style preset. Otherwise use the configured default if any.' },
+  'no-style': { type: 'flag', help: 'Do not apply the CLI default to this draft.' },
+  scene: { type: 'string', value: '<prompt>', help: 'One scene instead of -f.' },
+  character: { type: 'string', value: '<prompt>', help: 'One character with --scene.' },
+  width: { type: 'int', value: '<px>' }, height: { type: 'int', value: '<px>' }, seed: { type: 'seed', value: '<n|null>' },
+  'allow-text': { type: 'flag', help: 'Skip both parts of a preset that suppress writing.' },
+  'negative-remove': { type: 'string', repeat: true, value: '<tag>', help: 'Remove an exact standalone tag from preset negatives. Repeatable.' },
+};
+const deliveryOptions = {
+  out: batchOut, zip, compact,
+  'wait-seconds': waitOptions['wait-seconds'],
+};
+const generationOptions = {
+  group: { type: 'string', value: '<historyGroup>' }, prefix: { type: 'string', value: '<fileNamePrefix>' },
+  interval: { type: 'number', value: '<s>', help: 'Pause between images, 0–60 s.' },
 };
 
 /**
@@ -123,6 +144,14 @@ export const COMMANDS = Object.freeze([
       style: { type: 'enum', values: ['mosaic', 'blur', 'black', 'white'], value: '<style>' }, 'size-px': { type: 'int', value: '<n>' }, 'feather-px': { type: 'int', value: '<n>' }, quality: { type: 'int', value: '<n>' }, preview: { type: 'flag' }, out, force } },
   { path: ['asset', 'collections'], summary: 'List collections (id, name).', tools: 'asset_library' },
 
+  ...styleCommands,
+  { path: ['resolve'], summary: 'Expand a draft with its style and report settings. Never save a recipe or generate.', tools: 'asset_library',
+    options: { ...draftOptions, output: { type: 'string', alias: 'o', value: '<expanded.json>', help: 'Write the plain plan for batch prepare.' } } },
+  { path: ['generate'], summary: 'GENERATE (paid): freeze a draft, enqueue once, wait and optionally export.', tools: 'asset_library, prepare_recipe, enqueue_recipes, read_queue, get_queue_result',
+    options: { ...draftOptions, key: { type: 'string', value: '<key>', help: 'Reuse a key to retry. Omit for a new run; its key is returned in the JSON.' },
+      ...generationOptions, ...deliveryOptions },
+    notes: 'For t2i supply width and height. Omit item names to number them. Retry with nai generate resume <key>, not a new run.' },
+  { path: ['generate', 'resume'], positionals: [{ name: 'key', required: true }], summary: 'Continue a saved run. May GENERATE if not yet queued.', tools: 'enqueue_recipes, read_queue, get_queue_result', options: deliveryOptions },
   { path: ['prepare'], summary: 'Freeze a recipe (prepare_recipe) from a local JSON file, or from the live canvas.', tools: 'prepare_recipe',
     options: { file: { type: 'string', alias: 'f', value: '<recipe.json>', help: 'The recipe object (- for stdin).' }, output: { type: 'string', alias: 'o', value: '<prepared.json>', help: 'Write {recipeId, recipeRevision, inputHash, mode} here for nai enqueue -f (folders are created; never the -f file).' },
       preview: { type: 'flag', help: 'Dry run: check and build without saving (inpaint: saves the mask preview image).' }, seed: { type: 'seed', value: '<n|null>', help: 'Override seed (null: random at enqueue).' },
@@ -131,17 +160,17 @@ export const COMMANDS = Object.freeze([
       revise: { type: 'string', value: '<recipeId>', help: 'Save a new revision of this recipe (with --expected-revision).' }, 'expected-revision': { type: 'int', value: '<n>' },
       canvas: { type: 'string', value: '<workspaceId>', help: 'Capture the live canvas at --expected-revision instead of a file.' }, patch: { type: 'json', value: '<json|@file>', help: 'With --canvas: a t2i text patch.' }, out, force },
     notes: 'The readback lists only what the host decided or changed; check its warnings before you enqueue.' },
-  { path: ['batch', 'prepare'], summary: 'Freeze named recipes in parallel. No generation.', tools: 'prepare_recipe',
-    options: { file: { type: 'string', alias: 'f', required: true, value: '<plan.json>', help: '{defaults?, items:[{name, ...recipe}]} (- for stdin). Each item overrides top-level defaults.' },
+  { path: ['batch', 'prepare'], summary: 'Freeze recipes in parallel. No generation.', tools: 'prepare_recipe',
+    options: { file: { type: 'string', alias: 'f', required: true, value: '<plan.json>', help: '{defaults?, items:[{name?, ...recipe}]} (- for stdin). Each item overrides top-level defaults.' },
       output: { type: 'string', alias: 'o', required: true, value: '<prepared.json>', help: 'Write a single named receipt file for nai enqueue -f.' },
       jobs: { type: 'int', value: '<n>', help: 'Concurrent preparations (1–8, default 4). Does not change generation concurrency.' } },
-    notes: 'One mode, one image per name. Review warnings before enqueue. Use a different file for -o.' },
+    notes: 'One mode, one image per item. Missing names are numbered (01, 02, …). Use a different file for -o.' },
   { path: ['enqueue'], summary: 'GENERATE (paid): enqueue prepared recipes, optionally waiting for the batch.', tools: 'enqueue_recipes, read_queue, get_queue_result',
-    options: { key: { type: 'string', value: '<requestKey>', required: true, help: 'Your idempotency key for this intent; reuse it to retry the same intent.' },
+    options: { key: { type: 'string', value: '<key>', required: true, help: 'One key per intent. Reuse it to continue an interrupted enqueue.' }, ...generationOptions,
       file: { type: 'string', alias: 'f', repeat: true, value: '<prepared.json>', help: 'Files with {recipeId, recipeRevision, inputHash} (an object, an array of them, or {items:[…]}). Repeatable.' },
       recipe: { type: 'string', repeat: true, value: '<id>:<revision>:<inputHash>', help: 'A recipe on the command line. Repeatable.' },
       count: { type: 'int', value: '<n>', help: 'Images per recipe (a different count or seeds in a prepared file is a conflict).' }, seeds: { type: 'string', value: '<n,n,…>', help: 'Explicit seeds (one recipe only; length = count).' },
-      group: { type: 'string', value: '<historyGroup>' }, prefix: { type: 'string', value: '<fileNamePrefix>' }, interval: { type: 'number', value: '<s>', help: 'Pause between images, 0–60 s.' }, ...waitOptions, compact, out: { ...batchOut, help: `${batchOut.help} Requires --wait done.` }, zip },
+      ...waitOptions, compact, out: { ...batchOut, help: `${batchOut.help} Requires --wait done.` }, zip },
     notes: 'An answer that is not definite (an unknown outcome, an interruption) is settled by running the same command again with the same --key; never switch keys for the same intent.' },
 
   { path: ['queue', 'list'], summary: 'The shared queue: counts and the first batches.', tools: 'list_queue' },
@@ -321,10 +350,10 @@ const EXIT_TEXT = `Exit codes:
   1    the tool answered an error, also its own argument checks (invalid_arguments: nothing was queued), or nai refused
        what an answer holds: stdout is {"ok":false,"error":{"code","message","details"?}}
   2    nai's own usage or local input error (unknown option, malformed number, unreadable or invalid JSON file);
-       nothing was sent to the app
+       no enqueue was attempted (a style lookup may have run)
   3    the call succeeded but an output file could not be written (the JSON says what was done)
   4    internal error of nai
-  130  interrupted (143: terminated); a write may have happened: read the current state, or run the same enqueue again with the same --key`;
+  130  interrupted (143: terminated); a write may have happened: resume generate with its key, or repeat enqueue with the same --key`;
 
 /** The help text: the overview, or one command (or command group) by its words. */
 export function helpText(words = []) {

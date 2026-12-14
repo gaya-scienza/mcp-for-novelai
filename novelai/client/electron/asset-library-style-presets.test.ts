@@ -47,7 +47,7 @@ async function fixture() {
 }
 const STRUCTURED = {
   artists: [{ name: 'artist:fixture_artist', weight: 1.2, enabled: true }, { name: 'artist:other', weight: -1.5, enabled: false }],
-  negativePrompt: '3d, photo', textNegativePrompt: 'text, speech bubble',
+  negativePrompt: '3d, photo', textNegativePrompt: 'text, speech bubble', characterStylePrompt: 'thick outlines', textStylePrompt: 'no text',
   params: { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler_ancestral', noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'standard' },
   notes: 'One character: Base only.',
 };
@@ -68,7 +68,7 @@ it('create makes a style preset from the given fields, in its group; what is not
     { name: 'x', artists: [{ name: 'artist:a', weight: 1 }] }, { name: 'x', artists: [{ name: 'artist:a', weight: '1', enabled: true }] }, { name: 'x', artists: [{ name: ' ', weight: 1, enabled: true }] },
     { name: 'x', artists: [{ name: 'artist:a', weight: 1, enabled: true, raw: 'artist:a' }] }, { name: 'x', artists: Array.from({ length: 65 }, () => ({ name: 'artist:a', weight: 1, enabled: true })) },
     { name: 'x', params: { model: 'no-such-model' } }, { name: 'x', params: { steps: 51 } }, { name: 'x', params: { steps: 27.5 } }, { name: 'x', params: { cfgScale: 11 } }, { name: 'x', params: { cfgRescale: -0.1 } },
-    { name: 'x', params: { noiseSchedule: 'linear' } }, { name: 'x', params: { ucPreset: 4 } }, { name: 'x', params: { width: 832 } }, { name: 'x', negativePrompt: 3 },
+    { name: 'x', params: { noiseSchedule: 'linear' } }, { name: 'x', params: { ucPreset: 4 } }, { name: 'x', params: { width: 832 } }, { name: 'x', negativePrompt: 3 }, { name: 'x', characterStylePrompt: 3 }, { name: 'x', textStylePrompt: ['no text'] },
   ]) await expect(f.call({ action: 'create', kind: 'style_preset', patch }), JSON.stringify(patch).slice(0, 120)).rejects.toMatchObject({ code: 'invalid_argument' });
   // Other kinds are not made here.
   for (const kind of ['positive_preset', 'prompt_chunk', 'history', 'tag']) await expect(f.call({ action: 'create', kind, patch: { name: 'x' } })).rejects.toMatchObject({ code: 'invalid_argument' });
@@ -86,8 +86,8 @@ it('update writes the structured fields, each replacing the stored value as a wh
   const artists = [{ ...STRUCTURED.artists[0], enabled: false }, STRUCTURED.artists[1]];
   expect((await update({ artists, notes: 'Two characters: use character boxes.' })).payload).toEqual({ ...item.payload, params: { steps: 23 }, artists, notes: 'Two characters: use character boxes.' });
   // Cleared with empty values.
-  const cleared = await update({ artists: [], params: {}, negativePrompt: '', textNegativePrompt: '', notes: '' });
-  expect(cleared.payload).toEqual({ ...item.payload, artists: [], params: {}, negativePrompt: '', textNegativePrompt: '', notes: '' });
+  const cleared = await update({ artists: [], params: {}, negativePrompt: '', textNegativePrompt: '', characterStylePrompt: '', textStylePrompt: '', notes: '' });
+  expect(cleared.payload).toEqual({ ...item.payload, artists: [], params: {}, negativePrompt: '', textNegativePrompt: '', characterStylePrompt: '', textStylePrompt: '', notes: '' });
   expect(cleared.revision).toBe(4);
   expect(f.repository.readVersions('style_preset', item.id).map(value => value.revision)).toEqual([1, 2, 3, 4]);
   // The same checks as create; sample images are never written through update; other kinds do not take these fields.

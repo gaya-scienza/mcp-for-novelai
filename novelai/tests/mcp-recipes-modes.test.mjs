@@ -1936,6 +1936,36 @@ test('stylePresetId: one read of the preset, then the recipe is frozen with its 
   assert.deepEqual(archived.warnings.map(warning => warning.code), ['style_preset_archived']);
 });
 
+test('stylePresetId: the text style, the character style of the first character and negativeRemove are frozen as plain text, and the readback says what each did', async t => {
+  const h = await realHost(t);
+  const { call: agent } = await connect(t, h.bridge, { compact: true });
+  const preset = { ...STYLE_PRESET, payload: { ...STYLE_PRESET.payload, textStylePrompt: '-1::text::', characterStylePrompt: 'flat color, thick outline', negativePrompt: '3d, photo, 1.2::photo, blurry::', params: { ...STYLE_PRESET.payload.params, model: 'nai-diffusion-5-full' } } };
+  const minimal = { mode: 't2i', stylePresetId: 'style-ink', positivePrompt: '2girls, garden', seed: 1234, width: 832, height: 1216,
+    characters: [{ prompt: '1girl, red hair', useCoords: false }, { prompt: '1girl, flat color, thick outline', useCoords: false }] };
+  libraryHasPreset(h, preset);
+  const saved = ok(await agent('prepare_recipe', { ...minimal, negativePrompt: 'photo', negativeRemove: ['photo', 'speech bubble', 'watermark'] }));
+  assert.deepEqual(saved.effective.stylePreset, { id: 'style-ink', revision: 4, name: 'Ink', stylePrompt: `${INK_STYLE}, -1::text::`, negativePrompt: '3d, 1.2::photo, blurry::, text, photo',
+    artists: { used: 3, off: 1 }, textStyle: 'applied', characterStyle: { prompt: 'flat color, thick outline', status: 'prefixed' },
+    negative: { style: 'applied', text: 'applied', yours: 'appended', removed: ['photo', 'speech bubble'], notFound: ['watermark'] },
+    params: ['model', 'steps', 'cfgScale', 'sampler', 'noiseSchedule', 'ucPreset', 'qualityPreset'], notes: 'One character: Base only.' });
+  assert.deepEqual(saved.warnings.map(warning => [warning.code, warning.field, warning.tags]), [['negative_remove_unmatched', 'negativeRemove', ['watermark']]]);
+  const authored = json(await h.service.read_queue_recipe({ recipeId: saved.recipeId, recipeRevision: 1 })).snapshot.reviewInput.authored;
+  assert.deepEqual(authored.charCaptions.map(character => character.prompt),
+    ['flat color, thick outline, 1girl, red hair', '1girl, flat color, thick outline'], 'only the first character, and the second keeps its own text');
+
+  // applyCharacterStyle:false and allowText:true: the characters as written, no text parts.
+  libraryHasPreset(h, preset);
+  const off = ok(await agent('prepare_recipe', { ...minimal, preview: true, applyCharacterStyle: false, allowText: true }));
+  assert.deepEqual([off.effective.stylePreset.stylePrompt, off.effective.stylePreset.textStyle, off.effective.stylePreset.characterStyle.status, off.effective.stylePreset.negative.text], [INK_STYLE, 'skipped', 'off', 'skipped']);
+  // A first character that already holds the style whole is not changed; without characters none is created.
+  libraryHasPreset(h, preset);
+  const present = ok(await agent('prepare_recipe', { ...minimal, preview: true, characters: [{ prompt: 'thick outline, 1girl, flat color, thick outline', useCoords: false }] }));
+  assert.equal(present.effective.stylePreset.characterStyle.status, 'present');
+  libraryHasPreset(h, preset);
+  const alone = ok(await agent('prepare_recipe', { ...omit(minimal, 'characters'), preview: true }));
+  assert.equal(alone.effective.stylePreset.characterStyle.status, 'no_character');
+});
+
 test('stylePresetId: what cannot be applied is refused with nothing saved (a wrong field, an unknown preset, a reply that is not that preset, a text that no longer fits)', async t => {
   const h = await realHost(t);
   const { call: agent } = await connect(t, h.bridge, { compact: true });
@@ -1945,6 +1975,11 @@ test('stylePresetId: what cannot be applied is refused with nothing saved (a wro
   for (const [args, pattern] of [
     [{ ...omit(minimal, 'stylePresetId'), ...GEN, allowText: true }, /allowText .* needs stylePresetId/],
     [{ ...minimal, allowText: 'yes' }, /allowText must be boolean/],
+    [{ ...omit(minimal, 'stylePresetId'), ...GEN, applyCharacterStyle: false }, /applyCharacterStyle .* needs stylePresetId/],
+    [{ ...omit(minimal, 'stylePresetId'), ...GEN, negativeRemove: ['text'] }, /negativeRemove .* needs stylePresetId/],
+    [{ ...minimal, applyCharacterStyle: 'no' }, /applyCharacterStyle must be boolean/],
+    [{ ...minimal, negativeRemove: 'text' }, /arguments|negativeRemove must be an array/],
+    [{ ...minimal, negativeRemove: ['text', ' '] }, /arguments|negativeRemove must be an array/],
     [{ ...minimal, stylePresetId: '  ' }, /arguments|stylePresetId/],
     [{ mode: 'upscale', source, stylePresetId: 'style-ink' }, /mode upscale does not accept: stylePresetId/],
     [{ mode: 'director', source, tool: 'bg-removal', stylePresetId: 'style-ink' }, /mode director does not accept: stylePresetId/],

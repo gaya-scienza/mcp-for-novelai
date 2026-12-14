@@ -1183,7 +1183,7 @@ async function restoreStylePreviews(
   return reconcileStylePromptPreviewImages(presetId, previews, app.getPath("userData"));
 }
 
-const STYLE_PRESET_STRUCTURED_FIELDS = ["artists", "negativePrompt", "textNegativePrompt", "params", "notes"] as const;
+const STYLE_PRESET_STRUCTURED_FIELDS = ["artists", "negativePrompt", "textNegativePrompt", "characterStylePrompt", "textStylePrompt", "params", "notes"] as const;
 
 async function restorePromptPresets(
   zip: ReadableBackupZip,

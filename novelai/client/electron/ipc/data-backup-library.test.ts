@@ -337,7 +337,7 @@ it.each([
   }
   const structured = {
     artists: [{ name: 'artist:fixture_artist', weight: 1.2, enabled: true }, { name: 'artist:other', weight: -1.5, enabled: false }],
-    negativePrompt: '3d, photo', textNegativePrompt: 'text, speech bubble',
+    negativePrompt: '3d, photo', textNegativePrompt: 'text, speech bubble', characterStylePrompt: 'thick outlines', textStylePrompt: 'no text',
     params: { model: 'nai-diffusion-5-full', sampler: 'k_euler_ancestral', noiseSchedule: 'karras', steps: 28, cfgScale: 5, cfgRescale: 0, ucPreset: 0, qualityPreset: 'standard' },
     notes: 'One character: Base only.',
   };

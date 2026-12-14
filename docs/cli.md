@@ -10,6 +10,8 @@ installed.
 - [Folders](#folders)
 - [Inbox files](#inbox-files)
 - [Commands](#commands)
+- [Styles and generation](#styles-and-generation)
+- [Named batches](#named-batches)
 - [Recipes as files](#recipes-as-files)
 - [Images](#images)
 - [Output and exit codes](#output-and-exit-codes)
@@ -97,6 +99,9 @@ names in the study inbox.
 | `nai material list\|read\|search\|save\|archive\|export\|import\|cover\|set-cover` | `material_library` | Prompt materials, tag search, a tag's cover |
 | `nai study import\|list\|read\|image\|original\|update` | `material_studies` | Imported images |
 | `nai asset list\|read\|recipe\|image\|export\|censor\|collections` | `asset_library` | The library; `recipe` writes a history image's settings as a recipe file |
+| `nai style list\|show\|create\|update\|export\|default` | `asset_library` | Manage presets and the CLI default |
+| `nai resolve -f <draft.json> [-o <plan.json>]` | `asset_library` if needed | Check and expand without saving a recipe |
+| `nai generate -f <draft.json> [--key <key>]` or `nai generate resume <key>` | `asset_library`, `prepare_recipe`, `enqueue_recipes`, `read_queue`, `get_queue_result` as needed | **Generate** (paid), wait and optionally export |
 | `nai prepare -f <recipe.json>` or `--canvas <workspaceId> --expected-revision <n>` | `prepare_recipe` | Freeze a recipe from a file or the live canvas |
 | `nai batch prepare -f <plan.json> -o <prepared.json>` | `prepare_recipe` | Freeze named recipes in parallel |
 | `nai enqueue --key <key> -f <prepared.json>… [--wait done\|next]` | `enqueue_recipes` (+ `read_queue`, `get_queue_result`) | **Generate** (paid), optionally waiting for the batch |
@@ -108,8 +113,84 @@ JSON arguments (`nai call`, `--mask`, `--patch`) can be written inline, as `@fil
 when the shell's quoting gets in the way (Windows `cmd` in particular).
 
 `nai <command> --help` lists the options of each. Global options, accepted anywhere: `--data-dir`, `--project`,
-`--image-dir`, `--pretty`, `--help`, `--version`. Every action of every tool that has no command of its own (style
-presets, collections, covers, deletes and restores …) is reached with `nai call`.
+`--image-dir`, `--pretty`, `--help`, `--version`. Every action of every tool that has no command of its own (preview images,
+collections, covers, deletes and restores …) is reached with `nai call`.
+
+## Styles and generation
+
+A style preset can supply the style text, two ways to suppress writing, a first-character prefix, negative tags and
+sampling settings. It never supplies the size. For example, save this as `ink.json`:
+
+```json
+{
+  "name": "Ink", "prompt": "ink drawing, watercolor",
+  "textStylePrompt": "no text", "textNegativePrompt": "speech bubble",
+  "characterStylePrompt": "fine outlines", "negativePrompt": "blurry, monochrome",
+  "params": {"model":"nai-diffusion-5-full", "steps":28, "cfgScale":5, "cfgRescale":0,
+    "sampler":"k_euler", "noiseSchedule":"karras", "qualityPreset":"none", "ucPreset":3}
+}
+```
+
+```sh
+nai style create -f ink.json      # creates a new preset each time
+nai style default set Ink
+nai resolve --scene 'harbor at dawn' --width 1152 --height 896 -o expanded.json
+```
+
+`nai style list` marks the default. `show`, `export <style> -o file.json`, `update <style> -f patch.json` and
+`default set` take an exact id or unique exact name. Export writes editable fields, not sample images or identity.
+An update replaces each supplied field as a whole; `--expected-revision` defaults to the revision just read.
+`nai style default` reads the selection; `nai style default clear` removes it. Only the id is saved locally in
+`<data folder>/nai-cli/default-style.json`; a missing preset is not silently replaced. The app, MCP tools, `prepare`
+and `batch prepare` do not inherit this selection.
+
+A draft may be a single recipe (default name `image`), an array or a [batch with defaults](#named-batches).
+For example, save this as `draft.json` (the images will be named `01.png` and `02.png`):
+
+```json
+{
+  "defaults": {"width": 896, "height": 1152},
+  "items": [
+    {"scene": "harbor at dawn", "character": "a sailor"},
+    {"scene": "harbor at dusk", "width": 1152, "height": 896, "negativeRemove": ["monochrome"]}
+  ]
+}
+```
+
+`scene` is `positivePrompt`; `character` is one character prompt with `useCoords:false`. Use `characters` instead
+for more control. The default mode is `t2i`, seed is random, and `--width`, `--height` and `--seed` override the file.
+Give **one** of `--style`, the draft's `style` (name or id) or `stylePresetId` (id only). Without a selector the CLI
+default applies even if the draft has a `stylePrompt`: it is appended to the preset. Skip the default with `--no-style`.
+A complete raw recipe (all required fields, no `scene` or `character` shorthand), including an expanded plan or a
+recipe from history, does not get styled again. Upscale and Director never use presets.
+Write any sampling fields the preset lacks. `--allow-text` skips both text-suppression fields. `--negative-remove`
+can be repeated for exact top-level preset tags; it never removes your own negatives. Use `applyCharacterStyle:false`
+to skip the first-character prefix. `resolve` checks the draft locally after reading presets; `-o` writes a plain
+plan containing the full prompts. Source files, masks and host-specific checks still need `prepare_recipe`.
+
+```sh
+nai generate -f draft.json --out ./images --zip
+```
+
+`generate` accepts the same draft options as `resolve`, waits for completion (default 300 s; `--wait-seconds` 1–1200)
+and uses compact output with `--out`. Check `batch.status` and the export count; a timeout is not a completed batch.
+The optional `resolve` check is never required. Warnings are reported in `preparationWarnings` without an extra
+confirmation step. An invalid draft or a blocked recipe stops before enqueue.
+
+**Every keyless invocation starts a new run.** Before the paid call, `generate` saves the frozen recipe identities,
+names, warnings, style revisions and a request digest in `<data folder>/nai-cli/runs/`. The automatic key is printed
+on stderr before enqueue, and returned as `key` in the JSON, including on interruption or export failure. To retry:
+
+```sh
+nai generate resume <key> --out ./images --zip
+```
+
+Resume needs neither the draft nor the preset. It can enqueue a not-yet-accepted run; once the receipt is recorded it
+only waits and optionally exports. A lost enqueue reply is recovered using the same host key. For automatic retries
+of the original command, supply `--key harbor-01` from the beginning. A change to the draft, generation flags,
+`--group`, `--prefix` or `--interval` under a saved key is refused (`run_key_conflict`); delivery options can change.
+If freezing failed before a key was returned, fix the input and repeat the original command. Keep the local records
+for recovery. None of these commands changes the queue's generation concurrency.
 
 ## Recipes as files
 
@@ -174,8 +255,8 @@ nai batch prepare -f plan.json -o prepared.json --jobs 4
 nai enqueue -f prepared.json --key views-01 --group views --prefix views --wait done --out ./views --zip --compact
 ```
 
-`defaults` is optional. Each item replaces top-level fields, including entire arrays. Use distinct file stems (not
-paths), one new recipe per name, all in one mode. No canvas, preview, revision, `count` or `seeds`. `--jobs` (1–8,
+`defaults` is optional. Each item replaces top-level fields, including entire arrays. Names are optional, numbered
+`01`, `02`, … by default. Supplied names must be distinct file stems, not paths. All items must use one mode. No canvas, preview, revision, `count` or `seeds`. `--jobs` (1–8,
 default 4) only controls concurrent preparation, never generation. On failure, already saved recipes can remain but
 no receipt is written; do not use an older file at that path. Local names travel in the receipt, not the host queue.
 Named export on enqueue uses one receipt alone. `--compact` on `enqueue` and `queue read` omits per-image paths and
@@ -219,7 +300,7 @@ you gave them.
 | --- | --- | --- |
 | 0 | Success | The tool's answer (plus `savedImages`, `file` or `receiptFile`) |
 | 1 | The tool answered an error — also its own argument checks (`invalid_arguments`: nothing was sent or queued) — or `asset recipe` found no recipe to write (`recipe_not_reproducible`), or the wait after a successful enqueue failed (`wait_failed`) | `{"ok":false,"error":{"code","message","details"?}}`, the server's own envelope ([Errors](mcp-tools.md#errors)) |
-| 2 | `nai`'s own usage or local input error (unknown option, malformed number, `--wait-seconds` outside 1–1200, unreadable or invalid JSON — the error names the line and column, never the content —, over 16 MiB, `prepare -o` naming the `-f` file); nothing was sent | `{"ok":false,"error":{"code","message"}}` |
+| 2 | `nai`'s own usage or local input error (unknown option, malformed number, `--wait-seconds` outside 1–1200, unreadable or invalid JSON — the error names the line and column, never the content —, over 16 MiB, `prepare -o` naming the `-f` file); no enqueue was attempted (a style lookup may have run) | `{"ok":false,"error":{"code","message"}}` |
 | 3 | The call succeeded but an output file could not be written | `{"ok":false,"error":{…,"stage":"output"},"result":…}` |
 | 4 | Internal error of `nai`, a working directory that is gone (`cwd_unavailable`), or the launcher found no app or build | `{"ok":false,"error":{…}}` |
 | 130, 143 | Interrupted (SIGINT, SIGTERM); a write may or may not have happened | `{"ok":false,"error":{"code":"interrupted",…}}` |
