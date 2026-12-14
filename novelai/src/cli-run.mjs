@@ -24,6 +24,8 @@ import { QUEUE_WAIT } from './queue-control.mjs';
 import { MATERIAL_EXPORTS, MATERIAL_INBOX } from './material-tools.mjs';
 import { STUDY_EXPORTS, STUDY_INBOX } from './study-tools.mjs';
 import { VERSION } from './version.mjs';
+import { prepareBatch, validateNames } from './cli-batch.mjs';
+import { exportBatch } from './cli-export.mjs';
 import { CliUsageError, EXIT } from './cli-spec.mjs';
 import { CliFileError, jsonFileText, readJsonArgument, readJsonFile, sameFile, saveImages, shown, stageIntoInbox, writeOutputFile } from './cli-files.mjs';
 import { REFERENCES_NOTE, RecipeExtractionError, RecipeReferenceError, enqueueItemFromArgument, enqueueItemsFromFile, historyToRecipe, madeWith, parseSetValue, preparedReceipt, recipeSummary } from './cli-recipe.mjs';
@@ -170,6 +172,47 @@ async function historyIdentity(ctx, id, kind = 'history') {
   const { value } = await invoke(ctx, 'asset_library', defined({ action: 'read', kind, id, revision: ctx.options.revision }));
   if (kind === 'history') return { revision: value.revision, assetId: ctx.options['asset-id'] ?? value.assetId };
   return { revision: value?.item?.revision ?? value?.revision };
+}
+
+// Names stay on the CLI side: the host sees exactly the same recipe references and paid plan as before.
+function receiptNames(receipt) {
+  if (!Array.isArray(receipt?.items) || !receipt.items.length) usage('Expected a named receipt from nai batch prepare.');
+  return validateNames(receipt.items.map(item => item?.name));
+}
+
+const shortBatch = ({ results, dir, pathBase, ...status }) => status;
+const shortReceipt = ({ seeds, ...receipt }) => receipt;
+
+async function readBatch(ctx, batchId) {
+  const o = ctx.options;
+  return (await invoke(ctx, 'read_queue', defined({ batchId, wait: o.wait ? defined({ until: o.wait, seconds: o['wait-seconds'] }) : undefined }))).value;
+}
+
+// No partial directory on a wait timeout. Recover either a timeout or a local write failure with queue export.
+async function deliver(ctx, batch, names) {
+  if (!['succeeded', 'partial', 'cancelled', 'blocked'].includes(batch.status) && !batch.cleaned)
+    return { exported: 0, skipped: 'Batch has not ended. Use nai queue export with --wait done later.' };
+  if (!batch.results?.length) return { exported: 0, skipped: 'No saved images in this batch.' };
+  const { batchId } = batch;
+  const result = { enqueue: ctx.progress.enqueue, batch: shortBatch(batch) };
+  try {
+    if (names && names.length !== batch.count) throw new CliFileError('name_count_mismatch', `The receipt has ${names.length} names for ${batch.count} images.`, 'output');
+    result.export = await exportBatch(batch, {
+      directory: ctx.shown(ctx.options.out), zip: ctx.options.zip, names, signal: ctx.signal,
+      fetchImage: async ({ itemIndex, index = 0, historyId }) => {
+        const { value, images } = await invoke(ctx, 'get_queue_result', { batchId, itemIndex, index });
+        if (images.length !== 1 || (historyId && value.historyId !== historyId))
+          throw new CliFileError('invalid_image', `Missing or mismatched image at item ${itemIndex}, result ${index}.`, 'output');
+        return images[0];
+      },
+    });
+  } catch (error) {
+    if (error instanceof ToolFailure) throw error;
+    throw new OutputFailure(error, result);
+  }
+  if (result.export.errors?.length) throw new OutputFailure(new CliFileError('export_incomplete',
+    `Some originals could not be exported. Retry with nai queue export ${batchId}, not enqueue.`), result);
+  return result.export;
 }
 
 const HANDLERS = {
@@ -394,13 +437,37 @@ const HANDLERS = {
     return ok(result);
   },
 
+  async 'batch prepare'(ctx) {
+    const { file, output, jobs } = ctx.options;
+    const target = ctx.shown(output);
+    if (file !== '-' && await sameFile(ctx.shown(file), target)) usage('-o must not replace the batch plan given with -f.');
+    const plan = await readJsonFile(file, { label: 'The batch plan', cwd: ctx.cwd });
+    const prepared = await prepareBatch(plan, async args => (await invoke(ctx, 'prepare_recipe', args)).value, jobs);
+    if (!prepared.ready) throw new ToolFailure({ code: 'recipe_blocked', message: 'Batch not ready. No receipt written; nothing queued.', details: prepared });
+    const { items, warnings } = prepared;
+    try { await writeOutputFile(target, jsonFileText({ items }), { display: output }); }
+    catch (error) { throw outputFailure(error, { items, warnings }); }
+    return ok({ ready: items.length, warnings, receiptFile: target });
+  },
+
   async enqueue(ctx) {
     const o = ctx.options;
     // Everything the wait needs is checked before the (paid) enqueue: a wrong value must not surface after it.
     checkWait(o);
+    if (o.zip && !o.out) usage('--zip requires --out <folder>.');
+    if (o.out && o.wait !== 'done') usage('--out requires --wait done.');
     const items = [];
+    let names;
     try {
-      for (const file of o.file ?? []) items.push(...enqueueItemsFromFile(await readJsonFile(file, { label: 'The prepared file', cwd: ctx.cwd }), file === '-' ? 'stdin' : shown(file)));
+      for (const file of o.file ?? []) {
+        const input = await readJsonFile(file, { label: 'The prepared file', cwd: ctx.cwd });
+        items.push(...enqueueItemsFromFile(input, file === '-' ? 'stdin' : shown(file)));
+        if (o.out && Array.isArray(input?.items) && input.items.some(item => item?.name !== undefined)) {
+          if (o.file.length !== 1 || o.recipe || (o.count ?? 1) !== 1 || o.seeds || items.some(item => (item.count ?? 1) !== 1 || item.seeds))
+            usage('Named export takes one batch receipt, one image per name.');
+          names = receiptNames(input);
+        }
+      }
       for (const text of o.recipe ?? []) items.push(enqueueItemFromArgument(text));
     } catch (error) { if (error instanceof RecipeReferenceError) usage(error.message); throw error; }
     if (!items.length) usage('nai enqueue needs -f <prepared.json> or --recipe <id>:<revision>:<inputHash>.');
@@ -423,23 +490,33 @@ const HANDLERS = {
     ctx.progress.stage = 'enqueue';
     const { value: receipt } = await invoke(ctx, 'enqueue_recipes', args);
     ctx.progress.stage = 'enqueued'; ctx.progress.enqueue = receipt;
-    if (o.wait === undefined) return ok(receipt);
+    const enqueue = o.compact ? shortReceipt(receipt) : receipt;
+    if (o.wait === undefined) return ok(enqueue);
     if (typeof receipt?.batchId !== 'string') return ok({ enqueue: receipt, wait: { skipped: 'The answer names no batch to wait for.' } });
-    try {
-      const { value: batch } = await invoke(ctx, 'read_queue', { batchId: receipt.batchId, wait: defined({ until: o.wait, seconds: o['wait-seconds'] }) });
-      return ok({ enqueue: receipt, batch });
-    } catch (error) {
+    let batch;
+    try { batch = await readBatch(ctx, receipt.batchId); }
+    catch (error) {
       // The batch is queued: whatever the wait met, the answer says so first, never "nothing was sent".
       if (error instanceof ToolFailure) throw new ToolFailure({ code: 'wait_failed', message: `The enqueue was accepted (batch ${receipt.batchId}); only the wait failed (${error.error?.code ?? 'error'}). Follow the batch with nai queue read ${receipt.batchId} --wait done; do not enqueue again.`, waitError: error.error }, { enqueue: receipt });
       throw error;
     }
+    const result = { enqueue, batch: o.compact ? shortBatch(batch) : batch };
+    if (o.out) result.export = await deliver(ctx, batch, names);
+    return ok(result);
   },
 
   async 'queue list'(ctx) { return ok((await invoke(ctx, 'list_queue', {})).value); },
   async 'queue read'(ctx) {
     const o = ctx.options;
     checkWait(o);
-    return ok((await invoke(ctx, 'read_queue', defined({ batchId: ctx.positionals.batchId, wait: o.wait ? defined({ until: o.wait, seconds: o['wait-seconds'] }) : undefined }))).value);
+    const batch = await readBatch(ctx, ctx.positionals.batchId);
+    return ok(o.compact ? shortBatch(batch) : batch);
+  },
+  async 'queue export'(ctx) {
+    checkWait(ctx.options);
+    const names = ctx.options.file ? receiptNames(await readJsonFile(ctx.options.file, { label: 'The batch receipt', cwd: ctx.cwd })) : undefined;
+    const batch = await readBatch(ctx, ctx.positionals.batchId);
+    return ok({ batch: shortBatch(batch), export: await deliver(ctx, batch, names) });
   },
   async 'queue result'(ctx) {
     const o = ctx.options;

@@ -98,7 +98,9 @@ names in the study inbox.
 | `nai study import\|list\|read\|image\|original\|update` | `material_studies` | Imported images |
 | `nai asset list\|read\|recipe\|image\|export\|censor\|collections` | `asset_library` | The library; `recipe` writes a history image's settings as a recipe file |
 | `nai prepare -f <recipe.json>` or `--canvas <workspaceId> --expected-revision <n>` | `prepare_recipe` | Freeze a recipe from a file or the live canvas |
-| `nai enqueue --key <key> -f <prepared.json>… [--wait done\|next]` | `enqueue_recipes` (+ `read_queue`) | **Generate** (paid), optionally waiting for the batch |
+| `nai batch prepare -f <plan.json> -o <prepared.json>` | `prepare_recipe` | Freeze named recipes in parallel |
+| `nai enqueue --key <key> -f <prepared.json>… [--wait done\|next]` | `enqueue_recipes` (+ `read_queue`, `get_queue_result`) | **Generate** (paid), optionally waiting for the batch |
+| `nai queue export <batchId> --out <dir>` | `read_queue`, `get_queue_result` | Export the originals of a finished batch |
 | `nai queue list\|read\|result` | `list_queue`, `read_queue`, `get_queue_result` | The queue, one batch (`--wait`), its images |
 | `nai workspace read` (`nai ws`) | `read_workspace` | The live canvas |
 
@@ -147,6 +149,49 @@ nai queue result <batchId>                        # the batch's thumbnails as fi
   is `wait_failed` (the wait's own error in `waitError`) and says that the batch is queued and to follow it with `nai
   queue read <batchId> --wait done`, with `enqueue` beside it; an interruption while waiting says the same, one during
   the enqueue itself says to repeat the command with the same key.
+
+## Named batches
+
+Save one `plan.json` instead of a file per image:
+
+```json
+{
+  "defaults": {
+    "mode": "t2i", "model": "nai-diffusion-5-full", "width": 896, "height": 1152,
+    "sampler": "k_euler", "noiseSchedule": "karras", "steps": 28, "cfgScale": 5,
+    "qualityPreset": "standard", "ucPreset": 3, "seed": null, "stylePrompt": "", "negativePrompt": ""
+  },
+  "items": [
+    {"name": "dawn", "positivePrompt": "mountain lake at sunrise"},
+    {"name": "dusk", "width": 1152, "height": 896, "positivePrompt": "city skyline at dusk"}
+  ]
+}
+```
+
+```sh
+nai batch prepare -f plan.json -o prepared.json --jobs 4
+# Only after success and checking warnings (the next command generates):
+nai enqueue -f prepared.json --key views-01 --group views --prefix views --wait done --out ./views --zip --compact
+```
+
+`defaults` is optional. Each item replaces top-level fields, including entire arrays. Use distinct file stems (not
+paths), one new recipe per name, all in one mode. No canvas, preview, revision, `count` or `seeds`. `--jobs` (1–8,
+default 4) only controls concurrent preparation, never generation. On failure, already saved recipes can remain but
+no receipt is written; do not use an older file at that path. Local names travel in the receipt, not the host queue.
+Named export on enqueue uses one receipt alone. `--compact` on `enqueue` and `queue read` omits per-image paths and
+seeds, keeping warnings and failures.
+
+`--out` on enqueue requires `--wait done`. Export writes originals and `manifest.json` (history IDs and seeds);
+`--zip` also writes a sibling `views.zip` of this export only. Existing output files are replaced. A partial batch
+keeps its successful images in their original slots. Check `batch.status` and `export.exported`: an unfinished
+batch or a batch without results skips export. After timeout, interruption while waiting, or output failure, **do not
+regenerate**. Resume export by batch ID:
+
+```sh
+nai queue export <batchId> -f prepared.json --wait done --out ./views --zip
+```
+
+Use the same receipt for names (matched by position, not checked against recipe IDs), or omit `-f` for `item-001` etc.
 
 ## Images
 

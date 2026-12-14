@@ -72,6 +72,15 @@ Long prompts never need to pass through the command line:
 From the live canvas: \`nai workspace read\` gives workspaceId and revision, then \`nai prepare --canvas <workspaceId>
 --expected-revision <n> [--mode m] -o prepared.json\`.
 
+## Named batches
+
+- \`nai batch prepare -f plan.json -o prepared.json\`: \`{defaults, items:[{name, …recipe fields}]}\`. Each unique name is a
+  local file stem; items replace top-level defaults, arrays included. One mode, one image per item. Prepares 4 at a
+  time (\`--jobs 1–8\`); no generation. Only proceed on success, after checking warnings.
+- \`nai enqueue -f prepared.json --key <key> --wait done --out ./images --zip --compact\` exports originals and a
+  manifest, plus \`./images.zip\`. If waiting or export did not finish, use \`nai queue export <batchId> -f prepared.json
+  --wait done --out ./images --zip\` (no generation). Omit \`-f\` for numbered files. Names live only in the receipt.
+
 ## Generating, keys and waiting
 
 - Only \`nai enqueue\` (\`enqueue_recipes\`) generates, and it costs Anlas without asking again: run it only for images
@@ -107,7 +116,9 @@ nai material list|read|search|save|archive|export|import|cover|set-cover
 nai study import|list|read|image|original|update
 nai asset list|read|recipe|image|export|censor|collections
 nai prepare -f <recipe.json> | --canvas <workspaceId> --expected-revision <n>
-nai enqueue --key <key> -f <prepared.json>… [--wait done|next]
+nai batch prepare -f <plan.json> -o <prepared.json> [--jobs n]
+nai enqueue --key <key> -f <prepared.json>… [--wait done|next] [--out <dir> --zip] [--compact]
+nai queue export <batchId> --out <dir> [-f <prepared.json>] [--zip] [--wait done]
 nai queue list | read <batchId> [--wait done|next] | result <batchId> [--item i]
 nai workspace read (ws)
 \`\`\`

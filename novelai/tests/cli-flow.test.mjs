@@ -610,3 +610,77 @@ test('nai --out: empty is a usage error; an existing folder or a path ending in 
   assert.equal(newFolder.code, EXIT.ok, newFolder.text);
   assert.ok(newFolder.out.savedImages[0].file.startsWith(join(h.project, 'new', 'study-')) && newFolder.out.savedImages[0].file.endsWith('.jpg'));
 });
+
+test('named batch: one receipt, one enqueue, compact originals and export-only recovery', async t => {
+  const h = await host(t);
+  const defaults = batchDefaults();
+  const plan = { defaults, items: [{ name: '雨', positivePrompt: 'rain' }, { name: 'sun', seed: 7, positivePrompt: 'sun' }] };
+  await writeFile(join(h.project, 'plan.json'), JSON.stringify(plan));
+  const prepare = ['batch', 'prepare', '-f', 'plan.json', '-o'];
+  assert.equal((await h.nai([...prepare, 'plan.json'])).code, EXIT.usage);
+  assert.equal((await h.nai([...prepare, 'ready.json', '--jobs', '0'])).code, EXIT.usage);
+  assert.equal(h.calls.length, 0);
+  const prepared = await h.nai([...prepare, 'ready.json']);
+  assert.equal(prepared.code, EXIT.ok, prepared.text);
+  assert.equal(prepared.out.ready, 2);
+  assert.equal(h.jobs.length, 0);
+  const receipt = JSON.parse(await readFile(prepared.out.receiptFile, 'utf8'));
+  assert.deepEqual(receipt.items.map(item => item.name), ['雨', 'sun']);
+  const enqueue = ['enqueue', '-f', 'ready.json', '--key', 'two-views'];
+  for (const options of [['--zip'], ['--out', 'out'], ['--out', 'out', '--wait', 'done', '--count', '2']])
+    assert.equal((await h.nai([...enqueue, ...options])).code, EXIT.usage);
+  assert.equal(h.jobs.length, 0);
+  const args = [...enqueue, '--wait', 'done', '--out', 'views', '--zip', '--compact'];
+  const saved = await h.nai(args);
+  assert.equal(saved.code, EXIT.ok, saved.text);
+  const { batch, enqueue: accepted, export: delivery } = saved.out;
+  assert.equal(batch.status, 'succeeded');
+  assert.equal(batch.results, undefined);
+  assert.equal(accepted.seeds, undefined);
+  assert.equal(delivery.exported, 2);
+  assert.equal(delivery.archive, join(h.project, 'views.zip'));
+  assert.deepEqual(await readFile(join(h.project, 'views', '雨.png')), PNG);
+  const manifest = JSON.parse(await readFile(delivery.manifest, 'utf8'));
+  assert.deepEqual(manifest.results.map(row => [row.file, row.actualSeed]), [['雨.png', 42], ['sun.png', 7]]);
+  assert.equal((await h.nai(args)).out.enqueue.status, 'already_enqueued');
+  const failed = await h.nai([...enqueue, '--wait', 'done', '--out', 'plan.json']);
+  assert.equal(failed.code, EXIT.output, failed.text);
+  assert.equal(failed.out.result.enqueue.batchId, batch.batchId);
+  const retry = await h.nai(['queue', 'export', batch.batchId, '-f', 'ready.json', '--out', 'retry']);
+  assert.equal(retry.code, EXIT.ok, retry.text);
+  assert.deepEqual(await readFile(join(h.project, 'retry', 'sun.png')), PNG);
+  assert.equal(h.jobs.length, 1);
+});
+
+function batchDefaults() {
+  return { mode: 't2i', model: 'nai-diffusion-5-full', width: 896, height: 1152, sampler: 'k_euler', noiseSchedule: 'karras',
+    steps: 28, cfgScale: 5, qualityPreset: 'standard', ucPreset: 3, seed: 42, stylePrompt: '', negativePrompt: '' };
+}
+
+test('batch prepare identifies a tool failure without outputting an enqueue plan', async t => {
+  const h = await host(t);
+  const plan = { defaults: batchDefaults(), items: [{ name: 'bad', positivePrompt: '' }] };
+  await writeFile(join(h.project, 'batch.json'), JSON.stringify(plan));
+  const result = await h.nai(['batch', 'prepare', '-f', 'batch.json', '-o', 'ready.json']);
+  assert.equal(result.code, EXIT.toolError, result.text);
+  assert.match(result.out.error.message, /bad/);
+  assert.equal(h.jobs.length, 0);
+  assert.ok(!(await readdir(h.project)).includes('ready.json'));
+});
+
+test('queue export skips a running batch even when it already has an image', async t => {
+  const h = await host(t);
+  const { runCommand } = await import('../src/cli-run.mjs');
+  const { parseCommandLine } = await import('../src/cli-spec.mjs');
+  const batchId = randomUUID();
+  const batch = { batchId, status: 'running', count: 2, wait: { ended: 'timeout' }, results: [{ itemIndex: 0 }] };
+  const connect = async () => ({ call: async name => {
+    assert.equal(name, 'read_queue');
+    return { structuredContent: batch };
+  }, close() {} });
+  const command = parseCommandLine(['queue', 'export', batchId, '--out', 'pending', '--wait', 'done']);
+  const { output } = await runCommand(command, { io: { cwd: h.project }, projectRoot: h.project, connect });
+  assert.equal(output.export.exported, 0);
+  assert.equal(output.batch.wait.ended, 'timeout');
+  assert.ok(!(await readdir(h.project)).includes('pending'));
+});

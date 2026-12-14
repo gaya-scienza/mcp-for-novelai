@@ -12654,7 +12654,20 @@ only this project's own code.
 
 The command-line bundle `resources/mcp/novelai-cli.mjs` (built from `novelai/src/cli.mjs`; the launchers
 `resources/bin/nai` and `resources/bin/nai.cmd` are this project's own scripts) contains
-the same packages as the MCP server bundle.
+these packages:
+
+| Package | Version | License | Project | License text |
+| --- | --- | --- | --- | --- |
+| @modelcontextprotocol/sdk | 1.30.0 | MIT | https://github.com/modelcontextprotocol/typescript-sdk | [L64](#l64) (LICENSE) |
+| ajv | 8.20.0 | MIT | https://github.com/ajv-validator/ajv | [L6](#l6) (LICENSE) |
+| ajv-formats | 3.0.1 | MIT | https://github.com/ajv-validator/ajv-formats | [L65](#l65) (LICENSE) |
+| buffer-crc32 | 1.0.0 | MIT | https://github.com/brianloveswords/buffer-crc32 | [L68](#l68) (LICENSE) |
+| fast-deep-equal | 3.1.3 | MIT | https://github.com/epoberezkin/fast-deep-equal | [L18](#l18) (LICENSE) |
+| fast-uri | 3.1.7 | BSD-3-Clause | https://github.com/fastify/fast-uri | [L19](#l19) (LICENSE) |
+| json-schema-traverse | 1.0.0 | MIT | https://github.com/epoberezkin/json-schema-traverse | [L18](#l18) (LICENSE) |
+| yazl | 3.3.1 | MIT | https://github.com/thejoshwolfe/yazl | [L69](#l69) (LICENSE) |
+| zod | 4.6.1 | MIT | https://github.com/colinhacks/zod | [L66](#l66) (LICENSE) |
+| zod-to-json-schema | 3.25.2 | ISC | https://github.com/StefanTerdell/zod-to-json-schema | [L67](#l67) (LICENSE) |
 
 ## 5. Build tool runtime code
 
@@ -12662,9 +12675,9 @@ The bundlers add small runtime helpers of their own to the code they emit:
 
 | Tool | Version | License | Project | Use | License text |
 | --- | --- | --- | --- | --- | --- |
-| vite | 8.0.16 | MIT | https://github.com/vitejs/vite | Module-preload and dynamic-import helpers in the renderer bundle (dist/assets). | [L68](#l68) (LICENSE.md) |
-| rolldown | 1.0.3 | MIT | https://github.com/rolldown/rolldown | Module runtime helpers in the renderer bundle (Vite 8 bundles with Rolldown). | [L69](#l69) (LICENSE) |
-| esbuild | 0.28.2 | MIT | https://github.com/evanw/esbuild | CommonJS/ES module interop helpers in the MCP server bundle and the tag-module bundle. | [L70](#l70) (LICENSE.md) |
+| vite | 8.0.16 | MIT | https://github.com/vitejs/vite | Module-preload and dynamic-import helpers in the renderer bundle (dist/assets). | [L70](#l70) (LICENSE.md) |
+| rolldown | 1.0.3 | MIT | https://github.com/rolldown/rolldown | Module runtime helpers in the renderer bundle (Vite 8 bundles with Rolldown). | [L71](#l71) (LICENSE) |
+| esbuild | 0.28.2 | MIT | https://github.com/evanw/esbuild | CommonJS/ES module interop helpers in the MCP server bundle and the tag-module bundle. | [L72](#l72) (LICENSE.md) |
 
 ## 6. Data
 
@@ -16424,6 +16437,60 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ### L68
 
+Used by: buffer-crc32 1.0.0
+
+```text
+The MIT License
+
+Copyright (c) 2013-2024 Brian J. Brennan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### L69
+
+Used by: yazl 3.3.1
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2014 Josh Wolfe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### L70
+
 Used by: vite 8.0.16
 
 ```text
@@ -16453,7 +16520,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### L69
+### L71
 
 Used by: rolldown 1.0.3
 
@@ -16485,7 +16552,7 @@ end of terms and conditions
 The licenses of externally maintained libraries from which parts of the Software is derived are listed [here](https://github.com/rolldown/rolldown/blob/main/THIRD-PARTY-LICENSE).
 ```
 
-### L70
+### L72
 
 Used by: esbuild 0.28.2
 
