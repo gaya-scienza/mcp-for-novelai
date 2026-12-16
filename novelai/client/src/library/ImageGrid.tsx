@@ -7,6 +7,10 @@ import type { LibraryApi } from './api';
 import { Thumb } from './Thumb';
 import { imageAspect, imageCreatedAt, imageSource, itemKey } from './model';
 import { itemTitle } from './present';
+import { preciseTypeLabel } from './reference-params';
+import { isPreciseReferenceType } from '../types';
+
+const referenceTileTag = (payload: AssetItem['payload'], t: TileProps['t']) => payload?.kind === 'vibe' ? t('rf.vibe') : preciseTypeLabel(t, isPreciseReferenceType(payload?.preciseType) ? payload.preciseType : 'character');
 
 export interface TileHandlers {
   onOpen(item: AssetItem): void;
@@ -26,6 +30,8 @@ export type TileProps = TileHandlers & { api: LibraryApi; item: AssetItem; index
 export const ImageTile = memo(function ImageTile({ api, item, index, selected, selecting, active, favorited, source, t, onOpen, onSelect, collectEntries, x, y, w, h }: TileProps) {
   const title = itemTitle(item);
   const width = Number(item.payload?.width), height = Number(item.payload?.height);
+  // A 参考图 shows its name, group and mode (精准 · 服装 / 氛围) instead of the time.
+  const reference = item.kind === 'reference_preset' ? referenceTileTag(item.payload, t) : '';
   const click = (event: MouseEvent) => {
     if (event.shiftKey) { event.preventDefault(); onSelect(item, 'range'); return; }
     if (selecting || event.metaKey || event.ctrlKey) { event.preventDefault(); onSelect(item, 'toggle'); return; }
@@ -40,11 +46,12 @@ export const ImageTile = memo(function ImageTile({ api, item, index, selected, s
     {!selecting && <span className="lib-tile-tr">
       <MenuButton label={t('tile.collect')} placement="bottom-end" entries={collectEntries(item)}>{trigger => <IconButton {...trigger} tone="overlay" size="sm" icon={favorited ? 'starFill' : 'star'} label={t('tile.collect')} />}</MenuButton>
     </span>}
-    <span className="lib-tile-bl" aria-hidden="true">
+    {reference ? <span className="lib-tile-name" aria-hidden="true"><b>{title}</b><span className="lib-tile-name-sub"><Tag tone="accent">{reference}</Tag>{item.payload?.group ? <span>{String(item.payload.group)}</span> : null}</span></span>
+    : <span className="lib-tile-bl" aria-hidden="true">
       <span>{formatTime(imageCreatedAt(item))}</span>
       {width > 0 && height > 0 && <span className="ui-num">{width}×{height}</span>}
       {source.kind === 'agent' && <span className="lib-tile-agent">{source.label}</span>}
-    </span>
+    </span>}
     {source.kind === 'agent' && <i className="lib-tile-src" title={t('tile.fromAgent', { name: source.label })} aria-label={t('tile.fromAgent', { name: source.label })} />}
     {favorited && <span className="lib-tile-fav" title={t('tile.collected')}><Icon name="starFill" size={14} /></span>}
     {item.archived && <span className="lib-tile-arch"><Tag>{t('lib.archivedBadge')}</Tag></span>}

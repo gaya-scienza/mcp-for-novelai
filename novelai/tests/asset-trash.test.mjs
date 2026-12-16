@@ -21,7 +21,7 @@ test('delete, recently-deleted, restore and purge reach the host exactly once wi
     : args.action === 'mutate' ? { preview: !!args.preview, deleted: [], revision: 4 } : { restored: [], purged: [], revision: 4 });
   const requests = [
     { action: 'mutate', command: 'delete', items: [{ kind: 'history', id: 'h1', expectedRevision: 3 }] },
-    { action: 'mutate', command: 'delete', items: [{ kind: 'study', id: 's1', expectedRevision: 1 }], preview: true },
+    { action: 'mutate', command: 'delete', items: [{ kind: 'reference_preset', id: 's1', expectedRevision: 1 }], preview: true },
     { action: 'mutate', command: 'delete', collectionId: 'user:c1' },
     { action: 'mutate', command: 'delete-archived', kinds: ['history'] },
     { action: 'recently-deleted', query: 'cup' },
@@ -40,8 +40,8 @@ test('delete, recently-deleted, restore and purge reach the host exactly once wi
 test('entries and receipts carry the category derived from kind; incomplete replies are refused', () => {
   assert.deepEqual(assetLibraryHostRequest({ action: 'recently-deleted' }), { action: 'recently-deleted', limit: 10 });
   assert.deepEqual(assetLibraryHostRequest({ action: 'recently-deleted', limit: 3 }), { action: 'recently-deleted', limit: 3 });
-  const page = assetLibraryResponse({ action: 'recently-deleted' }, { entries: [{ trashId: TRASH_ID, kind: 'study', id: 's1' }, { trashId: TRASH_ID, kind: 'collection', collectionId: 'user:c1' }], total: 2, revision: 7 });
-  assert.deepEqual(page.entries, [{ category: 'imports', trashId: TRASH_ID, kind: 'study', id: 's1' }, { trashId: TRASH_ID, kind: 'collection', collectionId: 'user:c1' }]);
+  const page = assetLibraryResponse({ action: 'recently-deleted' }, { entries: [{ trashId: TRASH_ID, kind: 'reference_preset', id: 's1' }, { trashId: TRASH_ID, kind: 'collection', collectionId: 'user:c1' }], total: 2, revision: 7 });
+  assert.deepEqual(page.entries, [{ category: 'references', trashId: TRASH_ID, kind: 'reference_preset', id: 's1' }, { trashId: TRASH_ID, kind: 'collection', collectionId: 'user:c1' }]);
   const receipt = assetLibraryResponse({ action: 'mutate', command: 'delete', items: [] }, { preview: false, deleted: [{ kind: 'combo', id: 'c' }], revision: 8, note: 'n' });
   assert.deepEqual(receipt.deleted, [{ category: 'presets', kind: 'combo', id: 'c' }]);
   for (const [request, reply] of [[{ action: 'recently-deleted' }, { entries: [], revision: 1 }], [{ action: 'recently-deleted' }, null], [{ action: 'mutate', command: 'delete-archived' }, { revision: 1 }]])

@@ -42,10 +42,10 @@ describe('library views on the sample data (SSR)', () => {
     setLanguage('zh-CN');
     const fixture = createCaptureFixture('zh', now);
     const { collections } = await fixture.api.assetLibrary({ action: 'collections' });
-    const html = renderToStaticMarkup(<Sidebar view={{ type: 'category', category: 'history' }} onView={() => undefined} counts={{ history: 1284, imports: 36, tags: 212, combos: 18, notes: 9, presets: 24, artists: 41, trash: 8 }}
+    const html = renderToStaticMarkup(<Sidebar view={{ type: 'category', category: 'history' }} onView={() => undefined} counts={{ history: 1284, references: 36, tags: 212, combos: 18, notes: 9, presets: 24, artists: 41, trash: 8 }}
       collections={collections.filter((value: any) => value.namespace === 'user')} projects={collections.filter((value: any) => value.namespace === 'history')} memberCounts={{ 'user:c1': 24 }}
       onNewCollection={() => undefined} collectionMenu={() => []} projectMenu={() => []} />);
-    for (const text of ['历史成图', '导入图片', '标签', '组合', '心得', '预设', '画师收藏', '收藏夹', '项目', '最近删除', '1,284', '夏日企划', 'cafe-scene']) expect(html).toContain(text);
+    for (const text of ['历史成图', '参考图', '标签', '组合', '心得', '预设', '画师收藏', '收藏夹', '项目', '最近删除', '1,284', '夏日企划', 'cafe-scene']) expect(html).toContain(text);
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('historyGroup');
   });

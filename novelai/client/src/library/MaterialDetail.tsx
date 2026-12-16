@@ -10,11 +10,11 @@ import { materialPrompt } from '../workspace/material-library-ui';
 import type { LibraryApi } from './api';
 import { Thumb } from './Thumb';
 import { HistoryCoverPicker } from './HistoryCoverPicker';
-import { cardExcerpt, itemTitle } from './present';
+import { itemTitle } from './present';
 import { StylePresetFields, StylePresetView, stylePresetDraftError, stylePresetDraftOf, stylePresetPatch, type StylePresetDraft } from './StylePresetDetail';
 
 /**
- * The drawer of tags, combos, notes, presets and artist picks (prototype 09, 10): cover, the main action, the content
+ * The drawer of tags, combos, notes, presets and artist picks (参考图 have their own: ReferenceDetail.tsx) (prototype 09, 10): cover, the main action, the content
  * and, for tags, use, Danbooru facts, cover and examples (loaded only when asked, General rating; user decision 8).
  * Edits save with the revision they started from; a conflict shows the host's text and nothing is retried.
  */
@@ -30,7 +30,7 @@ export interface MaterialDetailProps {
 
 const TARGETS: MaterialTarget[] = ['style', 'base', 'character'];
 const SOURCES: MaterialSource[] = ['danbooru', 'nai', 'english'];
-type Draft = { name: string; group: string; notes: string; text: string; source: MaterialSource; target: MaterialTarget; prompt: string; components: MaterialComponent[]; strength: number; infoExtracted: number; fidelity: number;
+type Draft = { name: string; group: string; notes: string; text: string; source: MaterialSource; target: MaterialTarget; prompt: string; components: MaterialComponent[];
   /** A Style preset's artists, negative texts and recommended settings (StylePresetDetail.tsx). */
   style: StylePresetDraft };
 /** Unsaved edits survive closing the drawer during this run (key: kind:id:revision). */
@@ -40,7 +40,7 @@ export const hasUnsavedDraft = (item: Pick<AssetItem, 'kind' | 'id' | 'revision'
 function draftOf(item: AssetItem): Draft {
   const payload = item.payload ?? {};
   return { name: item.name ?? '', group: String(payload.group ?? ''), notes: String(payload.notes ?? ''), text: String(payload.tag?.text ?? ''), source: payload.tag?.source ?? 'danbooru', target: payload.tag?.target ?? 'base',
-    prompt: String(item.kind === 'prompt_chunk' ? payload.content ?? '' : payload.prompt ?? ''), components: structuredClone(payload.components ?? []), strength: Number(payload.strength ?? 1), infoExtracted: Number(payload.infoExtracted ?? 1), fidelity: Number(payload.fidelity ?? 1),
+    prompt: String(item.kind === 'prompt_chunk' ? payload.content ?? '' : payload.prompt ?? ''), components: structuredClone(payload.components ?? []),
     style: stylePresetDraftOf(item.kind === 'style_preset' ? payload : null) };
 }
 const isMaterial = (kind: AssetItem['kind']) => kind === 'tag' || kind === 'combo' || kind === 'note';
@@ -50,7 +50,7 @@ export function tagResolution(evidence: { resolution?: unknown; tagStatus?: unkn
   if (value === 'canonical' || value === 'alias' || value === 'not_found') return value;
   return evidence?.tagStatus === 'not_found' ? 'not_found' : 'unknown';
 }
-export const isEditable = (kind: AssetItem['kind']) => kind !== 'artist_favorite' && kind !== 'history' && kind !== 'study';
+export const isEditable = (kind: AssetItem['kind']) => kind !== 'artist_favorite' && kind !== 'history' && kind !== 'reference_preset';
 
 /** Saves the edit of one item through its own entry point (material_library for tags/combos/notes, asset_library update otherwise). */
 export async function saveEdit(api: LibraryApi, item: AssetItem, draft: Draft) {
@@ -66,7 +66,6 @@ export async function saveEdit(api: LibraryApi, item: AssetItem, draft: Draft) {
   if (item.kind === 'style_preset') Object.assign(patch, { group: draft.group.trim(), prompt: draft.prompt, ...(draft.notes !== String(item.payload?.notes ?? '') ? { notes: draft.notes } : {}), ...stylePresetPatch(draft.style, item.payload) });
   if (item.kind === 'positive_preset') patch.prompt = draft.prompt;
   if (item.kind === 'prompt_chunk') patch.content = draft.prompt;
-  if (item.kind === 'reference_preset') Object.assign(patch, { group: draft.group.trim(), strength: draft.strength, ...(item.payload?.kind === 'vibe' ? { infoExtracted: draft.infoExtracted } : { fidelity: draft.fidelity }) });
   return api.assetLibrary({ action: 'mutate', command: 'update', items: [{ kind: item.kind, id: item.id, expectedRevision: item.revision }], patch });
 }
 
@@ -92,7 +91,6 @@ export function MaterialDetail({ api, detail, onAddToTray, onUseOnCanvas, onDele
       <Copyable t={t} text={safePrompt(payload.components ?? [])} /></Section>}
     {item.kind === 'style_preset' && <StylePresetView api={api} detail={detail} />}
     {(item.kind === 'positive_preset' || item.kind === 'prompt_chunk') && <Section title={item.kind === 'prompt_chunk' ? t('edit.content') : t('edit.prompt')}><Copyable t={t} text={String(item.kind === 'prompt_chunk' ? payload.content ?? '' : payload.prompt ?? '')} /></Section>}
-    {item.kind === 'reference_preset' && <Section title={t('pre.kind.reference_preset')}><p className="lib-text">{cardExcerpt(item, t).text}</p></Section>}
     {item.kind === 'artist_favorite' && <Section title={t('artist.prompt')}>
       <ul className="lib-members">{(payload.artists ?? []).map((artist: { name: string; weight: number }, index: number) => <li key={index}><span className="ui-mono">{artist.name}</span><span className="ui-faint ui-num">×{artist.weight}</span></li>)}</ul>
       {payload.prompt && <Copyable t={t} text={String(payload.prompt)} />}
@@ -213,14 +211,9 @@ function EditForm({ api, item, onDone }: { api: LibraryApi; item: AssetItem; onD
       <Field label={t('edit.source')}><Seg<MaterialSource> full label={t('edit.source')} value={draft.source} onChange={source => setDraft({ source })} options={SOURCES.map(value => ({ value, label: t(`src.${value}`) }))} /></Field>
       <Field label={t('edit.target')}><Seg<MaterialTarget> full label={t('edit.target')} value={draft.target} onChange={target => setDraft({ target })} options={TARGETS.map(value => ({ value, label: t(`tag.target.${value}`) }))} /></Field>
     </>}
-    {(item.kind === 'tag' || item.kind === 'combo' || item.kind === 'note' || item.kind === 'style_preset' || item.kind === 'reference_preset') && <Field label={t('edit.group')}><TextInput value={draft.group} onChange={event => setDraft({ group: event.target.value })} /></Field>}
+    {(item.kind === 'tag' || item.kind === 'combo' || item.kind === 'note' || item.kind === 'style_preset') && <Field label={t('edit.group')}><TextInput value={draft.group} onChange={event => setDraft({ group: event.target.value })} /></Field>}
     {item.kind === 'style_preset' && <StylePresetFields draft={draft.style} prompt={draft.prompt} onChange={patch => setDraftState(current => { const next = { ...current, style: { ...current.style, ...patch } }; drafts.set(key, next); return next; })} onPrompt={prompt => setDraft({ prompt })} />}
     {(item.kind === 'positive_preset' || item.kind === 'prompt_chunk') && <Field label={item.kind === 'prompt_chunk' ? t('edit.content') : t('edit.prompt')}><TextArea rows={6} value={draft.prompt} onChange={event => setDraft({ prompt: event.target.value })} /></Field>}
-    {item.kind === 'reference_preset' && <div className="lib-row">
-      <Field label={t('pre.ref.strength', { v: '' }).trim()}><TextInput type="number" min={0} max={1} step={0.05} value={draft.strength} onChange={event => setDraft({ strength: Number(event.target.value) })} /></Field>
-      {item.payload?.kind === 'vibe' ? <Field label={t('pre.ref.info', { v: '' }).trim()}><TextInput type="number" min={0} max={1} step={0.05} value={draft.infoExtracted} onChange={event => setDraft({ infoExtracted: Number(event.target.value) })} /></Field>
-        : <Field label={t('pre.ref.fidelity', { v: '' }).trim()}><TextInput type="number" min={0} max={1} step={0.05} value={draft.fidelity} onChange={event => setDraft({ fidelity: Number(event.target.value) })} /></Field>}
-    </div>}
     {item.kind === 'combo' && <Field label={t('edit.members')}><div className="lib-edit-members">
       {draft.components.map((member, index) => <div key={index} className="lib-edit-member">
         <TextInput className="ui-mono" aria-label={t('edit.member', { n: index + 1 })} value={member.text} onChange={event => setDraft({ components: draft.components.map((value, i) => i === index ? { ...value, text: event.target.value, source: 'english' } : value) })} />

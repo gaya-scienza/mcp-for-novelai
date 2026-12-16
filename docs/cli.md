@@ -62,30 +62,34 @@ contact nothing and start nothing.
 
 - **Data folder**: `--data-dir <dir>`, else `NOVELAI_DATA_DIR`, else the app's own data folder (see the
   [README](../README.md#data-and-privacy)).
-- **Project root** (the base of `novelai/library-inbox`, `novelai/study-inbox` and the two export folders, and of every
+- **Project root** (the base of `novelai/library-inbox` and `novelai/library-exports`, and of every
   path returned with `pathBase: "project-root"`): `--project <dir>`, else `NOVELAI_PROJECT_ROOT`, else the nearest
   folder at or above the working directory that either has a `.mcp.json` or `.pi/mcp.json` whose
   `mcpServers.novelai.env` sets `NOVELAI_PROJECT_ROOT` — then that value, the root the agent's MCP server there uses
   (`${VAR}` and `${VAR:-default}` expanded as Claude Code does; a relative value taken from that folder; a value that
-  stays unresolved or empty is no marker) — or holds `novelai/library-inbox` or `novelai/study-inbox`; in one folder the
+  stays unresolved or empty is no marker) — or holds `novelai/library-inbox`; in one folder the
   configuration comes first. Else `<data folder>/workspace`. Of those configuration files only that one key is read
   (never a data folder).
 
-`nai env` prints both, where each came from (`projectMarker`, `projectMarkerPath`), the four inbox and export folders,
+`nai env` prints both, where each came from (`projectMarker`, `projectMarkerPath`), the inbox and export folders,
 the image folder and whether this `nai` can start the app. Commands whose tool reads a file by name from an inbox take
 any local file and copy it in first (see [Inbox files](#inbox-files)).
 
 ## Inbox files
 
-`material_library` and `material_studies` read their input files by name from the inboxes under the project root. `nai
-study import <file>…`, `nai study import --manifest <file>`, `nai material import -f <file>`, `nai material save
---inbox <file>` and `nai material set-cover <entryId> <file>` take any local file, also a pipe (`<(…)`). A file that
+`material_library` reads its input files by name from `novelai/library-inbox` under the project root. `nai material
+import -f <file>`, `nai material save --inbox <file>` and `nai material set-cover <entryId> <file>` take any local
+file, also a pipe (`<(…)`). A file that
 exists where you name it — a bare name too, relative to the working directory — is the one meant: unless it is in the
 inbox already, it is copied there (the inbox is made when missing) under its own name, or `<name>-<n>` when the inbox
 holds another file of that name; nothing there is replaced, and a file there with the same bytes is used again; a
 material JSON name is reduced to the letters the tool takes. Only a bare name that is no file in the working directory
-names a file in the inbox. The answer lists the copies in `copied: [{from, to, reused?}]`. A manifest's own `files` are
-names in the study inbox.
+names a file in the inbox. The answer lists the copies in `copied: [{from, to, reused?}]`.
+
+Images are different: local files given to `generate`, `prepare`, `batch prepare` or `ref add` (see
+[Source images and references](#source-images-and-references)) go straight to the app and are never copied into the
+inbox. `material_studies` (`nai study`) and its `novelai/study-inbox` and `novelai/study-exports` folders are retired;
+images imported with it are reference images now.
 
 ## Commands
 
@@ -97,8 +101,8 @@ names in the study inbox.
 | `nai call <tool> [json\|@file\|-]` | any | Any tool with its JSON arguments (inline, a file, or stdin) |
 | `nai tags <name>… [--full]`, `nai tags --co <tag> [--rating] [--limit]` | `tag_details` | Danbooru facts, or co-occurring tags |
 | `nai material list\|read\|search\|save\|archive\|export\|import\|cover\|set-cover` | `material_library` | Prompt materials, tag search, a tag's cover |
-| `nai study import\|list\|read\|image\|original\|update` | `material_studies` | Imported images |
-| `nai asset list\|read\|recipe\|image\|export\|censor\|collections` | `asset_library` | The library; `recipe` writes a history image's settings as a recipe file |
+| `nai asset list\|read\|recipe\|image\|input-image\|export\|censor\|collections` | `asset_library` | The library; `recipe` writes a history image's settings (or, with `--replay`, its exact inputs) as a recipe file; `input-image` saves an input it was made from |
+| `nai ref add\|list\|show\|save\|set\|rm\|uses` | `asset_library` | Reference images (category `references`) |
 | `nai style list\|show\|create\|update\|export\|default` | `asset_library` | Manage presets and the CLI default |
 | `nai resolve -f <draft.json> [-o <plan.json>]` | `asset_library` if needed | Check and expand without saving a recipe |
 | `nai generate -f <draft.json> [--key <key>]` or `nai generate resume <key>` | `asset_library`, `prepare_recipe`, `enqueue_recipes`, `read_queue`, `get_queue_result` as needed | **Generate** (paid), wait and optionally export |
@@ -165,8 +169,9 @@ A complete raw recipe (all required fields, no scene or character shorthand), in
 recipe from history, does not get styled again. Upscale and Director never use presets.
 Write any sampling fields the preset lacks. `--allow-text` skips both text-suppression fields. `--negative-remove`
 can be repeated for exact top-level preset tags; it never removes your own negatives. Use `applyCharacterStyle:false`
-to skip the first-character prefix. `resolve` checks the draft locally after reading presets; `-o` writes a plain
-plan containing the full prompts. Source files, masks and host-specific checks still need `prepare_recipe`.
+to skip the first-character prefix. `resolve` checks the draft locally after reading presets and reference images;
+`-o` writes a plain plan containing the full prompts, the library revisions it pinned and local images as absolute
+paths (nothing is uploaded). Reading the images themselves, masks and host-specific checks still need `prepare_recipe`.
 
 ```sh
 nai generate -f draft.json -o collection.zip    # both items above
@@ -206,10 +211,66 @@ of the original command, supply `--key harbor-01` from the beginning. A change t
 If freezing failed before a key was returned, fix the input and repeat the original command. Keep the local records
 for recovery. None of these commands changes the queue's generation concurrency.
 
+## Source images and references
+
+A draft's `source` and each of its `references[]` name an image one of three ways:
+
+| Image | Draft JSON | Flag |
+| --- | --- | --- |
+| A local PNG, JPEG or WebP | `{"file": "./crop.png"}` | `./crop.png`, `file:<path>` |
+| A reference image of the library | `{"ref": "MK III", "group": "armor"}` (`group` optional) | `"MK III"` (exact name or ID), `ref:armor/MK III` |
+| A history image | `{"history": "<id>"}` | `history:<id>` |
+
+```json
+{
+  "scene": "knight in the rain",
+  "source": {"file": "./crop.png"},
+  "references": [
+    {"ref": "MK III", "group": "armor"},
+    {"file": "./face.png", "type": "character", "strength": 1}
+  ]
+}
+```
+
+```sh
+nai generate --scene "rain" --source ./crop.png --ref "ref:armor/MK III" -o result.png
+```
+
+- `--source <image>` and `--ref <image|json>` (repeatable) work on `generate`, `resolve` and `prepare`; `--ref` adds to
+  the draft's own `references`. A JSON value such as `'{"ref":"MK III","strength":2}'` carries settings for one
+  reference.
+- With a source and no mode the draft is i2i, and an i2i source without a strength uses 0.7 (`--strength` sets it).
+  A source takes no reference settings.
+- A reference image supplies its saved type, strength, `sameOutfit` (V5) and fidelity (V4.5); fields written on the
+  entry win for that draw. A local file or history image defaults to `character` at strength 1. Types: `character`,
+  `style`, `character_style`, `outfit` (V5). Vibe Transfer references are not queued.
+- Paths are relative to the JSON file (for flags and stdin: to the working directory); `~/` works. Local images go
+  straight to the app, not through the inbox. `resolve` pins the library revisions and writes absolute paths without
+  uploading. A frozen run resumes even if a file or reference is gone since.
+- A name used by several references must be qualified by group or ID; `nai` never picks one silently.
+
+Reference images are managed with `nai ref`:
+
+```sh
+nai ref add ./armor.png --name "MK III" --group armor --type outfit --strength 1.8
+nai ref add --from-history <historyId> --name "Pose"              # a history original
+nai ref add --from-input <historyId> --slot reference:0 --name "Face"  # an input that image was made from
+nai ref list --group armor --all
+nai ref show "MK III"            # details, notes and how often history used it
+nai ref uses "MK III"            # the history images that used it
+nai ref save "MK III" -o copy.png  # the original (--thumb: a ≤384 px thumbnail)
+nai ref set "MK III" --notes "plate armor, front"   # edit, --archive / --unarchive
+nai ref rm "MK III" --preview    # what moving it to Recently deleted would affect
+```
+
+`<ref>` is an exact name or ID; `--group` selects within a group (`nai ref set` takes `--in-group` for that, since
+`--group` there sets a new group). `set` edits at the current revision.
+
 ## Recipes as files
 
 ```sh
 nai asset recipe <historyId> -o draft.json        # the image's settings as prepare_recipe arguments; prints a summary
+nai asset recipe <historyId> --replay -o draft.json   # or: its mode, actual seed and captured inputs, bound exactly
 # edit draft.json with any editor
 nai prepare -f draft.json -o prepared.json        # freeze it; prepared.json holds {recipeId, recipeRevision, inputHash, mode}
 nai enqueue -f prepared.json --key <requestKey> --count 2 --group <project> --wait done
@@ -221,13 +282,20 @@ nai queue result <batchId>                        # the batch's thumbnails as fi
   Medium fixes are left to it). `warnings` say what the record cannot give: the source of an i2i, enhance or inpaint
   image (`source_not_included`; an inpaint prompt often describes only the repainted area), a normalized model
   (`model_normalized`). How an image was made comes from its queue record or, for an image made with Generate in the
-  app, from its `feature`. History records do not keep precise reference or vibe images, so no image's references can
-  be written: the summary's `references` says so every time; add `references` to the file yourself when the original
-  used them. An upscale or a Director result has no recipe of its own: it is refused with `recipe_not_reproducible`
-  (exit 1) and nothing is written. `--mode i2i|enhance` writes the image as the recipe's `source` (add `strength`, or
+  app, from its `feature`. This settings-only recipe leaves out the source and the references (the summary's
+  `references` says so); use `--replay` for them, or add `references` yourself. An upscale or a Director result has no
+  recipe of its own: it is refused with `recipe_not_reproducible` (exit 1) and nothing is written. `--mode i2i|enhance` writes the image as the recipe's `source` (add `strength`, or
   `magnitude` and `scale`, which the image cannot give; enhance runs on High, so no `effort`, and the values Medium fixed
   are replaced by the app's High defaults: steps 28, k_euler_ancestral, UC preset 2, no negative); `--random-seed` writes
   `seed: null` instead of the image's seed.
+- **Replay**: a history image made by this version keeps an `inputSnapshot` (`nai asset read <historyId>` shows it):
+  its mode, settings and the exact source, mask and reference images it was sent with. `nai asset recipe <historyId>
+  --replay` writes a recipe of the recorded mode with the actual seed, whose `source`, `mask` and `references[].image`
+  are `{kind: "history_input", historyId, historyRevision, slot, index?, sha256}`: the captured bytes, not today's
+  library entries. Upscale and Director results replay too. It is refused with `recipe_not_reproducible` (exit 1,
+  `details.reasons`) for an image without a snapshot (made before), with Vibe Transfer or a 4× upscale, or whose
+  recorded values the queue would change. `nai asset input-image <historyId> --slot source|mask|reference [--index n]
+  [--original] -o <file>` saves one captured input (`--index` counts references from 0).
 - `nai prepare` takes quick overrides without editing the file: `--seed <n|null>`, `--mode`, `--model`, `--width`,
   `--height`, `--steps`, `--set <key>=<json>` and `--unset <key>`; `--preview` checks without saving (an inpaint
   preview's mask picture is saved as an image); `--revise <recipeId> --expected-revision <n>` saves a new revision.
@@ -291,7 +359,7 @@ Use the same receipt for names (matched by position, not checked against recipe 
 ## Images
 
 Tools that return images — `queue result`, `asset image`, `asset censor --preview`, `prepare --preview` (inpaint),
-`study image`, `material cover`, `workspace read`, and `nai call` of those tools — never print them. Each image is
+`asset input-image`, `ref save`, `material cover`, `workspace read`, and `nai call` of those tools — never print them. Each image is
 written to a new file named after the command and the time, with the extension of its type, in
 `<project root>/.tmp/nai-cli/` (`--image-dir <dir>` for another folder), and the answer lists them in `savedImages`
 (`[{file, mimeType, bytes}]`; queue thumbnails also name their file per result as `image`). `--out <file>` names the
@@ -313,7 +381,7 @@ you gave them.
 | Exit | Meaning | stdout |
 | --- | --- | --- |
 | 0 | Success | The tool's answer (plus `savedImages`, `file` or `receiptFile`) |
-| 1 | The tool answered an error — also its own argument checks (`invalid_arguments`: nothing was sent or queued) — or `asset recipe` found no recipe to write (`recipe_not_reproducible`), or the wait after a successful enqueue failed (`wait_failed`) | `{"ok":false,"error":{"code","message","details"?}}`, the server's own envelope ([Errors](mcp-tools.md#errors)) |
+| 1 | The tool answered an error — also its own argument checks (`invalid_arguments`: nothing was sent or queued) — or `asset recipe` found no recipe to write (`recipe_not_reproducible`, also an image `--replay` cannot remake), or the wait after a successful enqueue failed (`wait_failed`) | `{"ok":false,"error":{"code","message","details"?}}`, the server's own envelope ([Errors](mcp-tools.md#errors)) |
 | 2 | `nai`'s own usage or local input error (unknown option, malformed number, `--wait-seconds` outside 1–1200, unreadable or invalid JSON — the error names the line and column, never the content —, over 16 MiB, `prepare -o` naming the `-f` file); no enqueue was attempted (a style lookup may have run) | `{"ok":false,"error":{"code","message"}}` |
 | 3 | The call succeeded but an output file could not be written | `{"ok":false,"error":{…,"stage":"output"},"result":…}` |
 | 4 | Internal error of `nai`, a working directory that is gone (`cwd_unavailable`), or the launcher found no app or build | `{"ok":false,"error":{…}}` |

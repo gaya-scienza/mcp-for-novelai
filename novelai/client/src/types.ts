@@ -1,4 +1,4 @@
-import type { GenerateParams as ContractGenerateParams, HistoryPayload as ContractHistoryItem, GenerationOrigin as ContractGenerationOrigin, StylePresetPayload as ContractStylePromptPreset, PositivePresetPayload as ContractPositivePromptPreset, PromptChunkPayload as ContractPromptChunk, ReferencePresetPayload as ContractReferencePreset, PreviewImage as ContractStylePromptPreviewImage } from "./generated/library-contracts.mjs" with { "resolution-mode": "import" };
+import type { GenerateParams as ContractGenerateParams, HistoryPayload as ContractHistoryItem, GenerationOrigin as ContractGenerationOrigin, StylePresetPayload as ContractStylePromptPreset, PositivePresetPayload as ContractPositivePromptPreset, PromptChunkPayload as ContractPromptChunk, ReferencePresetPayload as ContractReferencePreset, PreviewImage as ContractStylePromptPreviewImage, InputSnapshot as ContractInputSnapshot, InputOrigin as ContractInputOrigin, InputImageFact as ContractInputImageFact, InputImageSlot as ContractInputImageSlot, InputReferenceSlot as ContractInputReferenceSlot, InputModeSettings as ContractInputModeSettings } from "./generated/library-contracts.mjs" with { "resolution-mode": "import" };
 import { normalizeMetadataReplay, type MetadataReplay } from "./metadata-replay";
 import { version as packageVersion } from "../package.json";
 import { fitNAIImageSize } from "./nai-dimensions";
@@ -347,6 +347,7 @@ export interface WorkingImage {
   fileUrl: string;
   width: number;
   height: number;
+  origin?: InputOrigin;
 }
 
 export interface I2IParams {
@@ -379,6 +380,7 @@ export interface VibeTransferImage extends VibeTransferItem {
   id: string;
   name?: string;
   previewUrl: string; // data URL, never sent to main process
+  origin?: InputOrigin;
 }
 
 /** NovelAI V4.5/V5 Precise (Director) Reference — distinct from Vibe Transfer.
@@ -459,6 +461,7 @@ export interface PreciseReferenceImage extends PreciseReferenceItem {
   previewUrl: string; // data URL, never sent to main process
   srcWidth?: number; // original pixel size (renderer-only, for the size hint)
   srcHeight?: number;
+  origin?: InputOrigin;
 }
 
 /** Character prompt item — slim type sent over IPC */
@@ -661,6 +664,12 @@ export interface AnlasQuoteResult {
 
 /** Explicit task provenance distinguishes seedless postprocessing from legacy seed 0. */
 export type GenerationOrigin = ContractGenerationOrigin;
+export type InputSnapshot = ContractInputSnapshot;
+export type InputOrigin = ContractInputOrigin;
+export type InputImageFact = ContractInputImageFact;
+export type InputImageSlot = ContractInputImageSlot;
+export type InputReferenceSlot = ContractInputReferenceSlot;
+export type InputModeSettings = ContractInputModeSettings;
 
 export type HistoryItem = ContractHistoryItem;
 /** Incremental history read (2026-11-01): the named items plus the identities of one view, in getHistory order. */
@@ -1120,7 +1129,6 @@ export interface McpAccessInfo {
   projectRootEnv: string;
   workspaceRoot: string;
   materialInbox: string;
-  studyInbox: string;
   inboxFolders: string[];
   temporaryLocation: boolean;
   claudeCommand: string;

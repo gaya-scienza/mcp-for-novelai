@@ -1,11 +1,10 @@
 import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
-import fsp, { mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rm, symlink, link } from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
+import { mkdtemp, mkdir, writeFile, readdir, realpath, rm, symlink, link } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve, dirname, sep } from 'node:path';
+import { join, resolve, dirname, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Same offline guard as mcp-business.test.mjs: fetch refused, tag cache redirected,
@@ -23,7 +22,6 @@ nodeTest.after(() => { globalThis.fetch = originalFetch; });
 
 const merged = await loadOrClean(() => import('../src/mcp.mjs'));
 const { MATERIAL_INBOX, MATERIAL_EXPORTS } = await loadOrClean(() => import('../src/material-tools.mjs'));
-const { STUDY_INBOX, STUDY_EXPORTS } = await loadOrClean(() => import('../src/study-tools.mjs'));
 const { BridgeError } = merged;
 const { Client } = await loadOrClean(() => import('@modelcontextprotocol/sdk/client/index.js'));
 const { InMemoryTransport } = await loadOrClean(() => import('@modelcontextprotocol/sdk/inMemory.js'));
@@ -61,9 +59,6 @@ async function tempBase(t, prefix) {
   return base;
 }
 const hostReply = (method, args) => {
-  if (method === 'material_studies' && args.action === 'import') return { study: { id: 's-1', revision: 1, name: args.name, sha256: 'x' }, duplicate: false };
-  if (method === 'material_studies' && args.action === 'read') return { study: { id: 's-1', revision: 1 }, section: 'summary' };
-  if (method === 'material_studies' && args.action === 'original') return { id: 's-1', sha256: 'e'.repeat(64), mimeType: 'image/png', data: png };
   if (method === 'material_library' && args.action === 'export') return { data: { schemaVersion: 1, entries: [] } };
   if (method === 'material_library' && args.action === 'import') return { count: 0, items: [] };
   if (method === 'material_samples') return { entryId: ENTRY, coverRevision: 1 };
@@ -74,25 +69,24 @@ const leaked = calls => JSON.stringify(calls).includes(OUTSIDE) || JSON.stringif
 const slash = path => path + sep; // the production constant form: MATERIAL_INBOX and friends end with a separator
 
 test('P2-1: production-form directories (trailing separator) keep refusing symlinked inboxes and exports', async t => {
-  assert.ok([MATERIAL_INBOX, MATERIAL_EXPORTS, STUDY_INBOX, STUDY_EXPORTS].every(path => path.endsWith(sep)), 'defaults end with a separator');
+  assert.ok([MATERIAL_INBOX, MATERIAL_EXPORTS].every(path => path.endsWith(sep)), 'defaults end with a separator');
   const base = await tempBase(t, 'novelai-business-p21-');
   const elsewhere = join(base, 'elsewhere'); await mkdir(elsewhere);
   await writeFile(join(elsewhere, 'entry.json'), JSON.stringify({ entry: { kind: 'note', name: OUTSIDE } }));
   await writeFile(join(elsewhere, 'backup.json'), JSON.stringify({ schemaVersion: 1, entries: [{ kind: 'note', name: OUTSIDE }] }));
-  await writeFile(join(elsewhere, 'manifest.json'), JSON.stringify({ files: ['a.png'], sourceAuthor: OUTSIDE }));
   await writeFile(join(elsewhere, 'a.png'), Buffer.concat([pngBytes, Buffer.from(OUTSIDE)]));
   await writeFile(join(elsewhere, 'c.png'), Buffer.concat([pngBytes, Buffer.from(OUTSIDE)]));
-  const exportA = join(base, 'export-target-a'), exportB = join(base, 'export-target-b');
-  await mkdir(exportA); await mkdir(exportB);
-  await symlink(elsewhere, join(base, 'library-inbox')); await symlink(elsewhere, join(base, 'study-inbox'));
-  await symlink(exportA, join(base, 'library-exports')); await symlink(exportB, join(base, 'study-exports'));
-  const linked = { materialInbox: slash(join(base, 'library-inbox')), studyInbox: slash(join(base, 'study-inbox')), materialExports: slash(join(base, 'library-exports')), studyExports: slash(join(base, 'study-exports')) };
+  const exportA = join(base, 'export-target-a');
+  await mkdir(exportA);
+  await symlink(elsewhere, join(base, 'library-inbox'));
+  await symlink(exportA, join(base, 'library-exports'));
+  const linked = { materialInbox: slash(join(base, 'library-inbox')), materialExports: slash(join(base, 'library-exports')) };
   const { call, calls } = await connect(t, hostReply, linked);
   const attempts = [
     ['material_library', { action: 'save', file: 'entry.json' }], ['material_library', { action: 'import', file: 'backup.json' }],
     ['material_library', { action: 'set_local_cover', entryId: ENTRY, revision: 1, expectedCoverRevision: 0, file: 'c.png' }],
-    ['material_studies', { action: 'import', files: ['a.png'] }], ['material_studies', { action: 'import', file: 'manifest.json' }],
-    ['material_library', { action: 'export' }], ['material_studies', { action: 'read', id: 's-1', toFile: true }], ['material_studies', { action: 'original', id: 's-1' }],
+    ['material_library', { action: 'export' }],
+    ['asset_library', { action: 'create', kind: 'reference_preset', image: { kind: 'inbox', file: 'a.png' }, patch: { name: 'image' } }],
   ];
   const outcomes = [];
   for (const [tool, args] of attempts) {
@@ -101,65 +95,52 @@ test('P2-1: production-form directories (trailing separator) keep refusing symli
   }
   assert.deepEqual(outcomes.filter(outcome => !outcome.rejected || outcome.hostCalls.length), [], JSON.stringify(outcomes, null, 1));
   assert.ok(!leaked(calls), 'no content from outside the inbox reached the host');
-  assert.deepEqual([await readdir(exportA), await readdir(exportB)], [[], []], 'nothing written through symlinked export directories');
+  assert.deepEqual(await readdir(exportA), [], 'nothing written through symlinked export directories');
 
   // Real inboxes, but symlinked export directories: file-writing actions are refused before the host.
-  const realInbox = join(base, 'real-library-inbox'), realStudy = join(base, 'real-study-inbox');
-  await mkdir(realInbox); await mkdir(realStudy); await writeFile(join(realStudy, 'a.png'), pngBytes);
-  const exportsOnly = await connect(t, hostReply, { ...linked, materialInbox: slash(realInbox), studyInbox: slash(realStudy) });
-  for (const [tool, args] of [['material_library', { action: 'export' }], ['material_studies', { action: 'import', files: ['a.png'] }], ['material_studies', { action: 'read', id: 's-1', toFile: true }], ['material_studies', { action: 'original', id: 's-1' }]]) {
+  const realInbox = join(base, 'real-library-inbox');
+  await mkdir(realInbox);
+  const exportsOnly = await connect(t, hostReply, { ...linked, materialInbox: slash(realInbox) });
+  for (const [tool, args] of [['material_library', { action: 'export' }]]) {
     const result = await exportsOnly.call(tool, args);
     assert.equal(result.isError, true, `${tool} ${args.action} ${JSON.stringify(result.structuredContent)}`);
   }
   assert.deepEqual(exportsOnly.calls, []);
-  assert.deepEqual([await readdir(exportA), await readdir(exportB)], [[], []]);
+  assert.deepEqual(await readdir(exportA), []);
 });
 
 test('P2-1: default directories are normalized before reaching the core, and production-form real directories still work', async t => {
   const { resolveBusinessDirectories } = await import('../src/business-guards.mjs');
   assert.equal(typeof resolveBusinessDirectories, 'function');
   const defaults = resolveBusinessDirectories();
-  assert.deepEqual(defaults, { materialInbox: resolve(MATERIAL_INBOX), materialExports: resolve(MATERIAL_EXPORTS), studyInbox: resolve(STUDY_INBOX), studyExports: resolve(STUDY_EXPORTS) });
+  assert.deepEqual(defaults, { materialInbox: resolve(MATERIAL_INBOX), materialExports: resolve(MATERIAL_EXPORTS) });
   assert.ok(Object.values(defaults).every(path => !path.endsWith(sep)));
   const base = await tempBase(t, 'novelai-business-p21-real-');
-  const dirs = { materialInbox: join(base, 'library-inbox'), studyInbox: join(base, 'study-inbox'), materialExports: join(base, 'library-exports'), studyExports: join(base, 'study-exports') };
-  await mkdir(dirs.materialInbox); await mkdir(dirs.studyInbox);
+  const dirs = { materialInbox: join(base, 'library-inbox'), materialExports: join(base, 'library-exports') };
+  await mkdir(dirs.materialInbox);
   await writeFile(join(dirs.materialInbox, 'entry.json'), JSON.stringify({ entry: { kind: 'note', name: 'inside' } }));
-  await writeFile(join(dirs.studyInbox, 'a.png'), pngBytes);
   const { call, calls } = await connect(t, hostReply, Object.fromEntries(Object.entries(dirs).map(([key, value]) => [key, slash(value)])));
   assert.ok(!(await call('material_library', { action: 'save', file: 'entry.json' })).isError);
   assert.ok(!(await call('material_library', { action: 'export' })).isError);
-  const imported = await call('material_studies', { action: 'import', files: ['a.png'] });
-  assert.equal(imported.structuredContent.counts.saved, 1);
-  assert.deepEqual(calls.map(c => `${c.method}:${c.args.action}`), ['material_library:save', 'material_library:export', 'material_studies:import']);
+  assert.deepEqual(calls.map(c => `${c.method}:${c.args.action}`), ['material_library:save', 'material_library:export']);
   assert.equal((await readdir(dirs.materialExports)).length, 1);
-  assert.equal((await readdir(dirs.studyExports)).length, 1);
 });
 
 test('P3-4: hard links, symlinks and directories inside inboxes are refused before the host', async t => {
   const base = await tempBase(t, 'novelai-business-p34-');
   const outside = join(base, 'outside'); await mkdir(outside);
-  const dirs = { materialInbox: join(base, 'library-inbox'), studyInbox: join(base, 'study-inbox'), materialExports: join(base, 'library-exports'), studyExports: join(base, 'study-exports') };
-  await mkdir(dirs.materialInbox); await mkdir(dirs.studyInbox);
+  const dirs = { materialInbox: join(base, 'library-inbox'), materialExports: join(base, 'library-exports') };
+  await mkdir(dirs.materialInbox);
   await writeFile(join(outside, 'entry.json'), JSON.stringify({ entry: { kind: 'note', name: OUTSIDE } }));
   await writeFile(join(outside, 'private.png'), Buffer.concat([pngBytes, Buffer.from(OUTSIDE)]));
-  await writeFile(join(outside, 'manifest.json'), JSON.stringify({ files: ['ok.png'] }));
   await link(join(outside, 'entry.json'), join(dirs.materialInbox, 'hard.json'));
   await link(join(outside, 'private.png'), join(dirs.materialInbox, 'hard.png'));
-  await link(join(outside, 'private.png'), join(dirs.studyInbox, 'hard.png'));
-  await link(join(outside, 'manifest.json'), join(dirs.studyInbox, 'hard-manifest.json'));
   await symlink(join(outside, 'entry.json'), join(dirs.materialInbox, 'soft.json'));
-  await symlink(join(outside, 'private.png'), join(dirs.studyInbox, 'soft.png'));
   await mkdir(join(dirs.materialInbox, 'dir.json'));
-  await writeFile(join(dirs.studyInbox, 'ok.png'), pngBytes);
-  await writeFile(join(dirs.studyInbox, 'lists-hard.json'), JSON.stringify({ files: ['ok.png', 'hard.png'] }));
-  await writeFile(join(dirs.studyInbox, 'lists-object.json'), JSON.stringify({ files: [{ file: 'hard.png', sourceAuthor: 'x' }] }));
   const { call, calls } = await connect(t, hostReply, dirs);
   const attempts = [
     ['material_library', { action: 'save', file: 'hard.json' }], ['material_library', { action: 'import', file: 'hard.json' }], ['material_library', { action: 'save', file: 'soft.json' }], ['material_library', { action: 'save', file: 'dir.json' }],
     ['material_library', { action: 'set_local_cover', entryId: ENTRY, revision: 1, expectedCoverRevision: 0, file: 'hard.png' }],
-    ['material_studies', { action: 'import', files: ['hard.png'] }], ['material_studies', { action: 'import', files: ['ok.png', 'hard.png'] }], ['material_studies', { action: 'import', files: ['soft.png'] }],
-    ['material_studies', { action: 'import', file: 'hard-manifest.json' }], ['material_studies', { action: 'import', file: 'lists-hard.json' }], ['material_studies', { action: 'import', file: 'lists-object.json' }],
   ];
   const outcomes = [];
   for (const [tool, args] of attempts) {
@@ -169,8 +150,6 @@ test('P3-4: hard links, symlinks and directories inside inboxes are refused befo
   assert.deepEqual(outcomes.filter(outcome => !outcome.rejected || outcome.hostCalls.length), [], JSON.stringify(outcomes, null, 1));
   assert.ok(!leaked(calls), 'no hard-linked outside content reached the host');
   for (const outcome of outcomes) for (const text of [base, tmpdir()]) assert.ok(!JSON.stringify(outcome.error ?? '').includes(text), JSON.stringify(outcome));
-  // The ordinary single-link file in the same inbox still imports.
-  assert.equal((await call('material_studies', { action: 'import', files: ['ok.png'] })).structuredContent.counts.saved, 1);
 });
 
 function child(code, env, timeoutMs = 5000) {
@@ -190,14 +169,13 @@ test('P3-3: FIFOs in inboxes are refused promptly instead of blocking the server
   // (tests/platform-fs.test.mjs).
   if (process.platform === 'win32') return t.skip('no FIFOs on Windows: a named pipe cannot be created in an inbox folder');
   const base = await tempBase(t, 'novelai-business-p33-');
-  const dirs = { materialInbox: join(base, 'library-inbox'), studyInbox: join(base, 'study-inbox'), materialExports: join(base, 'library-exports'), studyExports: join(base, 'study-exports') };
-  await mkdir(dirs.materialInbox); await mkdir(dirs.studyInbox);
-  for (const path of [join(dirs.materialInbox, 'fifo.json'), join(dirs.materialInbox, 'fifo.png'), join(dirs.studyInbox, 'fifo.png'), join(dirs.studyInbox, 'fifo.json')]) execFileSync('mkfifo', [path]);
-  await writeFile(join(dirs.studyInbox, 'lists-fifo.json'), JSON.stringify({ files: ['fifo.png'] }));
+  const dirs = { materialInbox: join(base, 'library-inbox'), materialExports: join(base, 'library-exports') };
+  await mkdir(dirs.materialInbox);
+  for (const path of [join(dirs.materialInbox, 'fifo.json'), join(dirs.materialInbox, 'fifo.png')]) execFileSync('mkfifo', [path]);
   const cases = {
     save: ['material_library', { action: 'save', file: 'fifo.json' }], import: ['material_library', { action: 'import', file: 'fifo.json' }],
     cover: ['material_library', { action: 'set_local_cover', entryId: ENTRY, revision: 1, expectedCoverRevision: 0, file: 'fifo.png' }],
-    study: ['material_studies', { action: 'import', files: ['fifo.png'] }], manifest: ['material_studies', { action: 'import', file: 'fifo.json' }], listed: ['material_studies', { action: 'import', file: 'lists-fifo.json' }],
+    reference: ['asset_library', { action: 'create', kind: 'reference_preset', image: { kind: 'inbox', file: 'fifo.png' }, patch: { name: 'x' } }],
   };
   const code = `
     globalThis.fetch = async () => { throw new Error('network forbidden'); };
@@ -227,7 +205,7 @@ test('P3-1: unrecognized errors become internal_error and echoed messages lose p
   const errno = () => { throw Object.assign(new Error("ENOENT: no such file or directory, open '/Users/someone/secret.json'"), { code: 'ENOENT', syscall: 'open' }); };
   for (const thrower of [plain, coded, errno]) {
     const { call } = await connect(t, thrower);
-    for (const [tool, args] of [['read_queue', { batchId: BATCH }], ['material_library', { action: 'list' }], ['material_studies', { action: 'list' }]]) {
+    for (const [tool, args] of [['read_queue', { batchId: BATCH }], ['material_library', { action: 'list' }]]) {
       const error = (await call(tool, args)).structuredContent.error;
       assert.deepEqual(error, { code: 'internal_error', message: 'The business tool failed. Read current state before continuing.' }, `${tool}: ${JSON.stringify(error)}`);
     }
@@ -243,43 +221,25 @@ test('P3-1: unrecognized errors become internal_error and echoed messages lose p
   assert.match(error.message, /https:\/\/danbooru\.donmai\.us\/tags\.json/);
   assert.deepEqual(Object.keys(error.details), ['note']);
   assert.ok(!error.details.note.includes('/Users/someone'));
-  // Per-item study import failures pass through the same scrub.
-  const base = await tempBase(t, 'novelai-business-p31-');
-  const dirs = { materialInbox: join(base, 'li'), studyInbox: join(base, 'si'), materialExports: join(base, 'le'), studyExports: join(base, 'se') };
-  await mkdir(dirs.studyInbox); await writeFile(join(dirs.studyInbox, 'a.png'), pngBytes);
-  const study = await connect(t, recognized, dirs);
-  const item = (await study.call('material_studies', { action: 'import', files: ['a.png'] })).structuredContent.items[0];
-  assert.equal(item.code, 'host_rejected');
-  for (const secret of ['/Users/someone', 'abc123', 'abc.def.ghi', base]) assert.ok(!JSON.stringify(item).includes(secret), JSON.stringify(item));
   // Useful core explanations are kept.
-  const core = await connect(t, hostReply, dirs);
+  const core = await connect(t, hostReply);
   assert.deepEqual((await core.call('material_library', { action: 'save', file: '../entry.json' })).structuredContent.error, { code: 'request_rejected', message: 'Use a direct JSON filename in novelai/library-inbox.' });
 });
 
 test('P3-2: export and report paths inside the project are returned project-relative', async t => {
   const base = await tempBase(t, 'novelai-business-p32-');
   const project = join(base, 'project');
-  const dirs = { materialInbox: join(project, 'novelai', 'library-inbox'), studyInbox: join(project, 'novelai', 'study-inbox'), materialExports: join(project, 'novelai', 'library-exports'), studyExports: join(project, 'novelai', 'study-exports') };
-  await mkdir(dirs.materialInbox, { recursive: true }); await mkdir(dirs.studyInbox, { recursive: true });
-  await writeFile(join(dirs.studyInbox, 'a.png'), pngBytes);
-  const sha = (await import('node:crypto')).createHash('sha256').update(pngBytes).digest('hex');
-  const reply = (method, args) => method === 'material_studies' && args.action === 'original' ? { id: 's-1', sha256: sha, mimeType: 'image/png', data: png } : hostReply(method, args);
-  const { call } = await connect(t, reply, { ...dirs, projectRoot: project });
+  const dirs = { materialInbox: join(project, 'novelai', 'library-inbox'), materialExports: join(project, 'novelai', 'library-exports') };
+  await mkdir(dirs.materialInbox, { recursive: true });
+  const { call } = await connect(t, hostReply, { ...dirs, projectRoot: project });
   const results = {
     export: (await call('material_library', { action: 'export' })).structuredContent,
-    report: (await call('material_studies', { action: 'import', files: ['a.png'] })).structuredContent,
-    original: (await call('material_studies', { action: 'original', id: 's-1' })).structuredContent,
-    read: (await call('material_studies', { action: 'read', id: 's-1', toFile: true })).structuredContent,
   };
-  const relative = { export: results.export.file, report: results.report.reportFile, original: results.original.file, read: results.read.file };
+  const relative = { export: results.export.file };
   assert.match(relative.export, /^novelai\/library-exports\/[a-f0-9-]{36}\.json$/, JSON.stringify(results));
-  assert.match(relative.report, /^novelai\/study-exports\/[a-f0-9-]{36}\.json$/);
-  assert.match(relative.original, /^novelai\/study-exports\/[a-f0-9-]{36}\.png$/);
-  assert.match(relative.read, /^novelai\/study-exports\/[a-f0-9-]{36}\.json$/);
   for (const value of Object.values(results)) { assert.equal(value.pathBase, 'project-root'); assert.ok(!JSON.stringify(value).includes(base)); }
-  assert.deepEqual(await readFile(join(project, relative.original)), pngBytes, 'the relative path resolves against the project root');
   // Paths outside the project root stay absolute (only possible with injected directories).
-  const other = await connect(t, reply, { ...dirs, projectRoot: join(base, 'elsewhere') });
+  const other = await connect(t, hostReply, { ...dirs, projectRoot: join(base, 'elsewhere') });
   const outside = (await other.call('material_library', { action: 'export' })).structuredContent;
   assert.equal(outside.file.startsWith(dirs.materialExports), true);
   assert.equal(outside.pathBase, undefined);
@@ -328,7 +288,7 @@ test('N1: message fields inside host success payloads are scrubbed; library cont
   const { call } = await connect(t, (method, args) => method === 'material_library' && args.action === 'import'
     ? { count: 1, items: [{ id: ENTRY, name: 'n', notes: 'kept /Users/keep/this note', evidence: { errors: [{ stage: 'tag', code: 'x', message: 'fetch /Users/alice/secret/cache.db failed' }] } }],
       coverWarnings: [{ entryId: ENTRY, code: 'cover_storage_failed', message: hostText }], error: { code: 'material_storage_failed', message: hostText, messageDetail: `retry from ${hostText}` } }
-    : { study: { id: 's-1', revision: 1 }, section: 'summary', warnings: [{ message: '文件「/Users/alice/x.png」无效' }] });
+    : { warnings: [{ message: '文件「/Users/alice/x.png」无效' }] });
   const result = (await call('material_library', { action: 'import', data: { schemaVersion: 1, entries: [] } })).structuredContent;
   const text = JSON.stringify(result);
   for (const secret of ['/Users/alice', 'Application Support', 'abc123']) assert.ok(!text.includes(secret), `${secret} leaked: ${text}`);
@@ -336,8 +296,6 @@ test('N1: message fields inside host success payloads are scrubbed; library cont
   assert.equal(result.error.message, result.coverWarnings[0].message);
   assert.equal(result.items[0].evidence.errors[0].message, 'fetch <path> failed');
   assert.equal(result.items[0].notes, 'kept /Users/keep/this note', 'library content is data, not an error message');
-  const study = (await call('material_studies', { action: 'read', id: 's-1' })).structuredContent;
-  assert.equal(study.warnings[0].message, '文件「<path>」无效');
 });
 
 nodeTest('N2/F6: scrub redacts explicit key/value credentials (bare or JSON-quoted keys), Bearer, JWT and real-looking paths, and leaves prose alone', () => {
@@ -470,7 +428,7 @@ nodeTest('Windows project paths in messages read project-relative with "/", like
   const root = 'D:\\work\\comic';
   const cases = {
     "open 'D:\\work\\comic\\novelai\\library-inbox\\entry.json' failed": "open 'novelai/library-inbox/entry.json' failed",
-    'open "D:\\work\\comic\\novelai\\study-inbox\\原图 (1).png" failed': 'open "novelai/study-inbox/原图 (1).png" failed',
+    'open "D:\\work\\comic\\novelai\\library-inbox\\原图 (1).png" failed': 'open "novelai/library-inbox/原图 (1).png" failed',
     'wrote D:\\work\\comic\\novelai\\library-exports\\a.json, then D:\\work\\comic\\novelai\\b.json': 'wrote novelai/library-exports/a.json, then novelai/b.json',
     'outside D:\\work\\comics\\x.json stays': 'outside D:\\work\\comics\\x.json stays',
     'C:\\other\\x.json and D:\\work\\comic stay': 'C:\\other\\x.json and D:\\work\\comic stay',
@@ -494,35 +452,4 @@ nodeTest('p3 D: a submitted requestKey is trusted only under requestKey; the sam
     recipeId: 'api_key=[redacted] <path>', batchId: 'api_key=[redacted] <path>', historyId: 'api_key=[redacted] <path>', assetId: 'api_key=[redacted] <path>' });
   const history = trustedIdentities({ historyId: 'h /Users/Alice/x/y' });
   assert.equal(scrubDeep({ assetId: 'h /Users/Alice/x/y' }, undefined, history).assetId, 'h <path>');
-});
-
-test('N4: a study manifest listing more than 20 files is refused before any listed name is checked', async t => {
-  const base = await tempBase(t, 'novelai-business-n4-');
-  const dirs = { materialInbox: join(base, 'li'), studyInbox: join(base, 'si'), materialExports: join(base, 'le'), studyExports: join(base, 'se') };
-  await mkdir(dirs.studyInbox); await mkdir(join(base, 'outside'));
-  await writeFile(join(base, 'outside', 'x.png'), Buffer.concat([pngBytes, Buffer.from(OUTSIDE)]));
-  await link(join(base, 'outside', 'x.png'), join(dirs.studyInbox, 'hard.png'));
-  const { call, calls } = await connect(t, hostReply, dirs);
-  // Every lstat of a name directly in the study inbox is counted (the server's named fs/promises imports see the mock).
-  const lstatted = [], lstat = fsp.lstat;
-  t.mock.method(fsp, 'lstat', (...args) => { if (dirname(String(args[0])) === dirs.studyInbox) lstatted.push(basename(String(args[0]))); return lstat(...args); });
-  syncBuiltinESMExports();
-  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-  // 21 entries with the hard link first: the count rule answers, not the per-file rule.
-  await writeFile(join(dirs.studyInbox, 'over.json'), JSON.stringify({ files: ['hard.png', ...Array.from({ length: 20 }, (_, i) => `n${i}.png`)] }));
-  const over = (await call('material_studies', { action: 'import', file: 'over.json' })).structuredContent.error;
-  assert.equal(over.code, 'invalid_input'); assert.match(over.message, /lists 21 files; import takes 1–20/);
-  await writeFile(join(dirs.studyInbox, 'huge.json'), JSON.stringify({ files: Array.from({ length: 60000 }, (_, i) => `n${i}.png`) }));
-  lstatted.length = 0;
-  const huge = (await call('material_studies', { action: 'import', file: 'huge.json' })).structuredContent.error;
-  assert.equal(huge.code, 'invalid_input'); assert.match(huge.message, /lists 60000 files/);
-  assert.deepEqual(lstatted.filter(name => /^n\d+\.png$/.test(name)), [], 'no per-name lstat walk');
-  // At the limit the per-file preflight still runs (and the counter sees it).
-  await writeFile(join(dirs.studyInbox, 'twenty.json'), JSON.stringify({ files: ['hard.png', ...Array.from({ length: 19 }, (_, i) => `n${i}.png`)] }));
-  lstatted.length = 0;
-  const twenty = (await call('material_studies', { action: 'import', file: 'twenty.json' })).structuredContent.error;
-  assert.equal(twenty.code, 'invalid_input'); assert.match(twenty.message, /hard links/);
-  assert.ok(lstatted.includes('hard.png'), `the listed names were lstat-ed: ${JSON.stringify(lstatted)}`);
-  assert.deepEqual(calls, []);
-  assert.ok(!leaked(calls));
 });

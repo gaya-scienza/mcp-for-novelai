@@ -75,7 +75,7 @@ const isCodedOwnError = error => (error instanceof AssetSummaryError || error in
  * One error fact for every tool. BridgeError keeps its code; its message and
  * details are scrubbed (identity fields the call itself supplied, or in their
  * expected format, pass unchanged). HostCallError and anything unrecognized are
- * opaque. 'core-messages' (material library, studies, tag details) additionally
+ * opaque. 'core-messages' (material library, tag details) additionally
  * keeps the explanations of recognized core rejections and maps filesystem errors.
  */
 export function failure(error, { roots, trusted = {}, policy = 'opaque', layer = 'canvas' } = {}) {

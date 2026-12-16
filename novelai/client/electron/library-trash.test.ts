@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { openLibraryRepository, type LibraryRepository } from './library/repository';
 import { createLibraryTrash, TRASH_RETENTION_MS, type LibraryTrashOptions } from './library-trash';
 import type { LibraryKind } from './library/types';
+import { convertStudyPayload } from './library/migrate-v8';
 
 // Real repository, real files, real service: every fixture lives in a throwaway data root.
 const roots: string[] = [], repositories: LibraryRepository[] = [];
@@ -30,7 +31,8 @@ function fixture(extra: Partial<LibraryTrashOptions> = {}) {
   const study = () => {
     const id = randomUUID(), folder = path.join(library, 'studies', id), original = Buffer.from(`study original ${id}`), preview = Buffer.from(`study preview ${id}`);
     write(path.join(folder, 'original.png'), original.toString()); write(path.join(folder, 'preview.webp'), preview.toString());
-    const item = repo.put('study', id, { schemaVersion: 1, parserVersion: 1, study: { id, revision: 1, name: 'garden study', sha256: sha(original), mimeType: 'image/png', width: 8, height: 8, byteLength: original.length, sourceUrl: '', sourceAuthor: '', createdAt: '2026-11-02T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z', archived: false, metadataStatus: 'missing', metadataKind: 'unknown', sources: [], warnings: [], promptFieldCount: 0, parameterFieldCount: 0 }, notes: '', previewSha256: sha(preview), previewByteLength: preview.length }, { revision: 1 });
+    // A reference preset migrated in place from an image study (library version 8 → 9): its files stay in studies/<id>.
+    const item = repo.put('reference_preset', id, convertStudyPayload({ schemaVersion: 1, parserVersion: 1, study: { id, revision: 1, name: 'garden study', sha256: sha(original), mimeType: 'image/png', width: 8, height: 8, byteLength: original.length, sourceUrl: '', sourceAuthor: '', createdAt: '2026-11-02T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z', archived: false, metadataStatus: 'missing', metadataKind: 'unknown', sources: [], warnings: [], promptFieldCount: 0, parameterFieldCount: 0 }, notes: '', previewSha256: sha(preview), previewByteLength: preview.length }, id, library), { revision: 1 });
     return { item, folder };
   };
   const cover = (tagId: string, fileName: string, bytes = `cover for ${tagId} ${fileName}`) => {
@@ -83,12 +85,12 @@ describe('Recently Deleted: every kind goes in and comes back exactly', () => {
     expect(f.repo.pendingFileOps()).toEqual([]);
   });
 
-  it('study, tag with cover, combo, note, presets, prompt chunk, reference preset and artist favorite', async () => {
+  it('migrated study, tag with cover, combo, note, presets, prompt chunk, reference preset and artist favorite', async () => {
     const f = fixture(), trash = f.service();
     const { item: studyItem, folder } = f.study();
     const tagItem = f.tag(); f.cover(tagItem.id, 'teacup.png');
     const combo = f.repo.put('combo', randomUUID(), { schemaVersion: 1, kind: 'combo', name: 'cup combo', group: '', notes: '', components: [{ entryId: tagItem.id, text: 'teacup', source: 'english', weight: 1, target: 'base' }] });
-    const note = f.repo.put('note', randomUUID(), { schemaVersion: 1, kind: 'note', name: 'study note', group: '', notes: 'quote', links: [{ studyId: studyItem.id, sourceSha256: 'a'.repeat(64), field: 'prompt', excerpt: 'teacup' }] });
+    const note = f.repo.put('note', randomUUID(), { schemaVersion: 1, kind: 'note', name: 'study note', group: '', notes: 'quote', links: [{ referencePresetId: studyItem.id, sourceSha256: 'a'.repeat(64), field: 'prompt', excerpt: 'teacup' }] });
     const styleId = randomUUID(), previewFolder = path.join(f.root, 'style-prompt-previews', styleId), preview = f.write(path.join(previewFolder, 'p1.png'), 'style preview');
     f.write(path.join(previewFolder, 'manifest.json'), '{}');
     const style = f.repo.put('style_preset', styleId, { id: styleId, name: 'ink', prompt: 'ink', group: 'Looks', createdAt: '2026-11-02T00:00:00Z', previewImages: [{ id: 'p1', name: 'p1.png', filePath: preview, fileUrl: `fixture:${preview}`, createdAt: '2026-11-02T00:00:00Z' }] });
@@ -99,11 +101,15 @@ describe('Recently Deleted: every kind goes in and comes back exactly', () => {
     const historyItem = f.history('fav-source');
     const favorite = f.repo.put('artist_favorite', 'random:fav', { id: 'fav', collection: 'random', artists: [], prompt: 'teacup', image: historyItem.payload });
     const all = [studyItem, tagItem, combo, note, style, positive, chunk, reference, favorite];
+    // The note's link names the migrated preset.
+    expect(f.repo.relations({ targetKind: 'reference_preset', targetId: studyItem.id }).map(value => [value.kind, value.id, value.payload.role ?? 'link'])).toEqual([['note', note.id, 'link']]);
     const before = new Map(all.map(item => [`${item.kind}:${item.id}`, { versions: f.repo.readVersions(item.kind, item.id), memberships: f.repo.memberships(item.kind, item.id), cover: f.repo.getCover(item.kind, item.id), assets: f.repo.itemAssets(item.kind, item.id) }]));
     const coverFile = f.repo.itemAssets('tag', tagItem.id).find(asset => asset.role === 'cover')!.payload.filePath as string;
     const receipt = await trash.deleteItems(all.map(item => ({ kind: item.kind, id: item.id, expectedRevision: item.revision })));
-    const byKind = Object.fromEntries(receipt.deleted.map((value: any) => [value.kind, value]));
-    expect(byKind.study.files).toEqual({ moved: 2, kept: 0, missing: 0 });
+    const byKind = Object.fromEntries(receipt.deleted.filter((value: any) => value.id !== studyItem.id).map((value: any) => [value.kind, value]));
+    const migrated: any = receipt.deleted.find((value: any) => value.id === studyItem.id);
+    expect(migrated.files).toEqual({ moved: 2, kept: 0, missing: 0 });
+
     expect(byKind.tag.files).toEqual({ moved: 1, kept: 0, missing: 0 });
     expect(byKind.style_preset.files).toEqual({ moved: 2, kept: 0, missing: 0 });
     expect(byKind.reference_preset.files).toEqual({ moved: 1, kept: 0, missing: 0 });

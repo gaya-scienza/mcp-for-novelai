@@ -1,5 +1,6 @@
 import { plainErrorMessage } from './host-errors/bridge';
 import { stageImageInput } from './app/ImageActions';
+import { fileOrigin } from './asset-library/reference-input';
 import { useShellRoute } from './shell/route';
 import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
@@ -555,7 +556,7 @@ export function InpaintCanvas() {
     event.preventDefault();
     setDropOver(false);
     const filePath = await droppedImagePath(event.dataTransfer);
-    if (filePath) void stageImageInput({ filePath }, "inpaint").catch(error => useAppStore.getState().setToast(plainErrorMessage(error)));
+    if (filePath) void stageImageInput({ filePath }, "inpaint", fileOrigin(filePath)).catch(error => useAppStore.getState().setToast(plainErrorMessage(error)));
   }
 
   const dropProps = {

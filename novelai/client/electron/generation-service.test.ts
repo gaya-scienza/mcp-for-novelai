@@ -197,6 +197,21 @@ describe('process-owned queue generation jobs', () => {
     state.execution.resolve(success()); await finished(state, job.jobId);
   });
 
+  it('hands the input record to the request with the extra noise seed it runs with, and names its originals as roots until the job ends', async () => {
+    const state = setup();
+    const sha = 'a'.repeat(64), record = { version: 1, mode: 'i2i', source: { sha256: sha, mimeType: 'image/png', byteLength: IMAGE.length, width: 64, height: 64, origin: { kind: 'canvas' } }, references: [], settings: { mode: 'i2i', strength: .5, extraNoiseSeed: 0 } };
+    const job = state.service.submit(submission({ mode: 'i2i', snapshot: { ...snapshot(), sourceImage: { mimeType: 'image/png', data: IMAGE.toString('base64') }, i2i: { strength: .5, noise: 0, extraNoiseSeed: 0 }, inputSnapshot: record } }));
+    await running(state);
+    const [, frozen, options] = state.execute.mock.calls[0];
+    expect(frozen.i2i!.extraNoiseSeed).toBeGreaterThan(0);
+    expect(options.inputSnapshot).toEqual({ ...record, settings: { mode: 'i2i', strength: .5, extraNoiseSeed: frozen.i2i!.extraNoiseSeed } });
+    expect(state.service.inputRoots()).toEqual(new Set([sha]));
+    state.execution.resolve(success()); await finished(state, job.jobId);
+    expect(state.service.inputRoots()).toEqual(new Set());
+    // A record of another mode is refused before anything runs.
+    expect(() => setup().service.submit(submission({ requestKey: 'other-mode', inputSnapshot: undefined, snapshot: { ...snapshot(), inputSnapshot: { ...record, settings: { mode: 't2i' } } } }))).toThrow(/does not match/);
+  });
+
   it('rejects unsupported inpaint Furry mode without silently discarding it or starting a job', () => {
     const quote = vi.fn(); const state = setup({ quote });
     const args = submission({ mode: 'inpaint', snapshot: { ...snapshot(), extras: { ...snapshot().extras, modelMode: 'furry' } } });

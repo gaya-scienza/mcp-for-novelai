@@ -3,7 +3,7 @@ import type { AssetDetail, AssetItem } from '../asset-library/types';
 import { NAI_MODELS, NAI_SAMPLERS, NAI_UC_PRESETS, type StylePromptPreset } from '../types';
 import { STYLE_PRESET_PREVIEW_LIMIT } from '../preset-previews';
 import { STYLE_PRESET_ARTIST_LIMIT, splitArtists, splitTextNegative, stylePresetParamsPatch, stylePresetAppliedStyle, joinPromptParts, type StylePresetArtist, type StylePresetParams } from '../style-preset';
-import { Button, Dialog, Field, Icon, IconButton, SearchInput, Seg, Spinner, Tag, TextArea, TextInput, Toggle, showToast } from '../ui';
+import { Button, Dialog, Field, Icon, IconButton, SearchInput, Spinner, Tag, TextArea, TextInput, Toggle, showToast } from '../ui';
 import { useUiText, type UiText } from '../ui/i18n';
 import { Select, optionLabel } from '../canvas/controls';
 import { StylePresetImagesManager } from '../canvas/StylePresetImages';
@@ -170,10 +170,10 @@ function StylePresetSamples({ api, detail }: { api: LibraryApi; detail: AssetDet
   </Section>;
 }
 
-/** Chooses a history image or an imported image as a sample; the host copies it into the preset. */
+/** Chooses a history image as a sample; the host copies it into the preset. */
 function SamplePicker({ api, name, onClose, onPick }: { api: LibraryApi; name: string; onClose(): void; onPick(image: Record<string, unknown>, label: string): Promise<unknown> }) {
   const { t, lang } = useUiText();
-  const [kind, setKind] = useState<'history' | 'study'>('history');
+  const kind = 'history';
   const [query, setQuery] = useState('');
   const [shown, setShown] = useState('');
   const [label, setLabel] = useState('');
@@ -185,15 +185,14 @@ function SamplePicker({ api, name, onClose, onPick }: { api: LibraryApi; name: s
     if (busy) return;
     setBusy(image.id); setFailure('');
     try {
-      if (kind === 'history' && !image.preview?.assetId) throw Object.assign(new Error('This image has no registered original.'), { code: 'image_unavailable', reason: 'library.history_image_unregistered' });
-      await onPick(kind === 'history' ? { kind, id: image.id, revision: image.revision, assetId: image.preview!.assetId } : { kind, id: image.id, revision: image.revision }, label.trim());
+      if (!image.preview?.assetId) throw Object.assign(new Error('This image has no registered original.'), { code: 'image_unavailable', reason: 'library.history_image_unregistered' });
+      await onPick({ kind, id: image.id, revision: image.revision, assetId: image.preview!.assetId }, label.trim());
     } catch (error) { setFailure(libraryErrorText(error, t, lang)); setBusy(''); }
   };
   return <Dialog open onClose={onClose} busy={!!busy} icon="image" width={720} title={t('spd.sample.pickTitle', { name })} description={t('spd.sample.pickDesc')}
     footer={<Button onClick={onClose} disabled={!!busy}>{t('c.cancel')}</Button>}>
     <div className="lib-hcover" data-testid="style-preset-sample-picker">
       <div className="lib-row">
-        <Seg<'history' | 'study'> size="sm" label={t('spd.sample.from')} value={kind} onChange={setKind} options={[{ value: 'history', label: t('spd.sample.history') }, { value: 'study', label: t('spd.sample.imports') }]} />
         <SearchInput value={query} onChange={setQuery} placeholder={t('lib.search')} label={t('lib.searchShort')} clearLabel={t('lib.clearSearch')} />
       </div>
       <Field label={t('spd.sample.label')}><TextInput maxLength={60} value={label} placeholder={t('spd.sample.labelPh')} onChange={event => setLabel(event.target.value)} /></Field>

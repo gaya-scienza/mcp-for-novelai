@@ -2,25 +2,25 @@
  * Recipe files of `nai`: a history image's settings as a prepare_recipe argument object (`nai asset recipe`), the
  * overrides of `nai prepare`, and the recipe identities `nai enqueue -f` takes from prepare receipts. Pure.
  */
-import { MEDIUM_MODELS, MODE_FIELDS, T2I_MODELS } from './recipe-queue.mjs';
+import { MAX_QUEUE_SEED, MEDIUM_MODELS, MODE_FIELDS, T2I_MODELS, recipePlan, referenceCapability } from './recipe-queue.mjs';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const allowed = mode => new Set(['mode', ...MODE_FIELDS[mode].required, ...MODE_FIELDS[mode].optional]);
 
 export class RecipeExtractionError extends Error {
-  constructor(code, message) { super(message); this.name = 'RecipeExtractionError'; this.code = code; }
+  constructor(code, message, details) { super(message); this.name = 'RecipeExtractionError'; this.code = code; this.details = details; }
 }
 
 /** Modes whose images carry no generation recipe of their own (a post-process of another image). */
 const POSTPROCESS_MODES = new Set(['upscale', 'director']);
-/** Modes made from another image: their prompts and settings can be reused, their source is not in the record. */
+/** Modes made from another image: a settings-only extraction does not restore its source. */
 const SOURCE_MODES = new Set(['i2i', 'enhance', 'inpaint']);
 /** Fields effort medium fixes itself (src/recipe-queue.mjs MEDIUM_FILLED, plus cfgRescale): left out of a medium recipe. */
 const MEDIUM_FIXED_FIELDS = ['steps', 'sampler', 'ucPreset', 'negativePrompt', 'cfgRescale'];
 /** The app's defaults of those fields on High (client/src/types.ts DEFAULT_PARAMS). */
 const HIGH_DEFAULTS = Object.freeze({ steps: 28, sampler: 'k_euler_ancestral', ucPreset: 2, negativePrompt: '', cfgRescale: 0 });
-/** History records do not keep the reference images of a request, so nothing can tell whether an image used them. */
-export const REFERENCES_NOTE = 'History records do not keep precise reference or vibe images: if the original used them, add references to the file yourself.';
+/** A settings-only extraction intentionally leaves out captured inputs. */
+export const REFERENCES_NOTE = 'This settings-only recipe omits source inputs and references. Use --replay for captured inputs or add references yourself.';
 /**
  * How a history image was made: the queue's generationOrigin.mode (`mode` of the compact view) or, for an image made
  * with Generate in the app, the record's `feature` (client/electron/ipc/nai.ts: the click's mode t2i, i2i, inpaint,
@@ -52,7 +52,8 @@ export function recipeModel(sent) {
  * RecipeExtractionError recipe_not_reproducible for an image no recipe can remake (an upscale or a Director result, or
  * a model no recipe takes): nothing is written then.
  */
-export function historyToRecipe(view, { mode = 't2i', randomSeed = false } = {}) {
+export function historyToRecipe(view, { mode = 't2i', randomSeed = false, replay = false } = {}) {
+  if (replay) return replayRecipe(view);
   if (!record(view) || view.kind !== 'history' || typeof view.id !== 'string') throw new TypeError('A history read is required.');
   const made = madeWith(view);
   if (made && POSTPROCESS_MODES.has(made)) throw new RecipeExtractionError('recipe_not_reproducible', `This image is ${made === 'upscale' ? 'an upscale' : 'a Director result'} of another image: it has no prompt and settings of its own to write as a recipe. Nothing was written. To work on the image itself, use it as the source of a recipe you write (mode upscale, director, i2i …).`);
@@ -67,14 +68,14 @@ export function historyToRecipe(view, { mode = 't2i', randomSeed = false } = {})
   recipe.model = model.model;
   // Medium exists for V5 Full t2i and i2i here (enhance runs on High: the image's own sampling values are kept).
   const medium = model.effort === 'medium' || (params.effort === 'medium' && model.model === 'nai-diffusion-5-full');
-  if (medium && ['t2i', 'i2i'].includes(mode)) recipe.effort = 'medium';
+  if (medium && ['t2i', 'i2i', 'inpaint'].includes(mode)) recipe.effort = 'medium';
   if (sentModel !== model.model) warnings.push({ code: 'model_normalized', message: `The image was sent as ${sentModel}; the recipe names ${model.model}${recipe.effort ? ' with effort medium' : ''}, which prepare_recipe sends as the model of the mode.` });
   if (medium && !recipe.effort) {
     // The values Medium fixed are not the image's choice: a High recipe gets the app's own defaults instead.
     for (const [key, value] of Object.entries(HIGH_DEFAULTS)) if (fields.has(key)) recipe[key] = value;
     warnings.push({ code: 'effort_not_applied', message: `The image was made with effort medium, which does not apply to a ${mode} recipe: it runs on High. The values Medium fixed are not copied; the file has the app's High defaults instead (${Object.entries(HIGH_DEFAULTS).map(([key, value]) => `${key} ${JSON.stringify(value)}`).join(', ')}): change them if you like.` });
   }
-  if (made && SOURCE_MODES.has(made)) warnings.push({ code: 'source_not_included', message: `This image was made by ${made} from another image, which the record does not name: the recipe keeps its prompts and settings as a ${mode} recipe${mode === 't2i' ? ' without that source' : ' with this image as its source'}.${made === 'inpaint' ? ' An inpaint prompt often describes only the repainted area: rewrite it for a whole picture.' : ''}` });
+  if (made && SOURCE_MODES.has(made)) warnings.push({ code: 'source_not_included', message: `This image was made by ${made} from another image: the settings-only recipe keeps its prompts and settings as a ${mode} recipe${mode === 't2i' ? ' without that source' : ' with this image as its source'}.${made === 'inpaint' ? ' An inpaint prompt often describes only the repainted area: rewrite it for a whole picture.' : ''}` });
   if (fields.has('width') && Number.isFinite(view.width)) recipe.width = view.width;
   if (fields.has('height') && Number.isFinite(view.height)) recipe.height = view.height;
   const dropped = [];
@@ -101,6 +102,55 @@ export function historyToRecipe(view, { mode = 't2i', randomSeed = false } = {})
   if (made === null) warnings.push({ code: 'mode_unknown', message: 'The record does not say how the image was made; the recipe assumes its prompts and settings. Check them before you prepare.' });
   const missing = MODE_FIELDS[mode].required.filter(key => !Object.hasOwn(recipe, key) && !(recipe.effort === 'medium' && MEDIUM_FIXED_FIELDS.includes(key)));
   return { recipe, dropped, missing, warnings };
+}
+
+/** Restore the immutable input slots, not the image they produced or the presets as they are today. */
+function replayRecipe(view) {
+  const snapshot = view.inputSnapshot;
+  const refuse = reasons => {
+    const issues = [...new Set(reasons)];
+    throw new RecipeExtractionError('recipe_not_reproducible', `Cannot replay ${view.id}: ${issues.join('; ')}. Nothing was written.`, { reasons: issues });
+  };
+  if (!snapshot || snapshot.version !== 1) refuse(['no supported inputSnapshot (legacy history image)']);
+  const { mode, settings, references, source, mask } = snapshot;
+  const reasons = [...(snapshot.replayIssues ?? [])];
+  if (!Object.hasOwn(MODE_FIELDS, mode) || settings?.mode !== mode) reasons.push('missing or inconsistent mode settings');
+  if (!POSTPROCESS_MODES.has(mode) && (!Number.isSafeInteger(view.actualSeed) || view.actualSeed < 0 || view.actualSeed > MAX_QUEUE_SEED)) reasons.push('missing or unsupported actualSeed');
+  if (mode !== 't2i' && !source?.sha256) reasons.push('missing captured source');
+  if (mode === 'inpaint' && !mask?.sha256) reasons.push('missing captured mask');
+  if (mode === 'upscale' && settings?.scale !== 2) reasons.push('4x upscale is not supported in the queue');
+  if (!Array.isArray(references)) reasons.push('missing reference list');
+  else if (references.some(ref => ref.kind === 'vibe')) reasons.push('Vibe Transfer is not supported in the queue');
+  if (reasons.length) refuse(reasons);
+  const input = (slot, image, index) => ({ kind: 'history_input', historyId: view.id, historyRevision: view.revision, slot,
+    ...(index !== undefined && { index }), sha256: image.sha256 });
+  const extracted = POSTPROCESS_MODES.has(mode) ? { recipe: { mode }, dropped: [], warnings: [] }
+    : historyToRecipe(mode === 'inpaint' ? { ...view, model: settings.model } : view, { mode });
+  const { recipe } = extracted;
+  if (mode !== 't2i') recipe.source = input('source', source);
+  if (mode === 'i2i' || mode === 'inpaint') recipe.strength = settings.strength;
+  if (mode === 'i2i' || mode === 'enhance') recipe.extraNoiseSeed = settings.extraNoiseSeed;
+  if (mode === 'enhance') recipe.magnitude = settings.magnitude;
+  if (mode === 'enhance' || mode === 'upscale') recipe.scale = settings.scale;
+  if (mode === 'inpaint') recipe.mask = input('mask', mask);
+  if (mode === 'director') {
+    recipe.tool = settings.tool;
+    const fields = ['defry', ...(settings.tool === 'colorize' ? ['colorizePrompt'] : settings.tool === 'emotion' ? ['emotion', 'emotionLevel'] : [])];
+    for (const field of fields) if (settings.options[field] != null) recipe[field] = settings.options[field];
+  }
+  const capability = referenceCapability(recipe.model);
+  if (references.length) recipe.references = references.map((ref, index) => ({
+    image: input('reference', ref, index), type: ref.type, strength: ref.strength,
+    ...(capability?.outfit && ref.sameOutfit !== undefined && { sameOutfit: ref.sameOutfit }),
+    ...(capability?.fidelity && ref.fidelity !== undefined && { fidelity: ref.fidelity }),
+  }));
+  // Do not advertise a file as replayable when the queue would reject or silently correct its recorded inputs.
+  let plan;
+  try { plan = recipePlan(recipe); }
+  catch (error) { refuse([error.message]); }
+  const changes = plan.warnings.filter(warning => ['value_clamped', 'value_dropped', 'value_replaced', 'size_adjusted', 'seed_random', 'seed_wrapped'].includes(warning.code));
+  if (changes.length) refuse(changes.map(warning => warning.message));
+  return { ...extracted, missing: [], warnings: extracted.warnings.filter(warning => !['source_not_included', 'mode_unknown'].includes(warning.code)) };
 }
 
 /** The one-line facts `nai asset recipe` prints instead of the prompts. */

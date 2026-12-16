@@ -9,7 +9,7 @@ import type { UiLang } from '../ui/i18n';
  */
 export const CAPTURE_PAGES = [
   'library', 'library-detail', 'library-reuse-menu', 'library-detail-info', 'library-multiselect', 'library-delete-confirm',
-  'library-clear-archived', 'library-project', 'library-tags-tray', 'library-presets', 'library-imports', 'library-imports-read',
+  'library-clear-archived', 'library-project', 'library-tags-tray', 'library-presets', 'library-references', 'library-references-add',
   'library-empty', 'trash', 'trash-purge', 'shell-canvas', 'shell-queue', 'shell-settings',
   // Review rework: the two confirmations of 清空最近删除, and the first of a multi-round 清空已归档.
   'trash-empty', 'trash-empty-confirm', 'library-clear-archived-round',

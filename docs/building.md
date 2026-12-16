@@ -90,7 +90,7 @@ data folder (`NOVELAI_DATA_DIR` applies). Restart the app afterwards.
 | `novelai/client/shared/runtime/data-paths.cjs` | Where the data folder and the inbox folders are; shared by the app and the MCP server |
 | `novelai/client/dev-tools/` | Tools for isolated test clients, a fake NovelAI service and sample libraries |
 | `novelai/client/scripts/` | Build, icon and third-party-notice scripts |
-| `novelai/src/` | The MCP server (`mcp.mjs`: 11 core tools in `mcp-core-tools.mjs`, 7 canvas tools in `mcp-canvas-tools.mjs`) |
+| `novelai/src/` | The MCP server (`mcp.mjs`: 8 core tools in `mcp-core-tools.mjs`, the canvas tool `read_workspace` in `mcp-canvas-tools.mjs`) |
 | `novelai/src/cli*.mjs` | The command line `nai` (`cli.mjs`; it runs the server of `mcp.mjs` as an in-process MCP client) |
 | `novelai/client/bin/` | The `nai` launchers (`nai`, `nai.cmd`), shipped as `resources/bin/` |
 | `novelai/skills/novelai-cli/` | A short agent skill that points agents at `nai skill` |

@@ -1,6 +1,6 @@
 // Issue #1: style presets written through the public asset_library contract (what an agent reaches over the bridge):
 // create, the structured fields of update, and sample images copied from library images (add-preview, label-preview,
-// remove-preview). Real SQLite repository, real study service and image reader; temporary directories only.
+// remove-preview). Real SQLite repository, real reference preset service and image reader; temporary directories only.
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,8 +10,6 @@ import { runCleanups, type Cleanup } from '../src/test-support/temp-dirs';
 import { openLibraryRepository } from './library/repository';
 import { activateLibrary, deactivateLibrary } from './library-runtime';
 import { createAssetLibraryService } from './asset-library-service';
-import { createImageStudyService } from './image-studies';
-import { parseImageStudy } from './image-study-parser';
 import { validateLibraryRequest } from './library/validation';
 
 const cleanups: Cleanup[] = [];
@@ -26,9 +24,7 @@ async function fixture() {
   const repository = openLibraryRepository({ filePath: path.join(userDataRoot, 'library.sqlite'), libraryDirectory, userDataRoot });
   cleanups.push(() => repository.close());
   activateLibrary(repository, { libraryDirectory, userDataRoot }); cleanups.push(() => deactivateLibrary());
-  const studies = createImageStudyService({ directory: path.join(libraryDirectory, 'studies'), repository, parse: parseImageStudy });
-  cleanups.push(() => studies.dispose());
-  const service = createAssetLibraryService({ repository, study: args => studies.material_studies(args), toFileUrl: file => `fixture:${file}` });
+  const service = createAssetLibraryService({ repository, toFileUrl: file => `fixture:${file}` });
   /** As the bridge calls it: the public contract first, then the service. */
   const call = async (args: Record<string, unknown>) => { validateLibraryRequest('asset_library', args); return service.asset_library(args); };
   const history = async (id: string, background: string) => {
@@ -37,13 +33,13 @@ async function fixture() {
     const item = repository.put('history', id, { id, filePath, params: { positivePrompt: 'SFW fixture' } });
     return { image: { kind: 'history', id, revision: item.revision, assetId: repository.versionAssets(item)[0].id }, bytes, filePath };
   };
-  const study = async (background: string, name: string) => {
-    const bytes = await png(background), result = await studies.material_studies({ action: 'import', name, data: bytes.toString('base64') }) as any;
-    return { image: { kind: 'study', id: result.study.id as string, revision: result.study.revision as number }, bytes };
+  const reference = async (background: string, name: string) => {
+    const bytes = await png(background), { item } = await service.asset_library({ action: 'create', kind: 'reference_preset', patch: { name }, image: { kind: 'inline', originalName: name, data: bytes.toString('base64') } }, { window: true });
+    return { image: { kind: item.kind, id: item.id, revision: item.revision }, bytes };
   };
   const preset = (id: string) => repository.get('style_preset', id)!;
   const folder = (id: string) => path.join(userDataRoot, 'style-prompt-previews', id);
-  return { repository, call, history, study, preset, folder, userDataRoot };
+  return { repository, call, history, reference, preset, folder, userDataRoot };
 }
 const STRUCTURED = {
   artists: [{ name: 'artist:fixture_artist', weight: 1.2, enabled: true }, { name: 'artist:other', weight: -1.5, enabled: false }],
@@ -103,7 +99,7 @@ it('add-preview copies a history original or an imported image into the preset a
   const f = await fixture();
   const { item } = await f.call({ action: 'create', kind: 'style_preset', patch: { name: 'Ink', prompt: 'ink lineart' } });
   const target = () => [{ kind: 'style_preset', id: item.id, expectedRevision: f.preset(item.id).revision }];
-  const red = await f.history('bench-one', 'red'), blue = await f.study('blue', 'reference.png');
+  const red = await f.history('bench-one', 'red'), blue = await f.reference('blue', 'reference.png');
   const first = await f.call({ action: 'mutate', command: 'add-preview', items: target(), image: red.image, label: 'one character' });
   expect(first.items).toMatchObject([{ kind: 'style_preset', id: item.id, revision: 2 }]);
   expect(first.previews).toEqual([{ previewId: expect.any(String), name: 'bench-one.png', label: 'one character' }]);
@@ -143,7 +139,7 @@ it('add-preview refuses what it cannot add and leaves no file behind: a full pre
   // The identity of the image, as the image action takes it.
   const { assetId: _assetId, ...withoutAsset } = green.image;
   await expect(add({ image: withoutAsset })).rejects.toMatchObject({ code: 'invalid_argument', reason: 'library.preview_image_identity' });
-  await expect(add({ image: { kind: 'study', id: 'some-study', revision: 1, assetId: 'x' } })).rejects.toMatchObject({ code: 'invalid_argument', reason: 'library.preview_image_identity' });
+  await expect(add({ image: { kind: 'reference_preset', id: 'some-reference', revision: 1, assetId: 'x' } })).rejects.toMatchObject({ code: 'invalid_argument', reason: 'library.preview_image_identity' });
   await expect(add({ image: { ...green.image, revision: 9 } })).rejects.toMatchObject({ code: 'library_not_found' });
   await expect(add({ image: { ...green.image, assetId: 'path:unknown' } })).rejects.toMatchObject({ code: 'library_conflict' });
   for (const image of [{ ...green.image, kind: 'style_preset' }, { ...green.image, filePath: green.filePath }, 'bench.png']) await expect(add({ image })).rejects.toMatchObject({ code: 'invalid_argument' });

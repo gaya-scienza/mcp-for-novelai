@@ -53,6 +53,8 @@ import { openLibraryRepository } from '../library/repository';
 import { activateLibrary, deactivateLibrary } from '../library-runtime';
 import { DEFAULT_PARAMS, DEFAULT_AUGMENT_OPTIONS, DIRECTOR_TOOLS, normalizeInheritedGenerateParams } from '../../src/types';
 import { cancelAllJobs } from './job-registry';
+import { captureManualInputSnapshot, createInputCaptureStore } from '../input-snapshot';
+import { readInput, writeInput } from '../input-media-store';
 
 const square = (size: number, value = 200) => { const out = new PNG({ width: size, height: size }); for (let i = 0; i < out.data.length; i += 4) out.data.set([value, (i / 4) % 255, 90, 255], i); return PNG.sync.write(out); };
 async function zip(size = 64) { const z = new JSZip(); z.file('image_0.png', square(size)); return { data: await z.generateAsync({ type: 'nodebuffer' }) }; }
@@ -214,5 +216,48 @@ describe('the strict check failing', () => {
       expect(repo.pendingFileOps(), name).toEqual([]);
       expect(fixture.warnings, name).toEqual([expect.stringMatching(new RegExp(`已按存储格式保存.*${items[0].id}.*qualityPreset`))]);
     }
+  });
+});
+
+describe('the input record (inputSnapshot) rides on every saved record', () => {
+  /** An input store in this test's folder (the real CAS writer). */
+  const inputs = () => { const root = path.join(fixture.base, 'input-blobs'); const base = createInputCaptureStore(); return { root, store: { ...base, write: (fact: any, bytes: Buffer) => writeInput(fact, bytes, root), pin: () => () => {} } }; };
+
+  it('manual and queued records carry it with the request images built and the extra noise seed used; the originals outlive their files', async () => {
+    const { root, store } = inputs();
+    const file = path.join(fixture.base, `input-source-${randomUUID()}.png`); await fs.writeFile(file, square(48, 70));
+    const bytes = await fs.readFile(file);
+    const capture = (mode: any, snapshot: any) => captureManualInputSnapshot({ mode, snapshot: { params, extras: { charCaptions: [], vibeImages: [], preciseReferences: [] }, ...snapshot }, source: mode === 't2i' ? null : bytes, store });
+    const cases: Array<[string, any, any, (execution: any) => Promise<any>]> = [
+      ['t2i', 't2i', {}, execution => generateImage(params, extras, undefined, { ...execution, sourceBytes: undefined })],
+      ['i2i', 'i2i', { i2i: { strength: .5, noise: 0, extraNoiseSeed: 5 } }, execution => generateI2I(params, { strength: .5, noise: 0, extraNoiseSeed: 5 }, extras, execution)],
+      ['inpaint', 'inpaint', { inpaint: { model: 'nai-diffusion-5-full-inpainting', strength: 1, noise: 0, maskBase64: mask } }, execution => inpaintImage(params, 'nai-diffusion-5-full-inpainting', mask, 1, 0, execution)],
+      ['upscale', 'upscale', { upscale: { scale: 2 } }, execution => upscaleImg(2, params.model, execution)],
+      ['director', 'director', { director: { tool: 'lineart', options: DEFAULT_AUGMENT_OPTIONS } }, execution => augmentImg('lineart', DEFAULT_AUGMENT_OPTIONS, execution)],
+    ];
+    for (const [label, mode, snapshot, call] of cases) for (const manual of [false, true]) {
+      const name = `${manual ? 'manual' : 'queued'} ${label}`, captured = await capture(mode, snapshot); captured.release();
+      const execution = { ...exec(mode, mode === 't2i' ? undefined : bytes), ...(manual ? { manual: true as const, generationMode: mode } : {}), inputSnapshot: captured.inputSnapshot };
+      const items = await saved(name, await (async () => { const result = await call(execution); return result.item ? { ...result, items: [result.item] } : result; })());
+      for (const item of items) {
+        expect(item.inputSnapshot, name).toMatchObject({ version: 1, mode, settings: { mode } });
+        if (mode !== 't2i') expect(item.inputSnapshot.source, name).toMatchObject({ sha256: captured.inputSnapshot.source!.sha256, width: 48, height: 48, origin: { kind: 'canvas' }, request: { mimeType: 'image/png' } });
+        if (mode === 'i2i') expect(item.inputSnapshot.source.request, name).toMatchObject({ width: 64, height: 64 });
+        if (mode === 'i2i') expect(item.inputSnapshot.settings, name).toEqual({ mode: 'i2i', strength: .5, extraNoiseSeed: 5 });
+        if (mode === 'inpaint') expect(item.inputSnapshot.mask, name).toMatchObject({ width: 48, height: 48, request: { width: 64, height: 64 } });
+      }
+    }
+    // The source file goes away; its record still reads the original from the input store.
+    const record = repo.all('history').map(item => item.payload as any).find(item => item.inputSnapshot?.mode === 'i2i');
+    await fs.rm(file);
+    expect(readInput(record.inputSnapshot.source, root).equals(bytes)).toBe(true);
+  });
+
+  it('a malformed record is refused before anything is sent', async () => {
+    const historyBefore = repo.all('history').length;
+    const result = await generateImage(params, extras, undefined, { ...exec('t2i'), inputSnapshot: { version: 1, mode: 't2i', references: [], settings: { mode: 'i2i' } } as any });
+    expect(result).toMatchObject({ ok: false, errorCode: HISTORY_PARAMS_INVALID });
+    expect(fixture.post).not.toHaveBeenCalled();
+    expect(repo.all('history')).toHaveLength(historyBefore);
   });
 });

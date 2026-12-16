@@ -71,7 +71,8 @@ export function imageFacts(item: { kind: string; createdAt: string; payload?: Re
  * from the canvas do not (step 4a). The agent's name comes from its batch when the queue still lists it.
  */
 export function sourceOfFacts(facts: ImageFacts, batches: BatchFacts = new Map()): ImageSource {
-  if (facts.kind === 'study') return { kind: 'imported' };
+  // Anything but a generated image (a reference image in a collection) is an imported image.
+  if (facts.kind !== 'history') return { kind: 'imported' };
   const batch = facts.batchId ? batches.get(facts.batchId) : undefined;
   if (facts.hasOrigin || batch?.agent) return { kind: 'agent', label: batch?.agent && batch.label ? batch.label : 'Agent', ...(facts.batchId ? { batchId: facts.batchId } : {}) };
   return { kind: 'manual' };

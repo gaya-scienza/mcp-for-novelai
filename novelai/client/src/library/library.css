@@ -87,7 +87,6 @@
 .lib-card-open { flex: 1; display: flex; flex-direction: column; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; color: inherit; min-width: 0; }
 .lib-card-open:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; border-radius: var(--ui-r-l); }
 .lib-card-cv { position: relative; display: block; aspect-ratio: 4 / 3; background: var(--ui-bg-3); }
-.lib-card-cv.is-tall { aspect-ratio: 3 / 4; }
 .lib-card-cv .lib-thumb { background: var(--ui-bg-3); }
 .lib-card-body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .lib-card.is-text .lib-card-body { padding: 14px; gap: 8px; }
@@ -103,9 +102,6 @@
 .lib-card-add { position: absolute; top: 8px; right: 8px; opacity: 0; transition: opacity var(--ui-t-fast); }
 .lib-card:hover .lib-card-add, .lib-card:focus-within .lib-card-add { opacity: 1; }
 .lib-card-kind { position: absolute; top: 14px; right: 12px; color: var(--ui-text-3); }
-.lib-drop { align-items: center; justify-content: center; text-align: center; gap: 10px; padding: 20px; color: var(--ui-text-2); min-height: 240px; border: 1.5px dashed var(--ui-line-2); background: transparent; }
-.lib-drop b { font-weight: 600; color: var(--ui-text-1); font-size: 13px; }
-.lib-drop.is-over { border-color: var(--ui-accent); background: var(--ui-accent-soft); }
 
 /* Selection bar and combo tray */
 .lib-selbar { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 6px; padding-left: 14px; border-radius: 14px; background: var(--ui-bg-3); box-shadow: var(--ui-shadow-pop); z-index: 20; white-space: nowrap; }
@@ -151,7 +147,6 @@
 .lib-sect-h h3 { margin: 0; font-size: 12px; font-weight: 500; color: var(--ui-text-2); }
 .lib-sect + .lib-sect { padding-top: 4px; }
 .lib-sect > .ui-btn { align-self: flex-start; }
-.lib-drop .ui-faint { white-space: nowrap; }
 .lib-plabel { font-size: 12px; color: var(--ui-text-2); font-weight: 500; margin-bottom: 6px; }
 .lib-ptext { position: relative; padding: 9px 34px 9px 11px; border-radius: var(--ui-r-m); background: var(--ui-bg-2); border: 1px solid var(--ui-line); font-size: 12px; line-height: 1.6; color: var(--ui-text-1); word-break: break-word; white-space: pre-wrap; }
 .lib-ptext.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding-right: 11px; }
@@ -235,13 +230,6 @@
 .lib-del-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-text-1); }
 
 /* Reading an image's settings (导入图片) */
-.lib-read { display: grid; grid-template-columns: 180px 1fr; gap: 16px; align-items: start; }
-.lib-read-img { border-radius: var(--ui-r-m); overflow: hidden; background: var(--ui-bg-0); display: grid; place-items: center; min-height: 200px; color: var(--ui-text-3); }
-.lib-read-img img { width: 100%; max-height: 300px; object-fit: contain; display: block; }
-.lib-read-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 12.5px; }
-.lib-read-body p { margin: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.lib-read-name { font-size: 12px; overflow-wrap: anywhere; }
-.lib-read .lib-kv-row { grid-template-columns: 96px 1fr; }
 
 /* Recently deleted */
 .lib-trash { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -271,11 +259,6 @@
 .lib-note { display: flex; gap: 8px; padding: 9px 11px; border-radius: var(--ui-r-m); background: var(--ui-bg-2); color: var(--ui-text-2); font-size: 12px; align-items: center; margin: 14px 10px 0; }
 .ui-modal .lib-note { margin: 4px 0 0; background: transparent; padding: 0; }
 
-/* The existing reference preset manager inside the library */
-.lib-legacy { overflow: hidden; }
-.lib-legacy-head { height: 56px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--ui-line); }
-.lib-legacy-head h1 { margin: 0; font-size: 15px; font-weight: 600; }
-.lib-legacy-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px; }
 
 /* Version history (step 4c1) */
 .lib-ver { display: grid; grid-template-columns: 220px 1fr; gap: 16px; min-height: 320px; max-height: min(60vh, 560px); }
@@ -347,3 +330,39 @@
 .lib-create-dan-hint { margin: 4px 8px 0; font-size: 12px; }
 .lib-create-dan .lib-error, .lib-hcover .lib-error { flex-wrap: nowrap; align-items: flex-start; margin: 0; }
 .lib-create-dan .lib-error > svg, .lib-hcover .lib-error > svg { flex: none; margin-top: 2px; }
+
+/* 参考图: the name strip of a tile, the filters, the drop target, the drawer and the add dialog. */
+.lib-tile-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 8px 6px; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: #fff; pointer-events: none;
+  background: linear-gradient(to top, rgba(0, 0, 0, .62), rgba(0, 0, 0, 0)); border-radius: 0 0 inherit inherit; }
+.lib-tile-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-tile-name-sub { display: flex; align-items: center; gap: 6px; min-width: 0; color: rgba(255, 255, 255, .8); white-space: nowrap; overflow: hidden; }
+.lib-tile-name-sub > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.lib-reffilters { align-items: center; flex-wrap: wrap; }
+.lib-main.is-drop { outline: 2px dashed var(--ui-accent); outline-offset: -6px; background: var(--ui-accent-soft); }
+.lib-refp { display: flex; flex-direction: column; gap: 10px; }
+.lib-refp-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--ui-text-2); }
+.lib-split { display: inline-flex; align-items: center; gap: 2px; }
+.lib-refd-sum { margin: 0; font-size: 12.5px; }
+.lib-refd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.lib-rfadd { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
+.lib-rfadd-imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; max-height: 420px; overflow: auto; }
+.lib-rfadd-img { position: relative; aspect-ratio: 1; border-radius: var(--ui-r-s); overflow: hidden; background: var(--ui-bg-0); display: grid; place-items: center; color: var(--ui-text-3); }
+.lib-rfadd-img.is-one { grid-column: 1 / -1; aspect-ratio: auto; min-height: 200px; }
+.lib-rfadd-img img, .lib-rfadd-img .lib-thumb { width: 100%; height: 100%; object-fit: contain; display: block; }
+.lib-rfadd-done { position: absolute; right: 4px; top: 4px; border-radius: 50%; background: var(--ui-ok, #2a7); color: #fff; display: grid; place-items: center; width: 20px; height: 20px; }
+.lib-rfadd-fields { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.lib-rfadd-names { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
+.lib-rfadd-name { display: flex; align-items: center; gap: 4px; }
+.lib-rfadd-name > :first-child { flex: 1; min-width: 0; }
+
+/* 本次参考与底图 of a history image (InputSnapshot.tsx). */
+.lib-input-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lib-input-slot { display: grid; grid-template-columns: 64px 1fr; gap: 4px 10px; align-items: start; padding: 6px; border-radius: var(--ui-r-m); background: var(--ui-bg-1); }
+.lib-input-slot.is-gone .lib-input-thumb { opacity: .75; }
+.lib-input-thumb { grid-row: span 2; width: 64px; height: 64px; border-radius: var(--ui-r-s); overflow: hidden; background: var(--ui-bg-0); display: grid; place-items: center; color: var(--ui-text-3); }
+.lib-input-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lib-input-tx { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12.5px; }
+.lib-input-tx b { font-weight: 600; }
+.lib-input-origin { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-input-acts { display: flex; flex-wrap: wrap; gap: 2px; }
+.lib-input-note { margin: 0 0 6px; font-size: 12px; }

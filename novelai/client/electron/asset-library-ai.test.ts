@@ -42,7 +42,7 @@ it('MCP → own HTTP → SQLite: bounded pages, old full, unchanged desktop/data
     for(let i=0;i<25;i++) repo.put('history',`h-${String(i).padStart(2,'0')}`,{...original,id:`h-${String(i).padStart(2,'0')}`},{name:`雨窗 ${i}`});
     repo.put('history','h-00',{...original,params:{...original.params,positivePrompt:'NEW VERSION'}},{expectedRevision:1});
     repo.put('artist_favorite','random:f',{id:'f',collection:'random',image:original,prompt:'favorite',name:'收藏'});
-    repo.put('study','study-1',{study:{id:'study-1',name:'研究',longUnknown:'STUDY_RAW'.repeat(4000)},sections:{raw:'RAW_ONLY'.repeat(3000)}});
+    repo.put('reference_preset','ref-1',{id:'ref-1',name:'参考图',longUnknown:'REFERENCE_RAW'.repeat(4000),notes:'RAW_ONLY'.repeat(3000)});
     repo.put('note','note-1',{id:'note-1',name:'心得',notes:'NOTE_FULL'.repeat(4000)});
     const snapshot=repo.exportSnapshot(), revision=repo.getRevision();
     const dbHash=async()=>{
@@ -86,9 +86,9 @@ it('MCP → own HTTP → SQLite: bounded pages, old full, unchanged desktop/data
       const summary=await invoke({action:'read',kind:'history',id:'h-00',revision:1});
       expect(Buffer.byteLength(summary.content[0].text)).toBeLessThanOrEqual(12288);
       expect((summary.details??summary.structuredContent).item.revision).toBe(1);
-      const mixed=await invoke({action:'list',kinds:['artist_favorite','study','note']});
+      const mixed=await invoke({action:'list',kinds:['artist_favorite','reference_preset','note']});
       expect((mixed.details??mixed.structuredContent).items).toHaveLength(3);
-      expect(mixed.content[0].text).not.toMatch(/STUDY_RAW|RAW_ONLY|NOTE_FULL|NEGATIVE_ONLY|CHARACTER_ONLY/);
+      expect(mixed.content[0].text).not.toMatch(/REFERENCE_RAW|RAW_ONLY|NOTE_FULL|NEGATIVE_ONLY|CHARACTER_ONLY/);
     }
     // Raw HTTP cannot evade public max or invoke desktop-only actions.
     for(const args of [{action:'list',limit:21},{action:'list',limit:100},{action:'thumbnail',kind:'history',id:'h-00',revision:1,assetId:'a'}])

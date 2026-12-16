@@ -950,6 +950,20 @@ describe('queued i2i/enhance with a random extra-noise seed (CE-7)', () => {
     await restored.service.dispose();
   });
 
+  it('the input record names the derived seed (stored, in payloadHash) and its originals are roots until the batch ends', async () => {
+    const h = await queueSetup({ isBusy: () => true }), requestKey = 'mcp-noise-record', sha256 = 'b'.repeat(64);
+    const inputSnapshot = { version: 1, mode: 'i2i', source: { sha256, mimeType: 'image/png', byteLength: 10, width: 8, height: 8, origin: { kind: 'canvas' } }, references: [], settings: { mode: 'i2i', strength: .5, extraNoiseSeed: 0 } };
+    const raw = noisy('i2i', requestKey, { snapshot: { ...snapshot(), sourceImage: { mimeType: 'image/png', data: 'fixture-source' }, i2i: { strength: .5, noise: 0, extraNoiseSeed: 0 }, inputSnapshot } });
+    const batch = await h.service.enqueue(raw), input = await storedInput(h.runtimeDir, batch.batchId);
+    expect(input.snapshots[0].inputSnapshot.settings).toEqual({ mode: 'i2i', strength: .5, extraNoiseSeed: queuedExtraNoiseSeed('origin', requestKey, 0) });
+    expect(input.payloadHash).toBe(sha(canonicalJson(input.snapshots)));
+    expect((await h.service.enqueue(structuredClone(raw))).batchId).toBe(batch.batchId);
+    expect(h.service.inputRoots()).toEqual(new Set([sha256]));
+    await h.service.cancel(h.args(batch)); await expectStatus(h, batch, 'cancelled');
+    expect(h.service.inputRoots()).toEqual(new Set());
+    await h.service.dispose();
+  });
+
   it('per-item recipes each get their own derived seed; a fixed seed is kept; the derivation follows the request identity', async () => {
     const h = await queueSetup(), requestKey = 'mcp-noise-per-item';
     const items = [0, 0, 77].map((extraNoiseSeed, index) => ({ ...snapshot(), params: { ...snapshot().params, positivePrompt: `room ${index}` }, sourceImage: { mimeType: 'image/png', data: `source-${index}` }, i2i: { strength: .5, noise: 0, extraNoiseSeed } }));

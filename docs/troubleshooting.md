@@ -194,9 +194,13 @@ To recover, in this order:
 ## Files in the inboxes
 
 `file_unavailable` means an inbox or export folder, or the named file, is missing or not allowed. Inbox inputs are plain
-file names (no paths, URLs or symbolic links) of ordinary single-link files directly inside `novelai/library-inbox` or
-`novelai/study-inbox` under the project root (see [Files](mcp-tools.md#files-inboxes-and-exports)). Settings › MCP
-access › Advanced shows where the inboxes are now.
+file names (no paths, URLs or symbolic links) of ordinary single-link files directly inside `novelai/library-inbox`
+under the project root (see [Files](mcp-tools.md#files-inboxes-and-exports)). Settings › MCP access › Advanced shows
+where the inbox is now. `nai` needs no inbox for images: local files given to `generate`, `prepare` or `ref add` go
+straight to the app (`resolve` only records their absolute paths).
+
+`material_studies` and its `novelai/study-inbox` and `novelai/study-exports` folders are retired (`unknown_tool`).
+Images imported with it are reference images now (`asset_library` category `references`, `nai ref list`).
 
 ## Opening the app the first time
 

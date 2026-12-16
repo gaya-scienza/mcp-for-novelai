@@ -9,6 +9,8 @@ export interface DataPaths {
   readonly library: string;
   readonly libraryDatabase: string;
   readonly studies: string;
+  readonly inputBlobs: string;
+  readonly referencePresets: string;
   readonly runtime: string;
   readonly bridgeFile: string;
   readonly tagDictionary: string;
@@ -21,8 +23,6 @@ export interface DataPaths {
 export interface ProjectDirectories {
   materialInbox: string;
   materialExports: string;
-  studyInbox: string;
-  studyExports: string;
 }
 export declare const APP_DATA_DIR_NAME: 'mcp-for-novelai';
 export declare const DATA_DIR_ENV: 'NOVELAI_DATA_DIR';

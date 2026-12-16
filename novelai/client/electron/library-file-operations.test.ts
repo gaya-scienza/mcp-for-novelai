@@ -6,6 +6,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { openLibraryRepository, type LibraryRepository } from './library/repository';
 import { beginLibraryFileOperation, fileReferencedElsewhere, recoverLibraryFileOperations } from './library-file-operations';
+import { convertStudyPayload } from './library/migrate-v8';
 
 const roots: string[] = [], repositories: LibraryRepository[] = [];
 const stamp = '2026-09-12T00:00:00.000Z';
@@ -75,16 +76,17 @@ describe('library file operation recovery', () => {
     expect(await fs.readFile(f.target)).toEqual(f.bytes);expect(f.repo.get('history',f.item.id)).not.toBeNull();expect(f.repo.pendingFileOps()).toEqual([]);
   });
 
-  it.each([false,true])('publishes a study only after both journaled files verify (corrupt preview: %s)',async corrupt=>{
+  it.each([false,true])('publishes a study import migrated to a reference preset only after both journaled files verify (corrupt preview: %s)',async corrupt=>{
     const f=await setup(),id='55555555-5555-4555-8555-555555555555',folder=path.join(f.root,'studies',id),preview=Buffer.from('SFW small preview');
     await fs.mkdir(folder,{recursive:true});
     const originalPath=path.join(folder,'original.png'),previewPath=path.join(folder,'preview.webp');
     await fs.writeFile(originalPath,f.bytes);await fs.writeFile(previewPath,corrupt?Buffer.alloc(preview.length):preview);
-    const item={schemaVersion:1,parserVersion:1,study:{id,revision:1,name:'Cup study',sha256:sha(f.bytes),mimeType:'image/png',width:16,height:16,byteLength:f.bytes.length,sourceUrl:'',sourceAuthor:'',createdAt:stamp,updatedAt:stamp,archived:false,metadataStatus:'missing',metadataKind:'unknown',sources:[],warnings:[],promptFieldCount:0,parameterFieldCount:0},notes:'',previewSha256:sha(preview),previewByteLength:preview.length,sections:{prompts:[],parameters:[],raw:{}}};
-    beginLibraryFileOperation(f.repo,'create',{kind:'study',id,item,files:[{target:originalPath,byteLength:f.bytes.length,sha256:sha(f.bytes)},{target:previewPath,byteLength:preview.length,sha256:sha(preview)}]});
+    const study={schemaVersion:1,parserVersion:1,study:{id,revision:1,name:'Cup study',sha256:sha(f.bytes),mimeType:'image/png',width:16,height:16,byteLength:f.bytes.length,sourceUrl:'',sourceAuthor:'',createdAt:stamp,updatedAt:stamp,archived:false,metadataStatus:'missing',metadataKind:'unknown',sources:[],warnings:[],promptFieldCount:0,parameterFieldCount:0},notes:'',previewSha256:sha(preview),previewByteLength:preview.length,sections:{prompts:[],parameters:[],raw:{}}};
+    const item=convertStudyPayload(study,id,f.root);
+    beginLibraryFileOperation(f.repo,'create',{kind:'reference_preset',id,item,files:[{target:originalPath,byteLength:f.bytes.length,sha256:sha(f.bytes)},{target:previewPath,byteLength:preview.length,sha256:sha(preview)}]});
     await recoverLibraryFileOperations(f.repo);
-    if(corrupt){expect(f.repo.get('study',id)).toBeNull();expect(f.repo.pendingFileOps()[0].state).toBe('failed');}
-    else{expect(f.repo.get('study',id)?.payload).toEqual(item);expect(f.repo.pendingFileOps()).toEqual([]);}
+    if(corrupt){expect(f.repo.get('reference_preset',id)).toBeNull();expect(f.repo.pendingFileOps()[0].state).toBe('failed');}
+    else{expect(f.repo.get('reference_preset',id)?.payload).toEqual(item);expect(f.repo.pendingFileOps()).toEqual([]);}
     expect(await fs.readFile(originalPath)).toEqual(f.bytes);
   });
 });

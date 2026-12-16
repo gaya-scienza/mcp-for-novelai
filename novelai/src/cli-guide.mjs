@@ -17,7 +17,7 @@ schemas do not say.
 
 - 0: the JSON is the tool's answer (plus \`savedImages\`, \`receiptFile\` or \`file\` that nai wrote; nai reports the
   files it writes by absolute path, while tool answers with \`pathBase: "project-root"\` stay relative to the project root).
-  \`asset recipe\` refuses images no recipe can remake (an upscale, a Director result) with \`recipe_not_reproducible\`.
+  \`asset recipe --replay\` reports \`recipe_not_reproducible\` and why if inputs are missing or unsupported (Vibe, 4×).
 - 1: the tool answered an error: \`{"ok":false,"error":{"code","message","details"?}}\`. The code and message are the
   MCP server's own; \`docs/mcp-tools.md\` of the project lists them.
 - 2: the command line or a local input file was wrong; no enqueue was attempted.
@@ -29,14 +29,14 @@ schemas do not say.
 - Data folder: \`--data-dir\`, else \`NOVELAI_DATA_DIR\`, else the app's own data folder.
 - Project root: \`--project\`, else \`NOVELAI_PROJECT_ROOT\`, else the nearest folder at or above the working directory
   whose \`.mcp.json\` / \`.pi/mcp.json\` sets \`mcpServers.novelai.env.NOVELAI_PROJECT_ROOT\` (that value, \`\${VAR}\`
-  expanded) or that holds \`novelai/library-inbox\` or \`novelai/study-inbox\`, else \`<data folder>/workspace\`. \`nai env\` shows both,
-  where they came from and the four inbox/export folders.
-- \`study import\`, \`material import -f\`, \`material save --inbox\` and \`material set-cover\` take any local file: nai
-  copies it into \`novelai/study-inbox\` or \`novelai/library-inbox\` (never replacing a file there; \`copied\` lists it)
+  expanded) or that holds \`novelai/library-inbox\`, else \`<data folder>/workspace\`. \`nai env\` shows both,
+  where they came from and the inbox/export folders.
+- \`material import -f\`, \`material save --inbox\` and \`material set-cover\` take any local file: nai
+  copies it into \`novelai/library-inbox\` (never replacing a file there; \`copied\` lists it)
   and passes its name. A file that exists where you name it (a bare name in the working directory too) is the one
   used; only a bare name that is no file here names a file already in the inbox. \`-f\` and \`@file\` also take pipes
   such as \`<(…)\`.
-  Exports land in \`novelai/library-exports\` and \`novelai/study-exports\`.
+  Exports land in \`novelai/library-exports\`.
 - Answers with \`pathBase: "project-root"\` give paths relative to the project root.
 
 ## Images
@@ -45,7 +45,7 @@ Images a tool returns are written to files and never printed: \`savedImages: [{f
 thumbnails also carry their \`image\` path per result). Default folder \`<project root>/.tmp/nai-cli/\`; \`--image-dir\`
 chooses another, \`--out <file>\` names the file of a single-image command (\`--out <folder>/\` a folder for them).
 Outputs replace existing files and create missing folders. View them with your image-reading tool. Commands that return images: \`queue result\`, \`asset image\`, \`asset censor
---preview\`, \`prepare --preview\` (inpaint mask preview), \`study image\`, \`material cover\`, \`workspace read\`, and any
+--preview\`, \`prepare --preview\` (inpaint mask preview), \`ref save\`, \`asset input-image\`, \`material cover\`, \`workspace read\`, and any
 \`call\` of those tools.
 
 ## Generate in one command
@@ -64,15 +64,29 @@ Outputs replace existing files and create missing folders. View them with your i
   \`-o\` to change it. The key appears on stderr before enqueue and as \`key\` in the result. For scripted retries pass
   \`--key <key>\` from the start. Check \`batch.status\`, \`export.exported\` and any \`preparationWarnings\` (no extra step).
 
+## Source images and references
+
+- With a style selected: \`nai generate --scene "rain" --source ./crop.png --ref "ref:armor/MK III" -o result.png\`.
+  \`--source\` implies i2i with \`--strength 0.7\` unless specified. Repeat \`--ref\` for multiple inputs. Use a path,
+  exact reference name/ID, \`file:<path>\`, \`ref:<group/name>\`, \`history:<id>\` or JSON like \`'{"ref":"MK III","strength":2}'\`.
+- In draft JSON: \`"source":{"file":"./crop.png"}, "references":[{"ref":"MK III","group":"armor"},{"file":"./face.png","type":"character","strength":1}]\`.
+  Both positions also take \`{"history":"<id>"}\`. A source takes no reference settings. A saved reference supplies
+  type, strength, sameOutfit (V5) and fidelity (V4.5); set fields on the entry for one draw. Types: character,
+  character_style, style, outfit (V5). Vibe is not queued. Paths are relative to the JSON file (flags and stdin: cwd);
+  \`~/\` works. Local images go directly to the app, not the inbox. \`nai resolve\` pins library revisions and writes
+  absolute file paths without uploading. A frozen run resumes even if a file or preset is gone.
+- \`nai ref add ./armor.png --name "MK III" --group armor --type outfit --strength 1.8\` saves a reusable image.
+  Or use \`--from-history <id>\` or \`--from-input <id> --slot reference:0\`. Find it with \`nai ref list --group armor --all\`;
+  \`nai ref show <ref>\` gives details, \`nai ref uses <ref>\` lists uses, \`nai ref save <ref> -o copy.png\` saves the original.
+  \`nai ref set <ref> --notes "…"\` edits it; \`nai ref rm <ref> --preview\` checks the impact of moving it to Recently Deleted.
+
 ## Recipes as files
 
-Long prompts never need to pass through the command line:
-
-1. Start from an image: \`nai asset recipe <historyId> -o draft.json\` writes its settings as \`prepare_recipe\` arguments
-   and prints only a summary with any \`warnings\` (a model written as the recipe names it; the source of an i2i,
-   enhance or inpaint image, which the record does not name). Records keep no reference images: add \`references\`
-   yourself if the original used them. \`--mode i2i|enhance\` uses that image as the source; \`--random-seed\` for seed
-   null. Upscale and Director images have no recipe (\`recipe_not_reproducible\`).
+1. \`nai asset recipe <historyId> --replay -o draft.json\` restores the recorded mode, actual seed and captured inputs.
+   \`nai asset read <historyId>\` shows inputSnapshot. Extract one original with
+   \`nai asset input-image <historyId> --slot reference --index 0 --original -o ref.png\` (or --slot source / mask).
+   For settings only: \`nai asset recipe <historyId> -o draft.json\` writes a t2i draft without source or references;
+   \`--mode i2i|enhance\` uses the output as a new source, \`--random-seed\` gives a fresh seed.
    Or write the JSON yourself; \`nai tools prepare_recipe\` gives every field.
 2. Change the file with your editor: a few tags, a character, the size.
 3. \`nai prepare -f draft.json -o prepared.json\` freezes it and writes \`{recipeId, recipeRevision, inputHash, mode}\`
@@ -129,8 +143,8 @@ them under that name instead.
 nai env | tools [tool] | call <tool> [json|@file|-] | skill
 nai tags <name>… [--full] | --co <tag> [--rating g|s|q|e] [--limit n]
 nai material list|read|search|save|archive|export|import|cover|set-cover
-nai study import|list|read|image|original|update
-nai asset list|read|recipe|image|export|censor|collections
+nai ref add|list|show|save|set|rm|uses
+nai asset list|read|recipe|image|input-image|export|censor|collections
 nai style list|show|create|update|export|default
 nai resolve -f <draft.json> [-o <plan.json>]
 nai generate -f <draft.json> [--count n] [--key <key>] [-o <target> [--zip]]

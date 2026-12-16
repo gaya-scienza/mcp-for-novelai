@@ -6,9 +6,12 @@ import { useAppStore } from '../../store';
 import { hostErrorText } from '../../host-errors';
 import { droppedImagePath, hasDraggedFiles } from '../../drag-drop';
 import { stageImageInput, type ActionImage } from '../../app/ImageActions';
+import { fileOrigin } from '../../asset-library/reference-input';
+import { originLabel } from '../../library/input-labels';
+import type { InputOrigin } from '../../types';
 import type { GenerationSourceMode } from '../../workspace/source-selection';
 import { NumberField, Section, SliderField } from '../controls';
-import { HistorySourcePicker } from '../LibraryPicker';
+import { LibraryImagePicker } from '../LibraryPicker';
 
 /** The file name of an image without its folder and extension. */
 export const imageName = (filePath?: string) => (filePath ?? '').split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') ?? '';
@@ -19,9 +22,9 @@ export const shownName = (filePath?: string) => { const name = imageName(filePat
 export function useStageSource(mode: GenerationSourceMode) {
   const { language } = useUiText();
   const [busy, setBusy] = useState(false);
-  const stage = (image: ActionImage | File) => {
+  const stage = (image: ActionImage | File, origin?: InputOrigin) => {
     setBusy(true);
-    void stageImageInput(image, mode).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' })).finally(() => setBusy(false));
+    void stageImageInput(image, mode, origin).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' })).finally(() => setBusy(false));
   };
   return { busy, stage };
 }
@@ -47,12 +50,13 @@ export function SourceCard({ mode }: { mode: GenerationSourceMode }) {
     onDrop={event => {
       if (!hasDraggedFiles(event.dataTransfer)) return;
       event.preventDefault(); setOver(false);
-      void droppedImagePath(event.dataTransfer).then(filePath => { if (filePath) stage({ filePath }); });
+      void droppedImagePath(event.dataTransfer).then(filePath => { if (filePath) stage({ filePath }, fileOrigin(filePath)); });
     }}>
     <input ref={input} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) stage(file); }} />
     {source ? <>
       <img src={source.fileUrl} alt={t('cv.src')} />
-      <div className="cv-src-tx"><b title={source.filePath}>{shownName(source.filePath) || t('cv.src')}</b><span className="ui-faint ui-num">{source.width} × {source.height}</span></div>
+      <div className="cv-src-tx"><b title={source.filePath}>{shownName(source.filePath) || t('cv.src')}</b><span className="ui-faint ui-num">{source.width} × {source.height}</span>
+        {source.origin && source.origin.kind !== 'canvas' && <span className="cv-ref-origin" data-testid="cv-source-origin">{originLabel(t, source.origin)}</span>}</div>
       <div className="cv-src-acts">
         <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => input.current?.click()} data-testid="cv-source-replace">{busy ? t('cv.src.preparing') : t('cv.src.replace')}</button>
         <button type="button" className="cv-iconbtn" aria-label={t('cv.src.clear')} title={t('cv.src.clear')} onClick={() => void clear()}><Icon name="x" size={14} /></button>
@@ -62,10 +66,10 @@ export function SourceCard({ mode }: { mode: GenerationSourceMode }) {
       <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => input.current?.click()} data-testid="cv-source-pick">{busy ? t('cv.src.preparing') : t('cv.src.pick')}</button>
     </>}
     <div className="cv-src-more">
-      {canUseCurrent && <button type="button" className="cv-link cv-src-current" disabled={busy} onClick={() => stage(current!)} data-testid="cv-source-current">{t('cv.src.useCurrent')}</button>}
+      {canUseCurrent && <button type="button" className="cv-link cv-src-current" disabled={busy} onClick={() => stage(current!, { kind: 'canvas' })} data-testid="cv-source-current">{t('cv.src.useCurrent')}</button>}
       <button ref={libraryButton} type="button" className="cv-link" disabled={busy} aria-expanded={picker} onClick={() => setPicker(open => !open)} data-testid="cv-source-library"><Icon name="library" size={13} />{t('cv.lib.srcBtn')}</button>
     </div>
-    <HistorySourcePicker open={picker} anchor={libraryButton} onClose={() => setPicker(false)} mode={mode} />
+    <LibraryImagePicker purpose="source" open={picker} anchor={libraryButton} onClose={() => setPicker(false)} mode={mode} />
   </div>;
 }
 

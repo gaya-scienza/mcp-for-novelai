@@ -1,62 +1,54 @@
-/**
- * Source images and inpaint masks of image recipes (prepare_recipe modes i2i, inpaint, enhance, upscale,
- * director). design.md §4.1 as replaced by design-addendum §1 and §2.5, extended by issue #2:
- * - a source is referenced by history identity {kind:"history", historyId, historyRevision, assetId} or by
- *   study identity {kind:"study", studyId, studyRevision} (an image imported with material_studies; a study has
- *   one registered original, so no assetId). This module reads its METADATA through asset_library {action:image,
- *   variant:thumbnail} (one ≤384 px thumbnail, strictly validated by assetLibraryResponse) and never the original:
- *   the host rereads the original by reference and binds it to the sha256/byteLength recorded here. A study source
- *   with EXIF orientation other than 1 is refused (source_orientation_unsupported); a client too old to read study
- *   images answers host_outdated;
- * - an inpaint mask is built locally by src/recipe-masks.mjs. Alpha layers read their history ORIGINAL (PNG only)
- *   through the same asset_library method. Coordinates are rounded first (fraction to 4 decimals, px to whole
- *   pixels) and the rounded spec is what gets rasterized and recorded;
- * - the mask spec travels as the mask asset's provenance (≤ 32 KiB, outside reviewInput, so never part of
- *   inputHash). A spec too large for that keeps only {specSha256, specJsonBytes, layers}; prepare_recipe still
- *   returns the full spec in its own readback.
- * Host access: RECIPE_SOURCE_HOST_METHODS.image only. Errors are BridgeError (invalid_arguments with
- * details {reason, path}, invalid_response, host_outdated, or the host's own code for an unreadable image).
- */
+/** Bind source images to exact library originals, captured history slots, or short-lived upload tickets.
+ * Alpha layers read history originals; geometric masks travel inline with bounded provenance. */
 import { createHash } from 'node:crypto';
 import { BridgeError } from './bridge-client.mjs';
 import { normalizeAssetLibraryRequest } from './asset-library-categories.mjs';
 import { assetLibraryHostRequest, assetLibraryResponse } from './asset-library-response.mjs';
-import { MASK_LIMITS, validateMaskSpec } from './recipe-masks.mjs';
+import { MASK_LIMITS, decodePngAlpha, sampleCells, validateMaskSpec } from './recipe-masks.mjs';
 
-export const RECIPE_SOURCE_HOST_METHODS = Object.freeze({ image: 'asset_library' });
+export const RECIPE_SOURCE_HOST_METHODS = Object.freeze({ image: 'asset_library', stage: 'stage_recipe_input' });
 /** Recipe sources the host recipe store accepts (queue-recipe-service IMAGE_TYPES); GIF is refused. */
 export const SOURCE_IMAGE_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
 /** Host asset provenance limit (queue-recipe-service RECIPE_ASSET_LIMITS.provenanceBytes). */
 export const MASK_PROVENANCE_BYTES = 32 * 1024;
-const SOURCE_KEYS = Object.freeze({ history: ['kind', 'historyId', 'historyRevision', 'assetId'], study: ['kind', 'studyId', 'studyRevision'] });
-const STUDY_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-/** A client from before issue #2 refuses the study image read itself (its contract has no study branch). */
-export const STUDY_SOURCE_HOST_OUTDATED_MESSAGE = 'The NovelAI client is older than this MCP server and cannot read imported-image (study) sources. Fully rebuild and restart the client, then try again. Nothing was saved; history sources keep working.';
-
+const SOURCE_KEYS = Object.freeze({
+  history: ['kind', 'historyId', 'historyRevision', 'assetId'],
+  reference_preset: ['kind', 'referenceId', 'referenceRevision'],
+  inbox: ['kind', 'file', 'name'],
+  history_input: ['kind', 'historyId', 'historyRevision', 'slot', 'index', 'sha256'],
+});
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const refuse = (reason, path, message, extra = {}) => { throw new BridgeError('invalid_arguments', message, { reason, path, ...extra }); };
-const identifier = value => typeof value === 'string' && value.length > 0 && value.length <= 512 && /\S/.test(value);
+const identifier = value => typeof value === 'string' && value.length <= 512 && /\S/.test(value);
+const directName = name => identifier(name) && name.length <= 255 && !/[\\/:\x00]/.test(name) && name !== '.' && name !== '..';
+const positive = n => Number.isSafeInteger(n) && n > 0;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-/**
- * Exactly one of two shapes: {kind:"history", historyId, historyRevision, assetId} (the identity asset_library lists
- * and set_cover_from_history uses) or {kind:"study", studyId, studyRevision} (material_studies import id/revision).
- * A field of the other shape is refused with its own path.
- */
+/** Check every key before file access or a host call. Paths and bytes are never public source identities. */
 export function sourceIdentity(value, path = 'source') {
-  if (!record(value)) refuse('source_invalid', path, `${path} must be {kind:"history", historyId, historyRevision, assetId} from asset_library or {kind:"study", studyId, studyRevision} from material_studies.`);
-  if (value.kind !== 'history' && value.kind !== 'study') refuse('source_invalid', `${path}.kind`, `${path}.kind must be "history" or "study".`);
-  const extra = Object.keys(value).filter(key => !SOURCE_KEYS[value.kind].includes(key));
-  if (extra.length) refuse('source_invalid', `${path}.${extra[0]}`, `${path} with kind "${value.kind}" does not accept: ${extra.join(', ')}. Use {kind:"history", historyId, historyRevision, assetId} or {kind:"study", studyId, studyRevision}; no bytes, paths, URLs or canvas assets.`);
-  if (value.kind === 'study') {
-    if (typeof value.studyId !== 'string' || !STUDY_ID.test(value.studyId)) refuse('source_invalid', `${path}.studyId`, `${path}.studyId must be the study id (a lowercase UUID) that material_studies import returned.`);
-    if (!Number.isSafeInteger(value.studyRevision) || value.studyRevision < 1) refuse('source_invalid', `${path}.studyRevision`, `${path}.studyRevision must be an existing study revision (an integer ≥ 1).`);
-    return { kind: 'study', studyId: value.studyId, studyRevision: value.studyRevision };
+  const invalid = (key, message) => refuse('source_invalid', key ? `${path}.${key}` : path, `${path}${key ? `.${key}` : ''} ${message}`);
+  if (!record(value)) invalid('', 'must name a history, reference_preset, inbox or history_input image.');
+  if (typeof value.kind !== 'string' || !Object.hasOwn(SOURCE_KEYS, value.kind)) invalid('kind', `must be one of ${Object.keys(SOURCE_KEYS).join(', ')}.`);
+  const keys = SOURCE_KEYS[value.kind];
+  for (const key of Object.keys(value)) if (!keys.includes(key)) invalid(key, `is not a field of ${value.kind}.`);
+  if (value.kind === 'inbox') {
+    if (!directName(value.file)) invalid('file', 'must be a direct filename in novelai/library-inbox.');
+    if (value.name !== undefined && !directName(value.name)) invalid('name', 'must be a filename, not a path.');
+  } else if (value.kind === 'reference_preset') {
+    if (!identifier(value.referenceId)) invalid('referenceId', 'must be the exact reference preset id.');
+    if (!positive(value.referenceRevision)) invalid('referenceRevision', 'must be a positive integer.');
+  } else {
+    if (!identifier(value.historyId)) invalid('historyId', 'must be the exact history id from asset_library.');
+    if (!positive(value.historyRevision)) invalid('historyRevision', 'must be a positive integer.');
+    if (value.kind === 'history') {
+      if (!identifier(value.assetId)) invalid('assetId', 'must be the registered original assetId.');
+    } else {
+      if (!['source', 'mask', 'reference'].includes(value.slot) || (path === 'mask' && value.slot !== 'mask')) invalid('slot', path === 'mask' ? 'must be mask.' : 'must be source, mask or reference.');
+      if (value.index !== undefined && (value.slot !== 'reference' || !Number.isSafeInteger(value.index) || value.index < 0 || value.index > 31)) invalid('index', 'is a reference index (0–31) only.');
+      if (typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.sha256)) invalid('sha256', 'must match the captured input hash.');
+    }
   }
-  if (!identifier(value.historyId)) refuse('source_invalid', `${path}.historyId`, `${path}.historyId must be the exact history id from asset_library.`);
-  if (!Number.isSafeInteger(value.historyRevision) || value.historyRevision < 1) refuse('source_invalid', `${path}.historyRevision`, `${path}.historyRevision must be the exact history revision (an integer ≥ 1).`);
-  if (!identifier(value.assetId)) refuse('source_invalid', `${path}.assetId`, `${path}.assetId must be the registered original assetId (asset_library image.preview.assetId).`);
-  return { kind: 'history', historyId: value.historyId, historyRevision: value.historyRevision, assetId: value.assetId };
+  return Object.fromEntries(keys.filter(key => value[key] !== undefined).map(key => [key, value[key]]));
 }
 
 /** The host's history-image reader is busy (image_busy, or any other *_busy code): a temporary refusal, not an identity fact. */
@@ -65,55 +57,88 @@ export const historyImageBusy = code => typeof code === 'string' && /_busy$/.tes
 const TRANSPORT_CODES = new Set(['unavailable', 'invalid_connection', 'timeout', 'aborted', 'invalid_response']);
 const transportFailure = code => TRANSPORT_CODES.has(code) || /^http_\d+$/.test(code);
 
-/** The library reader refused the image content itself (animated, undecodable, over its pixel or byte bound). */
-const CONTENT_CODES = new Set(['unsupported_image', 'invalid_image', 'image_too_large']);
-/** The study's stored original is missing or no longer matches its record (host storage, not the identity). */
-const STORAGE_CODES = new Set(['image_unavailable', 'image_changed']);
-
-/** Next-step text for a failed history- or study-image read, by host code; every case says that nothing was saved. */
+/** Next steps distinguish a busy reader or transport failure from an identity refusal. */
 export function historyImageReadMessage(path, error, kind = 'history') {
-  const noun = kind === 'study' ? 'study' : 'history', checker = kind === 'study' ? 'material_studies (list or import the file again)' : 'asset_library';
-  if (historyImageBusy(error.code)) return `The ${noun} image at ${path} could not be read now: the client is busy with other ${kind === 'study' ? 'library' : 'history'}-image reads, most likely from another session (${error.message}). Nothing was saved and the identity was not checked. Retry the same call in a moment.`;
-  if (transportFailure(error.code)) return `The ${noun} image at ${path} could not be read (${error.message}). Nothing was saved; the read did not complete, so this says nothing about the identity. Retry the same call once the client is reachable.`;
-  // Importing the same bytes again only returns the same study (duplicate), so it cannot fix these two cases.
-  if (kind === 'study' && CONTENT_CODES.has(error.code)) return `The study image at ${path} cannot be used as a recipe source (${error.message}). Nothing was saved. Importing the same file again returns the same study, so convert it locally first: a static (non-animated) PNG of at most 32 million pixels and 20 MiB. Import that copy and use its new id.`;
-  if (kind === 'study' && STORAGE_CODES.has(error.code)) return `The stored original of the study at ${path} is missing or no longer matches its record (${error.message}). Nothing was saved. Importing the same file again returns this same study; tell the user. To continue now, import a re-saved copy (for example as PNG) and use its new id.`;
-  return `The ${noun} image at ${path} could not be read (${error.message}). Nothing was saved; check the identity with ${checker}.`;
+  const image = `The ${kind} image at ${path}`;
+  if (historyImageBusy(error.code)) return `${image} could not be read now: the client is busy with other history-image reads, most likely from another session (${error.message}). Nothing was saved and the identity was not checked. Retry the same call in a moment.`;
+  if (transportFailure(error.code)) return `${image} could not be read (${error.message}). Nothing was saved; the read did not complete, so this says nothing about the identity. Retry the same call once the client is reachable.`;
+  return `${image} could not be read (${error.message}). Nothing was saved; check the identity with asset_library.`;
 }
 
-/** One strictly validated asset_library image read of a history or study original. Nothing is saved before or by it. */
+export function libraryIdentity(image) {
+  if (image.kind === 'reference_preset') return { kind: 'reference_preset', id: image.referenceId, revision: image.referenceRevision };
+  if (image.kind === 'history') return { kind: 'history', id: image.historyId, revision: image.historyRevision, assetId: image.assetId };
+  return null;
+}
+export const historyInputIdentity = image => ({ id: image.historyId, revision: image.historyRevision, slot: image.slot,
+  ...(image.index !== undefined && { index: image.index }) });
+
 async function readLibraryImage(bridge, identity, variant, path, signal) {
-  const study = identity.kind === 'study';
-  const request = normalizeAssetLibraryRequest(study
-    ? { action: 'image', kind: 'study', id: identity.studyId, revision: identity.studyRevision, variant }
-    : { action: 'image', kind: 'history', id: identity.historyId, revision: identity.historyRevision, assetId: identity.assetId, variant });
-  const at = study ? { path, studyId: identity.studyId, studyRevision: identity.studyRevision, saved: false }
-    : { path, historyId: identity.historyId, historyRevision: identity.historyRevision, assetId: identity.assetId, saved: false };
+  const input = identity.kind === 'history_input';
+  const request = normalizeAssetLibraryRequest(input
+    ? { action: 'input-image', kind: 'history', ...historyInputIdentity(identity), variant }
+    : { action: 'image', ...libraryIdentity(identity), variant });
+  const { kind, ...fields } = identity;
+  const at = { path, ...fields, saved: false };
   let reply;
   try { reply = await bridge.call(RECIPE_SOURCE_HOST_METHODS.image, assetLibraryHostRequest(request), signal); }
   catch (error) {
     if (!(error instanceof BridgeError)) throw error;
-    // This request already passed the current contract here, so a host refusing it as an argument error has an older
-    // contract without the study branch: an outdated client, not a wrong identity.
-    if (study && (error.code === 'invalid_argument' || error.code === 'invalid_arguments')) throw new BridgeError('host_outdated', STUDY_SOURCE_HOST_OUTDATED_MESSAGE, { ...at, hostCode: error.code });
-    throw new BridgeError(error.code, historyImageReadMessage(path, error, identity.kind), { ...at, ...(record(error.details) ? { hostDetails: error.details } : {}) });
+    throw new BridgeError(error.code, historyImageReadMessage(path, error, kind), { ...at, ...(record(error.details) ? { hostDetails: error.details } : {}) });
   }
-  try { return assetLibraryResponse(request, reply); }
+  let image;
+  try { image = assetLibraryResponse(request, reply); }
   catch { throw new BridgeError('invalid_response', `The asset library returned an image for ${path} that does not match the requested identity or is not a valid bounded image. Nothing was saved.`, at); }
+  if (input && image.sourceSha256 !== identity.sha256) refuse('source_hash_mismatch', `${path}.sha256`, `The captured ${identity.slot} hash differs from the requested sha256. Read the history again. Nothing was saved.`);
+  return image;
 }
 
-/**
- * Source metadata from the thumbnail read: the registered original's mimeType, size, byteLength and sha256.
- * A GIF (or any type the recipe store refuses) and a rotated or mirrored original (EXIF orientation 2–8: the
- * reported size is the stored one, while decoders may turn the image) are rejected here, before anything is saved.
- */
-export async function readSourceMetadata(bridge, identity, { signal, path = 'source' } = {}) {
+function checkImage(mimeType, orientation, path) {
+  if (!SOURCE_IMAGE_TYPES.includes(mimeType))
+    refuse('source_unsupported_type', path, `The source is ${mimeType}; recipe sources must be PNG, JPEG or WebP. Nothing was saved.`, { source: { mimeType } });
+  if (orientation !== undefined && orientation !== 1)
+    refuse('source_orientation_unsupported', path, `The source carries EXIF orientation ${orientation} (rotated or mirrored). Apply the rotation locally and save an upright copy without the orientation tag, for example as PNG. Nothing was saved.`, { source: { orientation } });
+}
+
+/** A stage is memory-only even on preview. Bind its ticket to the file read here, never to caller-supplied facts. */
+export async function stageRecipeInput(bridge, { file, name }, { signal, readInputFile, path }) {
+  if (!directName(file) || (name !== undefined && !directName(name))) refuse('source_invalid', path, 'Use a direct filename, not a path.');
+  let bytes;
+  try { bytes = await readInputFile(file); }
+  catch (error) {
+    if (error instanceof BridgeError) throw error;
+    throw new BridgeError('invalid_input', `Cannot read ${path} ${JSON.stringify(name ?? file)}. Choose an ordinary image file (no links) of at most 20 MiB.`, { path });
+  }
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 20 * 1024 * 1024) refuse('source_invalid', path, 'The image must be nonempty and at most 20 MiB.');
+  const reply = await bridge.call(RECIPE_SOURCE_HOST_METHODS.stage, { data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'), ...(name && { originalName: name }) }, signal);
+  if (!identifier(reply?.ticket) || reply.ticket.length > 256 || !positive(reply.width) || !positive(reply.height) || reply.width * reply.height > 32_000_000
+    || reply.sha256 !== sha256(bytes) || reply.byteLength !== bytes.length) throw new BridgeError('invalid_response', `The staged image for ${path} does not match the input. Nothing was saved.`);
+  const { ticket, width, height, mimeType, byteLength, sha256: hash } = reply;
+  return { ticket, width, height, mimeType, byteLength, sha256: hash, orientation: reply.orientation };
+}
+
+export async function readSourceMetadata(bridge, identity, { signal, readInputFile, path = 'source' } = {}) {
+  if (identity.kind === 'inbox') {
+    const { orientation, ...staged } = await stageRecipeInput(bridge, identity, { signal, readInputFile, path });
+    checkImage(staged.mimeType, orientation, path);
+    return { ...identity, ...staged };
+  }
   const image = await readLibraryImage(bridge, identity, 'thumbnail', path, signal);
-  if (!SOURCE_IMAGE_TYPES.includes(image.sourceMimeType))
-    refuse('source_unsupported_type', path, `The source is ${image.sourceMimeType}; recipe sources must be PNG, JPEG or WebP. Nothing was saved.`, { source: { mimeType: image.sourceMimeType } });
-  if (image.sourceOrientation !== undefined && image.sourceOrientation !== 1)
-    refuse('source_orientation_unsupported', path, `The source carries EXIF orientation ${image.sourceOrientation} (rotated or mirrored), so its stored size and its displayed size or direction can disagree. Apply the rotation locally (save an upright copy without the orientation tag, for example as PNG) and import that copy. Nothing was saved.`, { source: { orientation: image.sourceOrientation } });
+  checkImage(image.sourceMimeType, image.sourceOrientation, path);
   return { ...identity, mimeType: image.sourceMimeType, width: image.sourceWidth, height: image.sourceHeight, byteLength: image.sourceByteLength, sha256: image.sourceSha256 };
+}
+
+/** Verify the captured PNG and the original-size grid without re-encoding one pixel. */
+export async function readHistoryMask(bridge, identity, source, signal) {
+  const image = await readLibraryImage(bridge, identity, 'original', 'mask', signal);
+  const { width, height, mimeType, byteLength } = image;
+  if (mimeType !== 'image/png' || byteLength > MASK_LIMITS.maskPngBytes || width !== source.width || height !== source.height)
+    refuse('mask_size_mismatch', 'mask', 'A replay mask must be an original PNG (≤4 MiB) of exactly the source size.');
+  const decoded = decodePngAlpha(Buffer.from(image.data, 'base64'), { path: 'mask', mask: true });
+  if (width !== decoded.width || height !== decoded.height) refuse('mask_size_mismatch', 'mask', 'The PNG dimensions differ from the source.');
+  const { selected, total, bbox } = sampleCells(decoded.selection, width, height);
+  if (!selected) throw new BridgeError('mask_empty', `The captured mask selects 0 of ${total} latent cells. Nothing was saved.`);
+  return { ...identity, width, height, mimeType, byteLength, spec: identity, selectedCells: selected, totalCells: total, bboxCells: bbox, readback: { layers: [] } };
 }
 
 /** Raw PNG bytes of every alpha layer's history original, in alphaRefs order. */

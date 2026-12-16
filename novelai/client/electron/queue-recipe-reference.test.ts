@@ -11,6 +11,8 @@ vi.mock('electron', () => ({ app: {}, dialog: {}, nativeImage: { createFromBuffe
   return { isEmpty: () => false, getSize: () => ({ width: png.width, height: png.height }), toPNG: () => buffer, resize: () => ({ toPNG: () => buffer }) };
 } } }));
 import { createQueueRecipeService, normalizeQueuePreparation, recipeHash, type ReadHistoryOriginal } from './queue-recipe-service';
+import { stageRecipeInput, inputBlobPath, inputRoot, readInput } from './input-media-store';
+import { openLibraryRepository } from './library/repository';
 import { createHistoryImageReader } from './asset-library-image';
 import { runCleanups } from '../src/test-support/temp-dirs';
 
@@ -52,7 +54,7 @@ async function historyLibrary() {
   return { add, remove: (id: string) => versions.delete(id), reader: createHistoryImageReader(repo as any) };
 }
 
-async function setup(readHistoryOriginal?: ReadHistoryOriginal) {
+async function setup(readHistoryOriginal?: ReadHistoryOriginal, extra = {}) {
   const runtimeDir = await temporary('nai-queue-reference-');
   const jobs = new Map<string, any>();
   const batch = { ready: Promise.resolve(), enqueue: vi.fn(async (args: any) => {
@@ -60,7 +62,7 @@ async function setup(readHistoryOriginal?: ReadHistoryOriginal) {
     delete job.snapshots; delete job.snapshot; jobs.set(args.requestKey, job); return job;
   }), lookup: vi.fn((args: any) => jobs.get(args.requestKey) ?? null), list: vi.fn(() => ({ batches: [...jobs.values()] })), read: vi.fn(), pause: vi.fn(), resume: vi.fn(), cancel: vi.fn() };
   const reader = readHistoryOriginal ? vi.fn(readHistoryOriginal) : undefined;
-  const service = createQueueRecipeService({ runtimeDir, batch, randomSeed: () => 97, ...(reader ? { readHistoryOriginal: reader } : {}) });
+  const service = createQueueRecipeService({ runtimeDir, batch, randomSeed: () => 97, ...(reader ? { readHistoryOriginal: reader } : {}), ...extra });
   const store = path.join(runtimeDir, 'queue-recipes');
   const files = async () => { try { return Object.fromEntries(await Promise.all((await fs.readdir(store)).sort().map(async name => [name, sha256(await fs.readFile(path.join(store, name)))]))); } catch (error: any) { if (error.code === 'ENOENT') return null; throw error; } };
   return { service, batch, jobs, runtimeDir, store, files, reader };
@@ -191,75 +193,76 @@ describe('recipe sources stored by history reference (H8)', () => {
   });
 });
 
-/** Version-addressed study library for the real host reader: one registered original per revision (or a deliberately broken registration). */
-async function studyLibrary() {
-  const root = await temporary('nai-recipe-study-'), versions = new Map<string, Map<number, any>>();
+/** Version-addressed reference_preset library for the real host reader: one registered original per revision (or a deliberately broken registration). */
+async function presetLibrary() {
+  const root = await temporary('nai-recipe-reference_preset-'), versions = new Map<string, Map<number, any>>();
   const add = async (bytes: Buffer, options: { id?: string; revision?: number; originals?: number } = {}) => {
-    // Same layout as the repository derives for a study: <libraryDirectory>/studies/<id>/original.<ext>.
+    // Same layout as the repository derives for a reference_preset: <libraryDirectory>/studies/<id>/original.<ext>.
     const id = options.id ?? randomUUID(), revision = options.revision ?? 1, folder = path.join(root, 'studies', id);
     await fs.mkdir(folder, { recursive: true });
     const filePath = path.join(folder, 'original.png'); await fs.writeFile(filePath, bytes);
     const original = (index: number) => ({ id: `path:${sha256(Buffer.from(`${filePath}#${index}`))}`, role: 'original', payload: { filePath, mimeType: 'image/png', sha256: sha256(bytes), byteLength: bytes.length } });
     const assets = [...Array.from({ length: options.originals ?? 1 }, (_, index) => original(index)), { id: 'path:preview', role: 'preview', payload: { filePath: path.join(folder, 'preview.webp'), mimeType: 'image/webp' } }];
     if (!versions.has(id)) versions.set(id, new Map());
-    versions.get(id)!.set(revision, { item: { kind: 'study', id, revision }, assets });
-    return { kind: 'study' as const, id, revision, filePath };
+    versions.get(id)!.set(revision, { item: { kind: 'reference_preset', id, revision }, assets });
+    return { kind: 'reference_preset' as const, id, revision, filePath };
   };
   const repo = {
-    get: (kind: string, id: string, revision?: number) => { const all = kind === 'study' ? versions.get(id) : undefined; if (!all) return null; return revision === undefined ? [...all.values()].at(-1).item : all.get(revision)?.item ?? null; },
+    userDataRoot: root, libraryDirectory: root,
+    get: (kind: string, id: string, revision?: number) => { const all = kind === 'reference_preset' ? versions.get(id) : undefined; if (!all) return null; return revision === undefined ? [...all.values()].at(-1).item : all.get(revision)?.item ?? null; },
     versionAssets: (item: any) => versions.get(item.id)!.get(item.revision).assets,
   };
   return { add, remove: (id: string) => versions.delete(id), reader: createHistoryImageReader(repo as any) };
 }
-const studyReferenceTo = (target: { id: string; revision: number }, bytes: Buffer, change: Record<string, unknown> = {}) =>
-  ({ role: 'source', mimeType: 'image/png', ref: { kind: 'study', id: target.id, revision: target.revision }, sha256: sha256(bytes), byteLength: bytes.length, ...change });
+const presetReferenceTo = (target: { id: string; revision: number }, bytes: Buffer, change: Record<string, unknown> = {}) =>
+  ({ role: 'source', mimeType: 'image/png', ref: { kind: 'reference_preset', id: target.id, revision: target.revision }, sha256: sha256(bytes), byteLength: bytes.length, ...change });
 
-describe('recipe sources stored by study reference (issue #2)', () => {
-  it('the reader gets {kind:"study", id, revision} without assetId; the record keeps the exact reference; the inputHash equals an embedded copy', async () => {
-    const studies = await studyLibrary(), bytes = gradientPng(), target = await studies.add(bytes, { revision: 2 });
-    const { service, store, reader } = await setup(studies.reader);
-    const saved = await service.put_queue_recipe({ preparation: i2iPreparation(studyReferenceTo(target, bytes)) });
-    expect(reader).toHaveBeenLastCalledWith({ kind: 'study', id: target.id, revision: 2, variant: 'original' });
+describe('recipe sources stored by reference_preset reference (issue #2)', () => {
+  it('the reader gets {kind:"reference_preset", id, revision} without assetId; the record keeps the exact reference; the inputHash equals an embedded copy', async () => {
+    const presets = await presetLibrary(), bytes = gradientPng(), target = await presets.add(bytes, { revision: 2 });
+    const { service, store, reader } = await setup(presets.reader);
+    const saved = await service.put_queue_recipe({ preparation: i2iPreparation(presetReferenceTo(target, bytes)) });
+    expect(reader).toHaveBeenLastCalledWith({ kind: 'reference_preset', id: target.id, revision: 2, variant: 'original' });
     expect(saved.inputHash).toBe(PINNED.i2i);
-    expect(saved.assetRefs).toEqual([{ role: 'source', mimeType: 'image/png', ref: { kind: 'study', id: target.id, revision: 2 }, sha256: sha256(bytes), byteLength: bytes.length }]);
-    // The MCP's 32 MiB frozen-input estimate reads assetBytes: a study reference reports its original's byteLength.
+    expect(saved.assetRefs).toEqual([{ role: 'source', mimeType: 'image/png', ref: { kind: 'reference_preset', id: target.id, revision: 2 }, sha256: sha256(bytes), byteLength: bytes.length }]);
+    // The MCP's 32 MiB frozen-input estimate reads assetBytes: a reference_preset reference reports its original's byteLength.
     expect(saved.assetBytes).toEqual({ source: bytes.length });
-    expect(JSON.parse(await fs.readFile(path.join(store, `${saved.recipeId}.1.json`), 'utf8')).preparation.assets).toEqual([studyReferenceTo(target, bytes)]);
+    expect(JSON.parse(await fs.readFile(path.join(store, `${saved.recipeId}.1.json`), 'utf8')).preparation.assets).toEqual([presetReferenceTo(target, bytes)]);
     const omitted = await service.read_queue_recipe({ recipeId: saved.recipeId, recipeRevision: 1, assetData: 'omit' });
     expect(omitted.assetRefs).toEqual(saved.assetRefs); expect(omitted.inputHash).toBe(saved.inputHash);
   });
 
-  it('refuses malformed study references before reading or saving anything', async () => {
-    const studies = await studyLibrary(), bytes = gradientPng(), target = await studies.add(bytes);
-    const { service, files, reader } = await setup(studies.reader);
+  it('refuses malformed reference_preset references before reading or saving anything', async () => {
+    const presets = await presetLibrary(), bytes = gradientPng(), target = await presets.add(bytes);
+    const { service, files, reader } = await setup(presets.reader);
     for (const ref of [
-      { kind: 'study', id: target.id, revision: 0 }, { kind: 'study', id: target.id }, { kind: 'study', id: target.id.toUpperCase(), revision: 1 },
-      { kind: 'study', id: target.id, revision: 1, assetId: 'path:x' }, { kind: 'study', id: target.id, revision: 1, extra: true }, { kind: 'study', id: target.id, revision: '1' },
+      { kind: 'reference_preset', id: target.id, revision: 0 }, { kind: 'reference_preset', id: target.id }, { kind: 'reference_preset', id: '  ', revision: 1 },
+      { kind: 'reference_preset', id: target.id, revision: 1, assetId: 'path:x' }, { kind: 'reference_preset', id: target.id, revision: 1, extra: true }, { kind: 'reference_preset', id: target.id, revision: '1' },
       { kind: 'imports', id: target.id, revision: 1 },
-    ]) await expect(service.put_queue_recipe({ preparation: i2iPreparation({ ...studyReferenceTo(target, bytes), ref }) })).rejects.toMatchObject({ code: 'invalid_argument', message: expect.stringContaining('{kind:"study", id, revision}') });
+    ]) await expect(service.put_queue_recipe({ preparation: i2iPreparation({ ...presetReferenceTo(target, bytes), ref }) })).rejects.toMatchObject({ code: 'invalid_argument', message: expect.stringContaining('{kind:"reference_preset", id, revision}') });
     expect(reader).not.toHaveBeenCalled(); expect(await files()).toEqual({});
   });
 
-  it('a busy reader, a missing study and a broken registration are explicit recipe_source_* answers naming the study', async () => {
-    const studies = await studyLibrary(), bytes = gradientPng();
-    const kept = await studies.add(bytes), doubled = await studies.add(bytes, { originals: 2 }), gone = await studies.add(bytes);
+  it('a busy reader, a missing reference_preset and a broken registration are explicit recipe_source_* answers naming the reference_preset', async () => {
+    const presets = await presetLibrary(), bytes = gradientPng();
+    const kept = await presets.add(bytes), doubled = await presets.add(bytes, { originals: 2 }), gone = await presets.add(bytes);
     let busy = false;
-    const { service, files } = await setup(async args => { if (busy) throw Object.assign(new Error('busy'), { code: 'image_busy' }); return studies.reader(args); });
-    const recipe = await service.put_queue_recipe({ preparation: i2iPreparation(studyReferenceTo(kept, bytes)) });
-    const goneRecipe = await service.put_queue_recipe({ preparation: i2iPreparation(studyReferenceTo(gone, bytes)) });
-    await expect(service.put_queue_recipe({ preparation: i2iPreparation(studyReferenceTo(doubled, bytes)) })).rejects.toMatchObject({ code: 'recipe_source_unavailable', details: { readerCode: 'image_unavailable', ref: { kind: 'study', id: doubled.id, revision: 1 } } });
-    studies.remove(gone.id);
+    const { service, files } = await setup(async args => { if (busy) throw Object.assign(new Error('busy'), { code: 'image_busy' }); return presets.reader(args); });
+    const recipe = await service.put_queue_recipe({ preparation: i2iPreparation(presetReferenceTo(kept, bytes)) });
+    const goneRecipe = await service.put_queue_recipe({ preparation: i2iPreparation(presetReferenceTo(gone, bytes)) });
+    await expect(service.put_queue_recipe({ preparation: i2iPreparation(presetReferenceTo(doubled, bytes)) })).rejects.toMatchObject({ code: 'recipe_source_unavailable', details: { readerCode: 'image_unavailable', ref: { kind: 'reference_preset', id: doubled.id, revision: 1 } } });
+    presets.remove(gone.id);
     const missing: any = await service.read_queue_recipe({ recipeId: goneRecipe.recipeId, recipeRevision: 1 }).catch(error => error);
-    expect(missing).toMatchObject({ code: 'recipe_source_unavailable', details: { recipeId: goneRecipe.recipeId, recipeRevision: 1, ref: { kind: 'study', id: gone.id, revision: 1 }, readerCode: 'library_not_found' } });
-    expect(missing.message).toContain(`source (study ${gone.id} revision 1)`); expect(missing.details.ref).not.toHaveProperty('assetId');
+    expect(missing).toMatchObject({ code: 'recipe_source_unavailable', details: { recipeId: goneRecipe.recipeId, recipeRevision: 1, ref: { kind: 'reference_preset', id: gone.id, revision: 1 }, readerCode: 'library_not_found' } });
+    expect(missing.message).toContain(`source (reference_preset ${gone.id} revision 1)`); expect(missing.details.ref).not.toHaveProperty('assetId');
     busy = true;
     const before = await files();
-    const failure: any = await service.enqueue_queue_recipes({ requestKey: 'study-busy', items: [item(recipe, 1)] }).catch(error => error);
-    expect(failure).toMatchObject({ code: 'recipe_source_busy', details: { readerCode: 'image_busy', ref: { kind: 'study', id: kept.id, revision: 1 } } });
-    expect(failure.message).toMatch(/busy in the study reader.*retry the same call later/);
-    expect(await files()).toEqual(before); expect(await service.lookup_queue_request({ requestKey: 'study-busy' })).toEqual({ batch: null, inFlight: false });
+    const failure: any = await service.enqueue_queue_recipes({ requestKey: 'reference_preset-busy', items: [item(recipe, 1)] }).catch(error => error);
+    expect(failure).toMatchObject({ code: 'recipe_source_busy', details: { readerCode: 'image_busy', ref: { kind: 'reference_preset', id: kept.id, revision: 1 } } });
+    expect(failure.message).toMatch(/busy in the reference_preset reader.*retry the same call later/);
+    expect(await files()).toEqual(before); expect(await service.lookup_queue_request({ requestKey: 'reference_preset-busy' })).toEqual({ batch: null, inFlight: false });
     busy = false;
-    expect((await service.enqueue_queue_recipes({ requestKey: 'study-busy', items: [item(recipe, 1)] })).batchId).toEqual(expect.any(String));
+    expect((await service.enqueue_queue_recipes({ requestKey: 'reference_preset-busy', items: [item(recipe, 1)] })).batchId).toEqual(expect.any(String));
   });
 });
 
@@ -291,5 +294,89 @@ describe('legacy embedded recipes (no reference, no provenance)', () => {
       expect((await service.put_queue_recipe({ preparation: raw })).inputHash).toBe(PINNED[mode]);
     }
     expect(reader).not.toHaveBeenCalled(); expect(batch.enqueue).toHaveBeenCalledTimes(3);
+  });
+});
+
+
+describe('immutable original attachments', () => {
+  async function host() {
+    const root = await temporary('recipe-inputs-');
+    const repository = openLibraryRepository({ filePath: path.join(root, 'library.sqlite') });
+    const time = { now: Date.now() }, active = new Set<string>();
+    const service = await setup(createHistoryImageReader(repository), { repository, recipeReclaim: { auto: false, now: () => time.now, log: () => {} } });
+    Object.assign(service.batch, { inputRoots: () => active });
+    const bytes = gradientPng(), { ticket, sha256, byteLength, mimeType } = await stageRecipeInput({ data: bytes.toString('base64') });
+    const fields = { role: 'source', mimeType, sha256, byteLength }, origin = { kind: 'file', name: 'input.png' };
+    const preparation = i2iPreparation({ ...fields, ticket, origin });
+    return { ...service, repository, time, active, fields, bytes, origin, preparation, file: inputBlobPath(fields, inputRoot(repository)) };
+  }
+
+  it('preview is memory-only, put publishes only a binding, a history slot keeps its origin and is independent after deletion', async () => {
+    const h = await host();
+    try {
+      const { service, preparation, fields, origin, bytes, file, repository, batch } = h;
+      const preview = await service.preview_queue_recipe({ preparation });
+      expect(preview).toMatchObject({ assetBlobs: [{ ...fields, origin }], assetBytes: { source: bytes.length } });
+      await expect(fs.stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await h.files()).toBeNull();
+      const recipe = await service.put_queue_recipe({ preparation });
+      expect(recipe.inputHash).toBe(preview.inputHash);
+      const record = JSON.parse(await fs.readFile(path.join(h.store, `${recipe.recipeId}.1.json`), 'utf8'));
+      expect(record.preparation.assets).toEqual([{ ...fields, origin, storage: 'blob' }]);
+      expect(record.preparedAt).toBe(new Date(h.time.now).toISOString());
+      expect(await fs.readFile(file)).toEqual(bytes);
+      await expect(service.put_queue_recipe({ preparation: record.preparation })).rejects.toMatchObject({ code: 'invalid_argument' });
+      await service.enqueue_queue_recipes({ requestKey: 'stage', items: [item(recipe, 1)] });
+      const captured = batch.enqueue.mock.calls[0][0].snapshots[0].inputSnapshot;
+      expect(captured).toMatchObject({ mode: 'i2i', source: { origin, sha256: fields.sha256, width: 64, height: 64 }, settings: { mode: 'i2i', extraNoiseSeed: 5 } });
+      repository.put('history', 'output', { id: 'output', inputSnapshot: captured, params: { positivePrompt: 'test' } });
+      const historyInput = { id: 'output', revision: 1, slot: 'source' };
+      await expect(service.preview_queue_recipe({ preparation: i2iPreparation({ ...fields, historyInput, sha256: '0'.repeat(64) }) })).rejects.toMatchObject({ code: 'recipe_source_changed' });
+      const reused = await service.put_queue_recipe({ preparation: i2iPreparation({ ...fields, historyInput }) });
+      repository.remove('history', 'output');
+      const read = await service.read_queue_recipe({ recipeId: reused.recipeId, recipeRevision: 1 });
+      expect(read.assetBlobs).toEqual([{ ...fields, origin }]);
+      expect(read.inputHash).toBe(recipe.inputHash);
+      h.time.now += 8 * 86_400_000;
+      expect(await service.reclaimRecipes()).toMatchObject({ reclaimed: 1, kept: 1 });
+      expect(await fs.readFile(file)).toEqual(bytes); // the receipt still names the first recipe
+    } finally { h.repository.close(); }
+  });
+
+  it('marks durable recipes, skips unreadable roots, and writes a tombstone before reclaiming unused staged recipes', async () => {
+    const h = await host();
+    try {
+      const recipe = await h.service.put_queue_recipe({ preparation: h.preparation });
+      const identity = { recipeId: recipe.recipeId, recipeRevision: 1 };
+      h.time.now += 3 * 86_400_000;
+      expect(await h.service.collectInputs()).toEqual({ removed: 0, skipped: false });
+      const bad = path.join(h.store, `${randomUUID()}.1.json`);
+      await fs.writeFile(bad, '{');
+      expect(await h.service.collectInputs()).toEqual({ removed: 0, skipped: true });
+      await fs.unlink(bad);
+      h.time.now += 5 * 86_400_000;
+      h.active.add(h.fields.sha256);
+      expect(await h.service.reclaimRecipes()).toMatchObject({ reclaimed: 1 });
+      await expect(h.service.read_queue_recipe(identity)).rejects.toMatchObject({ code: 'recipe_not_found', message: expect.stringContaining('reclaimed') });
+      expect(readInput(h.fields, inputRoot(h.repository))).toEqual(h.bytes);
+      h.active.clear();
+      expect(await h.service.collectInputs()).toEqual({ removed: 1, skipped: false });
+    } finally { h.repository.close(); }
+  });
+
+  it('checks the original record hash before mapping a v8 study reference, without rewriting the recipe', async () => {
+    const fixtures = await presetLibrary(), bytes = gradientPng(), preset = await fixtures.add(bytes);
+    const { service, store } = await setup(fixtures.reader);
+    const saved = await service.put_queue_recipe({ preparation: i2iPreparation(presetReferenceTo(preset, bytes)) });
+    const file = path.join(store, `${saved.recipeId}.1.json`);
+    const { recordHash: _hash, ...payload } = JSON.parse(await fs.readFile(file, 'utf8'));
+    payload.preparation.assets[0].ref.kind = 'study';
+    const legacy = JSON.stringify({ ...payload, recordHash: recipeHash(payload) });
+    await fs.writeFile(file, legacy);
+    const id = { recipeId: saved.recipeId, recipeRevision: 1 };
+    expect((await service.read_queue_recipe(id)).assetRefs).toEqual(saved.assetRefs);
+    expect(await fs.readFile(file, 'utf8')).toBe(legacy);
+    await fs.writeFile(file, legacy.replace('study', 'reference_preset'));
+    await expect(service.read_queue_recipe(id)).rejects.toMatchObject({ code: 'queue_storage_failed' });
   });
 });

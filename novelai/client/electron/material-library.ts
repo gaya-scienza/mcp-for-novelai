@@ -63,13 +63,16 @@ function entryInput(raw: unknown): MaterialEntryInput {
   if (value.links !== undefined) {
     if (!Array.isArray(value.links) || value.links.length > 100) fail('invalid_argument', 'At most 100 links.', 'material.links_size');
     entry.links = value.links.map((raw: unknown, index: number): MaterialLink => {
-      const link = obj(raw); keys(link, ['batchId', 'itemIndex', 'feedback', 'studyId', 'sourceSha256', 'field', 'excerpt'], `links[${index}]`);
+      const given = obj(raw); keys(given, ['batchId', 'itemIndex', 'feedback', 'referencePresetId', 'studyId', 'sourceSha256', 'field', 'excerpt'], `links[${index}]`);
+      // Material exported before library version 9 names image studies (studyId); they became reference presets with the same id.
+      if (given.studyId !== undefined && given.referencePresetId !== undefined) fail('invalid_argument', `links[${index}] names both studyId and referencePresetId.`, 'material.link_both_ids');
+      const { studyId, ...rest } = given, link: Record<string, any> = studyId === undefined ? given : { ...rest, referencePresetId: studyId };
       const output: MaterialLink = {};
       for (const key of ['batchId', 'feedback'] as const) if (link[key] !== undefined) output[key] = str(link[key], key === 'feedback' ? 4000 : 200);
       if (link.itemIndex !== undefined) { if (!link.batchId) fail('invalid_argument', 'An image index needs a batch ID.', 'material.link_item_index'); output.itemIndex = int(link.itemIndex, 0, 0, MANUAL_BATCH_MAX_ITEMS - 1); }
-      if (['studyId', 'sourceSha256', 'field', 'excerpt'].some(key => link[key] !== undefined)) {
-        output.studyId = str(link.studyId, 200);
-        if (typeof link.sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(link.sourceSha256)) fail('invalid_argument', 'A study excerpt needs the SHA-256 of its original image.', 'material.link_sha');
+      if (['referencePresetId', 'sourceSha256', 'field', 'excerpt'].some(key => link[key] !== undefined)) {
+        output.referencePresetId = str(link.referencePresetId, 200);
+        if (typeof link.sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(link.sourceSha256)) fail('invalid_argument', 'A reference excerpt needs the SHA-256 of its original image.', 'material.link_sha');
         output.sourceSha256 = link.sourceSha256;
         output.field = str(link.field, 1000);
         // Preserve the quoted text exactly, including its original whitespace.

@@ -36,7 +36,7 @@ async function main(argv) {
   const shot = async name => { if (!page) return; const file = path.join(shots, `${String(screenshots.length + 1).padStart(2, '0')}-${name}.png`); await page.screenshot(file); screenshots.push(file); };
   try {
     fake = await step('fake-novelai', async () => { const service = await startFakeNovelAI({ delayMs: 400, streamSteps: 3 }); return Object.assign(service, { toJSON: () => ({ url: service.url }) }); });
-    const seeded = await step('seed-library', async () => { const value = await seedLibrary({ data, history: 40, tags: 12, combos: 3, notes: 3, imports: 4, favorites: 3, trash: 2 }); return { counts: value.counts, timingsMs: value.timingsMs }; });
+    const seeded = await step('seed-library', async () => { const value = await seedLibrary({ data, history: 40, tags: 12, combos: 3, notes: 3, referencePresets: 4, favorites: 3, trash: 2 }); return { counts: value.counts, timingsMs: value.timingsMs }; });
     client = await step('test-client start', () => startClient({ data, port: 'auto', 'fake-novelai': fake.url, locale: 'zh-CN', size: '1440x900' }));
     page = await connectPage({ port: client.port });
     await page.captureConsole();

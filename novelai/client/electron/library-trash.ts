@@ -46,7 +46,7 @@ export type TrashActor = { kind: 'user' } | { kind: 'agent'; client: { name: str
 const actorSummary = (actor: TrashActor | undefined) => actor ? { deletedBy: actor.kind === 'user' ? { kind: 'user' as const } : { kind: 'agent' as const, client: actor.client ? { name: actor.client.name, version: actor.client.version } : null } } : {};
 export interface RecipeSourceReference { recipeId: string; recipeRevision: number; sourceRevision: number }
 /** Recipes whose library-reference source names one of these items (any revision), keyed `${kind}:${id}`. */
-export type RecipeReferenceScan = (targets: Array<{ kind: 'history' | 'study'; id: string }>) => Promise<Map<string, RecipeSourceReference[]>>;
+export type RecipeReferenceScan = (targets: Array<{ kind: 'history' | 'reference_preset'; id: string }>) => Promise<Map<string, RecipeSourceReference[]>>;
 
 export interface LibraryTrashOptions {
   repository: LibraryRepository;
@@ -201,7 +201,7 @@ export function createLibraryTrash(options: LibraryTrashOptions) {
     try { await moveFile(to, from, partialSuffix); return 'kept'; }
     catch (error) { log('a file something uses again could not go back to its place; it stays in Recently Deleted', error); return 'moved'; }
   }
-  /** A study's folder or a preset's preview folder, which an item owns and which goes once it is empty. */
+  /** A migrated study's folder (now a reference preset's) or a preset's preview folder, which an item owns and which goes once it is empty. */
   const ownFolder = (folder: string) => [path.join(libraryDirectory, 'studies'), path.join(dataRoot, 'style-prompt-previews')].some(parent => libraryPathKey(path.dirname(folder)) === libraryPathKey(parent));
   async function removeEmptyFolder(folder: string) { try { await fs.rmdir(folder); } catch { /* not empty or already gone */ } }
   async function removeEntryFolder(trashId: string) {
@@ -232,7 +232,11 @@ export function createLibraryTrash(options: LibraryTrashOptions) {
       const stat = await lstatOrNull(folder); if (!stat?.isDirectory() || stat.isSymbolicLink()) return;
       for (const entry of await fs.readdir(folder, { withFileTypes: true })) if (entry.isFile()) add(path.join(folder, entry.name), `${prefix}:${entry.name}`, true);
     };
-    if (item.kind === 'study' && UUID.test(item.id)) await folderFiles(path.join(libraryDirectory, 'studies', item.id), 'study-folder');
+    // A reference preset migrated from a study keeps its original (and preview) in its own studies/<uuid> folder.
+    if (item.kind === 'reference_preset' && typeof item.payload.filePath === 'string') {
+      const folder = path.dirname(path.resolve(item.payload.filePath));
+      if (UUID.test(path.basename(folder)) && libraryPathKey(path.dirname(folder)) === libraryPathKey(path.join(libraryDirectory, 'studies'))) await folderFiles(folder, 'study-folder');
+    }
     if (item.kind === 'style_preset' || item.kind === 'positive_preset') {
       const previews = libraryPathKey(path.join(dataRoot, 'style-prompt-previews'));
       const folders = new Set([...found.values()].filter(value => value.role.startsWith('preview:')).map(value => path.dirname(path.resolve(value.path))).filter(folder => libraryPathKey(path.dirname(folder)) === previews));
@@ -250,14 +254,14 @@ export function createLibraryTrash(options: LibraryTrashOptions) {
     for (const relation of repo.relations({ targetKind: item.kind, targetId: item.id })) {
       const key = `${relation.kind}:${relation.id}`, source = repo.get(relation.kind, relation.id);
       if (key === own || batch.has(key) || !source || source.revision !== relation.revision || referencedBy.has(key)) continue;
-      referencedBy.set(key, { kind: relation.kind, id: relation.id, name: source.name, role: String(relation.payload.role ?? (relation.payload.studyId ? 'link' : 'reference')) });
+      referencedBy.set(key, { kind: relation.kind, id: relation.id, name: source.name, role: String(relation.payload.role ?? (relation.payload.referencePresetId ? 'link' : 'reference')) });
     }
     const coversCleared: Impacts['coversCleared'] = [];
     if (item.kind === 'history') {
       const pattern = historyCoverNamePattern(item.id);
       for (const cover of covers) if (cover.kind === 'tag' && !batch.has(`tag:${cover.id}`) && typeof cover.cover?.fileName === 'string' && pattern.test(cover.cover.fileName)) coversCleared.push({ kind: 'tag', id: cover.id, name: liveName('tag', cover.id) });
     }
-    return { collections, coversCleared, recipes: recipes?.get(own) ?? [], referencedBy: [...referencedBy.values()], sharedFiles: [], ...(recipes || !['history', 'study'].includes(item.kind) ? {} : { recipesUnknown: true }) };
+    return { collections, coversCleared, recipes: recipes?.get(own) ?? [], referencedBy: [...referencedBy.values()], sharedFiles: [], ...(recipes || !['history', 'reference_preset'].includes(item.kind) ? {} : { recipesUnknown: true }) };
   }
   function capped(impacts: Impacts) {
     const truncated: string[] = [], out: Record<string, unknown> = {};
@@ -282,7 +286,7 @@ export function createLibraryTrash(options: LibraryTrashOptions) {
   };
 
   async function scanRecipes(items: LibraryItem[]) {
-    const targets = items.filter(item => item.kind === 'history' || item.kind === 'study').map(item => ({ kind: item.kind as 'history' | 'study', id: item.id }));
+    const targets = items.filter(item => item.kind === 'history' || item.kind === 'reference_preset').map(item => ({ kind: item.kind as 'history' | 'reference_preset', id: item.id }));
     if (!targets.length) return new Map<string, RecipeSourceReference[]>();
     if (!options.recipeReferences) return null;
     try { return await options.recipeReferences(targets); } catch (error) { log('recipe sources could not be scanned', error); return null; }
@@ -583,8 +587,8 @@ export function createLibraryTrash(options: LibraryTrashOptions) {
       if (!await destinationAllowed(destination, file.realDirectory, roots, trashKey)) fail('library_conflict', `A file of ${entry.name} cannot go back to its folder (it is no longer the same folder); nothing was restored.`, 'trash.folder_changed', { name: entry.name });
       if (await lstatOrNull(destination) || taken.has(libraryPathKey(destination))) {
         if (!taken.has(libraryPathKey(destination)) && await sameFile(destination, file.trashPath)) { dedupe.push(file.trashPath); continue; }
-        // Only a path the item's own record names can move to a free name (a study or cover path follows from its identity).
-        if (!PAYLOAD_PATH_ROLE.test(file.role) || entry.kind === 'study') fail('library_conflict', `A different file now occupies a file of ${entry.name}; nothing was restored.`, 'trash.file_occupied', { name: entry.name });
+        // Only a path the item's own record names can move to a free name (a cover or folder sweep path follows from its identity).
+        if (!PAYLOAD_PATH_ROLE.test(file.role)) fail('library_conflict', `A different file now occupies a file of ${entry.name}; nothing was restored.`, 'trash.file_occupied', { name: entry.name });
         destination = await freeSibling(destination, taken);
         relocations.set(entry.trashId, [...(relocations.get(entry.trashId) ?? []), { from: file.path, to: destination }]);
       }

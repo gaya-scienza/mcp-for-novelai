@@ -81,13 +81,14 @@ const TIMES = [
 const DAY_STAMPS = ['1103', '1102', '1101', '1030'];
 const LIBRARY_CHARACTERS = ['girl, glasses, cardigan, reading', 'girl, ponytail, looking at another'];
 
-const IMPORTS: Array<{ id: string; theme: ArtTheme; w: number; h: number; name: string; meta: boolean; mimeType: string }> = [
-  { id: 's1', theme: 'sakura', w: 832, h: 1216, name: 'pixiv_reference_01.png', meta: true, mimeType: 'image/png' },
-  { id: 's2', theme: 'night', w: 1216, h: 832, name: 'rooftop_ref.webp', meta: false, mimeType: 'image/webp' },
-  { id: 's3', theme: 'forest', w: 832, h: 1216, name: 'elf_study.png', meta: true, mimeType: 'image/png' },
-  { id: 's4', theme: 'beach', w: 1024, h: 1024, name: 'beach_palette.jpg', meta: false, mimeType: 'image/jpeg' },
-  { id: 's5', theme: 'rain', w: 832, h: 1216, name: 'neon_street.png', meta: true, mimeType: 'image/png' },
-  { id: 's6', theme: 'library', w: 1216, h: 832, name: 'library_old_version.png', meta: true, mimeType: 'image/png' },
+/** 参考图 s1…s6: each reference mode, in two groups and ungrouped. */
+const REFERENCES: Array<{ id: string; theme: ArtTheme; w: number; h: number; name: Pair; group: string; kind: 'precise' | 'vibe'; preciseType: string; strength: number }> = [
+  { id: 's1', theme: 'sakura', w: 832, h: 1216, name: ['樱花校服', 'Sakura uniform'], group: 'Outfits', kind: 'precise', preciseType: 'costume', strength: 1.8 },
+  { id: 's2', theme: 'night', w: 1216, h: 832, name: ['屋顶夜景', 'Rooftop night'], group: '', kind: 'vibe', preciseType: 'character', strength: 0.6 },
+  { id: 's3', theme: 'forest', w: 832, h: 1216, name: ['精灵弓手', 'Elf archer'], group: 'Characters', kind: 'precise', preciseType: 'character_mainoutfit', strength: 1.2 },
+  { id: 's4', theme: 'beach', w: 1024, h: 1024, name: ['海边水彩', 'Beach watercolor'], group: '', kind: 'precise', preciseType: 'style', strength: 0.8 },
+  { id: 's5', theme: 'rain', w: 832, h: 1216, name: ['霓虹街头', 'Neon street'], group: 'Characters', kind: 'precise', preciseType: 'character&style', strength: 2.5 },
+  { id: 's6', theme: 'library', w: 1216, h: 832, name: ['旧书房', 'Old library'], group: 'Outfits', kind: 'precise', preciseType: 'costume', strength: 1 },
 ];
 
 const TAGS: Array<[string, number, MaterialTarget, ArtTheme]> = [
@@ -157,13 +158,13 @@ const TRASH: Array<{ id: string; kind: AssetKind | 'preset' | 'collection'; name
   { id: 'x3', kind: 'tag', name: 'bokeh', by: 'you', left: 29, offsetMs: 3 * HOUR, files: 1, mb: 0.6, impact: {} },
   { id: 'x4', kind: 'history', name: 'nai_1101_44', by: 'you', left: 28, offsetMs: 4 * HOUR, files: 2, mb: 12.6, impact: { coversCleared: 1 } },
   { id: 'x5', kind: 'collection', name: ['旧草图', 'Old sketches'], by: 'you', left: 25, offsetMs: 6 * HOUR, files: 0, mb: 0, impact: { members: 17 } },
-  { id: 'x6', kind: 'study', name: 'reference_dup.png', by: 'pi', left: 17, offsetMs: 2 * HOUR, files: 1, mb: 8.7, impact: {} },
+  { id: 'x6', kind: 'reference_preset', name: 'reference_dup', by: 'pi', left: 17, offsetMs: 2 * HOUR, files: 1, mb: 8.7, impact: {} },
   { id: 'x7', kind: 'preset', name: ['废弃的厚涂 v1', 'Painterly v1 (old)'], by: 'you', left: 7, offsetMs: 5 * HOUR, files: 1, mb: 5.1, impact: {} },
   { id: 'x8', kind: 'note', name: ['过时的 V4 心得', 'Outdated V4 notes'], by: 'you', left: 2, offsetMs: 1 * HOUR, files: 0, mb: 0, impact: {} },
 ];
 
 /** Totals shown in counts (the fixture holds only a sample of each). */
-const KIND_TOTALS: Record<AssetKind, number> = { history: 1284, study: 36, tag: 212, combo: 18, note: 9, style_preset: 9, positive_preset: 5, prompt_chunk: 6, reference_preset: 4, artist_favorite: 41 };
+const KIND_TOTALS: Record<AssetKind, number> = { history: 1284, tag: 212, combo: 18, note: 9, style_preset: 9, positive_preset: 5, prompt_chunk: 6, reference_preset: 10, artist_favorite: 41 };
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 const pad = (value: number, size = 2) => String(value).padStart(size, '0');
@@ -309,15 +310,13 @@ export function createCaptureFixture(lang: CaptureLang, now: Date, options: { ar
     add('history', id, name, iso(created), payload, { art, user, search: `${PROMPTS[theme]}\n${STYLE}`, mb: 2.1 + (i % 5) * 0.37 });
   });
 
-  // Imported images s1…s6
-  IMPORTS.forEach((value, i) => {
-    const created = iso(nowMs - (i + 1) * 26 * HOUR);
-    const byteLength = Math.round((value.mimeType === 'image/png' ? 1.6 : 0.4) * MIB) + i * 7919;
-    add('study', value.id, value.name, created, {
-      schemaVersion: 1, parserVersion: 1,
-      study: { id: value.id, revision: 1, name: value.name, sha256: fakeHex(value.name), mimeType: value.mimeType, width: value.w, height: value.h, byteLength, sourceUrl: '', sourceAuthor: '', createdAt: created, updatedAt: created, archived: false, metadataStatus: value.meta ? 'generation' : 'missing', metadataKind: value.meta ? 'novelai' : '', sources: [], warnings: [], promptFieldCount: value.meta ? 2 : 0, parameterFieldCount: value.meta ? 9 : 0 },
-      notes: '', previewSha256: fakeHex(`preview:${value.name}`), previewByteLength: 48_000 + i * 1031,
-    }, { art: { seed: 5000 + i * 53, theme: value.theme, w: value.w, h: value.h }, search: value.name, mb: byteLength / MIB });
+  // 参考图 s1…s6
+  REFERENCES.forEach((value, i) => {
+    const created = iso(nowMs - (i + 1) * 26 * HOUR), name = L(value.name);
+    add('reference_preset', value.id, name, created, {
+      id: value.id, name, group: value.group, kind: value.kind, filePath: `/fixture/${value.id}.png`, fileUrl: captureArt(5000 + i * 53, value.w, value.h, value.theme), createdAt: created,
+      infoExtracted: 1, strength: value.strength, preciseType: value.preciseType, fidelity: 1, informationExtracted: 1, width: value.w, height: value.h,
+    }, { art: { seed: 5000 + i * 53, theme: value.theme, w: value.w, h: value.h }, search: name, mb: 1.2 });
   });
 
   // Tags t1…t16
@@ -393,14 +392,17 @@ export function createCaptureFixture(lang: CaptureLang, now: Date, options: { ar
     let matched = rows.filter(row => (!kinds || kinds.includes(row.item.kind))
       && (!collectionId || inCollection(row, collectionId))
       && (!query || row.search.includes(query))
-      && (!args.queueBatchId || row.item.payload.queueOrigin?.batchId === args.queueBatchId));
+      && (!args.queueBatchId || row.item.payload.queueOrigin?.batchId === args.queueBatchId)
+      && (typeof args.group !== 'string' || row.item.payload.group === args.group)
+      && (!args.referenceKind || row.item.payload.kind === args.referenceKind)
+      && (!args.preciseType || String(row.item.payload.preciseType ?? '').replace(/_mainoutfit$|_anyoutfit$/, '') === args.preciseType));
     const direction = args.sortDirection === 'asc' ? 1 : -1;
     const sortBy = args.sortBy === 'name' ? 'name' : args.sortBy === 'createdAt' ? 'createdAt' : 'updatedAt';
     matched = [...matched].sort((a, b) => sortBy === 'name'
       ? (args.sortDirection === 'desc' ? -1 : 1) * a.item.name.localeCompare(b.item.name)
       : direction * (Date.parse(a.item[sortBy]) - Date.parse(b.item[sortBy])));
     let total = matched.length;
-    if (!query && !args.queueBatchId) {
+    if (!query && !args.queueBatchId && typeof args.group !== 'string' && !args.referenceKind) {
       if (collectionId) { if (!kinds || kinds.includes('history')) total = Math.max(total, displayTotal(collectionId) ?? total); }
       else total = Math.max(total, (kinds ?? (Object.keys(KIND_TOTALS) as AssetKind[])).reduce((sum, kind) => sum + (KIND_TOTALS[kind] ?? 0), 0));
     }
@@ -501,12 +503,12 @@ export function createCaptureFixture(lang: CaptureLang, now: Date, options: { ar
     const total = narrowed ? filtered.length : base.total;
     const count = (values: Map<string, number>, value: string) => values.set(value, (values.get(value) ?? 0) + 1);
     const days = new Map<string, number>(), models = new Map<string, number>(), agents = new Map<string, number>(), months = new Map<string, number>();
-    for (const item of filtered) if (item.kind === 'history' || item.kind === 'study') count(days, localDayKey(imageFacts(item).createdAt));
+    for (const item of filtered) if (item.kind === 'history') count(days, localDayKey(imageFacts(item).createdAt));
     for (const item of base.items) {
       const value = imageFacts(item), model = modelOfFacts(value), source = sourceOfFacts(value, facts);
       if (model) count(models, model);
       if (source.kind === 'agent' && source.label !== 'Agent') count(agents, source.label);
-      if (item.kind === 'history' || item.kind === 'study') { const day = localDayKey(value.createdAt); if (day !== 'unknown') count(months, day.slice(0, 7)); }
+      if (item.kind === 'history') { const day = localDayKey(value.createdAt); if (day !== 'unknown') count(months, day.slice(0, 7)); }
     }
     const ordered = (values: Map<string, number>) => [...values.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     return {
@@ -534,6 +536,7 @@ export function createCaptureFixture(lang: CaptureLang, now: Date, options: { ar
         collections: [
           ...COLLECTIONS.map(value => ({ id: `user:${value.id}`, name: L(value.name), namespace: 'user', revision: 1 })),
           ...GROUPS.filter(value => value.id !== 'manual').map(value => ({ id: `history:${value.id}`, name: L(value.name), namespace: 'history', revision: 1 })),
+          ...['Characters', 'Outfits'].map(name => ({ id: `reference:${name}`, name, namespace: 'reference', revision: 1 })),
         ],
         revision: 1,
       };

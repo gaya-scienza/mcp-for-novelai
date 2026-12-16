@@ -2,25 +2,35 @@ import { describe, expect, it } from 'vitest';
 import sharp from 'sharp';
 import { PNG } from 'pngjs';
 import { exportImageBytes, hasKnownStealth, verifyCleanPng, pngChunkTypes } from './asset-image-sanitize';
-import { parseImageStudy } from './image-study-parser';
+import { gunzipSync } from 'node:zlib';
+import { parseImageMeta } from '../src/png-meta';
 import { plain, metadataPng, stealth, animatedPng, SECRET } from './asset-image-export-fixtures';
+/** Embedded text metadata as the client reads it (PNG text chunks, EXIF/XMP of JPEG and WebP). */
+const textMetadata=(bytes:Buffer)=>parseImageMeta(Uint8Array.from(bytes).buffer);
+/** Independent NAI alpha-channel (stealth_pngcomp) reader: column-major LSBs of the alpha channel. */
+function stealthPayload(bytes:Buffer){
+  const {width,height,data}=PNG.sync.read(bytes),bit=(n:number)=>data[((n%height)*width+Math.floor(n/height))*4+3]&1;
+  const read=(from:number,count:number)=>Buffer.from(Array.from({length:count},(_,byte)=>Array.from({length:8},(_,b)=>bit(from+byte*8+b)).reduce((value,b)=>value*2+b,0)));
+  const magic=read(0,15).toString('latin1');if(magic!=='stealth_pngcomp')return undefined;
+  const length=read(15*8,4).readUInt32BE()/8;return gunzipSync(read(19*8,length)).toString('utf8');
+}
 describe('private image export uses real decode and metadata fixtures',()=>{
   it('regression: ordinary Sharp re-encoding retains NAI alpha metadata',async()=>{
     expect(hasKnownStealth(await sharp(stealth()).png().toBuffer())).toBe(true);
   });
-  it('copies original PNG bytes exactly including private fields',async()=>{const source=await metadataPng();const output=await exportImageBytes(source,false);expect(output.bytes).toEqual(source);expect(output.extension).toBe('png');expect((await parseImageStudy(output.bytes)).prompts.some(row=>row.value.includes(SECRET))).toBe(true);});
+  it('copies original PNG bytes exactly including private fields',async()=>{const source=await metadataPng();const output=await exportImageBytes(source,false);expect(output.bytes).toEqual(source);expect(output.extension).toBe('png');expect(Object.values(textMetadata(output.bytes)).some(value=>value.includes(SECRET))).toBe(true);});
   it('strips text/compressed text/XMP while retaining raster and partial/zero alpha',async()=>{
     const source=await metadataPng(), output=await exportImageBytes(source,true);
     expect(output.extension).toBe('png');expect(output.bytes.includes(Buffer.from(SECRET))).toBe(false);
-    const parsed=await parseImageStudy(output.bytes);expect(parsed.sources).toEqual([]);expect(parsed.prompts).toEqual([]);expect(parsed.parameters).toEqual([]);
+    expect(textMetadata(output.bytes)).toEqual({});
     expect(PNG.sync.read(output.bytes).data).toEqual(PNG.sync.read(source).data);
     expect(pngChunkTypes(output.bytes).every(type=>['IHDR','IDAT','IEND','pHYs'].includes(type))).toBe(true);
   });
   it.each(['jpeg','webp'] as const)('decodes %s by signature, strips real EXIF/XMP and bakes orientation + ICC',async(format)=>{
     const source=await sharp(await plain()).flatten({background:'white'}).withExif({IFD0:{ImageDescription:SECRET,Artist:SECRET}}).withXmp(`<x:xmpmeta xmlns:x="adobe:ns:meta/">${SECRET}</x:xmpmeta>`).withMetadata({orientation:6}).withIccProfile('p3')[format]().toBuffer();
     const meta=await sharp(source).metadata();expect(meta.exif?.length).toBeGreaterThan(0);expect(meta.icc?.length).toBeGreaterThan(0);expect(meta.xmp?.length).toBeGreaterThan(0);
-    const output=await exportImageBytes(source,true), parsed=await parseImageStudy(output.bytes), decoded=PNG.sync.read(output.bytes);
-    expect([decoded.width,decoded.height]).toEqual([12,16]);expect(parsed.sources).toEqual([]);expect(output.bytes.includes(Buffer.from(SECRET))).toBe(false);
+    const output=await exportImageBytes(source,true), decoded=PNG.sync.read(output.bytes);
+    expect([decoded.width,decoded.height]).toEqual([12,16]);expect(textMetadata(output.bytes)).toEqual({});expect(stealthPayload(output.bytes)).toBeUndefined();expect(output.bytes.includes(Buffer.from(SECRET))).toBe(false);
     const expected=await sharp(source).rotate().toColourspace('srgb').ensureAlpha().raw().toBuffer();expect(decoded.data).toEqual(expected);
     expect((await sharp(output.bytes).metadata()).hasAlpha).toBe(false);
   });
@@ -57,7 +67,7 @@ it('bounds compressed PNG metadata before the decoder, and independently recogni
   const {deflateSync}=await import('node:zlib'),{append,chunk}=await import('./asset-image-export-fixtures');
   const bomb=append(await plain(),[chunk('zTXt',Buffer.concat([Buffer.from('Comment\0\0'),deflateSync(Buffer.alloc(4*1024*1024+1,65))]))]);
   await expect(exportImageBytes(bomb,true)).rejects.toMatchObject({reason:'limit'});
-  const parsed=await parseImageStudy(stealth());expect(parsed.sources).toEqual(['png-stealth']);expect(parsed.prompts.some(field=>field.value===SECRET)).toBe(true);
+  expect(JSON.parse(stealthPayload(stealth())!)).toEqual({Software:'NovelAI',Comment:{prompt:SECRET}});expect(hasKnownStealth(stealth())).toBe(true);
 });
 it.each([1,2,3,4,5,6,7,8])('checks lossless WebP source alpha before EXIF %s / ICC transformations',async(orientation)=>{
   const input=await sharp(stealth()).webp({lossless:true}).withMetadata({orientation}).withIccProfile('p3').toBuffer(),before=Buffer.from(input);

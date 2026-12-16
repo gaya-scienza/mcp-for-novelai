@@ -36,16 +36,16 @@ describe('version history fields (step 4c1)', () => {
   });
 
   it('restores what the host restores; 用这一版 is the drawer’s main action', () => {
-    expect(['tag', 'combo', 'note', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset', 'study'].every(kind => restorableKind(kind as AssetItem['kind']))).toBe(true);
+    expect(['tag', 'combo', 'note', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'].every(kind => restorableKind(kind as AssetItem['kind']))).toBe(true);
     expect(restorableKind('history')).toBe(false);
     expect(restorableKind('artist_favorite')).toBe(false);
-    expect([versionUse('tag'), versionUse('combo'), versionUse('style_preset'), versionUse('artist_favorite'), versionUse('note'), versionUse('history'), versionUse('study')]).toEqual(['tray', 'tray', 'canvas', 'canvas', null, null, null]);
+    expect([versionUse('tag'), versionUse('combo'), versionUse('style_preset'), versionUse('artist_favorite'), versionUse('note'), versionUse('history')]).toEqual(['tray', 'tray', 'canvas', 'canvas', null, null]);
   });
 
   it('says which differences a restore puts back, the same keys the host restores (review rework)', () => {
     // The host's restoredContent, given a version whose every payload key differs, changes exactly RESTORED_PAYLOAD_KEYS.
     const payloads: Record<string, Record<string, unknown>> = {
-      tag: { name: 'a', notes: 'a', group: 'a', tag: { text: 'a', source: 'english', target: 'base' }, links: [{ studyId: 'a' }] },
+      tag: { name: 'a', notes: 'a', group: 'a', tag: { text: 'a', source: 'english', target: 'base' }, links: [{ referencePresetId: 'a' }] },
       combo: { name: 'a', notes: 'a', group: 'a', components: [], links: [] }, note: { name: 'a', notes: 'a', group: 'a', links: [] },
       style_preset: { name: 'a', prompt: 'a', group: 'a' }, positive_preset: { name: 'a', prompt: 'a' }, prompt_chunk: { name: 'a', content: 'a' },
       reference_preset: { name: 'a', kind: 'precise', infoExtracted: 1, strength: 1, preciseType: 'a', fidelity: 1, informationExtracted: 1, group: 'a' },
@@ -57,7 +57,6 @@ describe('version history fields (step 4c1)', () => {
       const put = Object.keys(payload).filter(key => JSON.stringify(restored[key]) === JSON.stringify((previous.payload as Record<string, unknown>)[key]));
       expect(put.sort(), kind).toEqual([...RESTORED_PAYLOAD_KEYS[kind as AssetItem['kind']]!].sort());
     }
-    expect(RESTORED_PAYLOAD_KEYS.study).toEqual(['notes', 'study.name']);
   });
 
   it('a version differing only in its group has nothing to restore; hidden restorable content still counts', () => {
@@ -69,7 +68,7 @@ describe('version history fields (step 4c1)', () => {
     // The same tag object in another key order is the same content.
     expect(restoreChanges(item('tag', 'rv', { name: 'rv', tag: { target: 'base', text: 'rv_text', source: 'english' }, notes: '' }), now).changes).toBe(false);
     // Links (not shown) differ: a restore changes them, and that is said.
-    const linked = item('tag', 'rv', { ...groupOnly.payload, links: [{ studyId: 's', excerpt: 'e' }] }, 1);
+    const linked = item('tag', 'rv', { ...groupOnly.payload, links: [{ referencePresetId: 's', excerpt: 'e' }] }, 1);
     expect(restoreChanges(linked, now)).toEqual({ changes: true, unlisted: true });
     // A shown restorable difference explains its key.
     const renamed = item('tag', 'old', { ...now.payload, name: 'old' }, 1);

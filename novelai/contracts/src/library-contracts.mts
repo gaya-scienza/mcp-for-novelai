@@ -3,7 +3,9 @@ import { Type, type Static, type TSchema } from 'typebox';
 const text = Type.String();
 const nonempty = Type.String({ minLength: 1, pattern: '\\S' });
 const integer = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+const positiveInt = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const revision = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+const sha256Hex = Type.String({ pattern: '^[a-f0-9]{64}$' });
 const strings = Type.Array(text);
 const nullableText = Type.Union([text, Type.Null()]);
 const optional = Type.Optional;
@@ -12,7 +14,9 @@ const values = <const T extends (string | number)[]>(items: T) => Type.Enum<T>(i
 const preciseReferenceType = () => values(['character', 'character_mainoutfit', 'style', 'costume', 'character&style', 'character&style_anyoutfit']);
 const closed = <T extends Record<string, TSchema>>(properties: T) => Type.Object(properties, { additionalProperties: false });
 
-export const LibraryKindSchema = values(['tag', 'combo', 'note', 'study', 'history', 'artist_favorite', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset']);
+export const LIBRARY_KIND_VALUES = ['tag', 'combo', 'note', 'history', 'artist_favorite', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'] as const;
+const KIND_COUNT = LIBRARY_KIND_VALUES.length;
+export const LibraryKindSchema = values([...LIBRARY_KIND_VALUES]);
 export type LibraryKind = Static<typeof LibraryKindSchema>;
 export const ArtistFavoriteCollectionSchema = values(['random', 'v5-repair', 'artist-string-draw']);
 export type ArtistFavoriteCollection = Static<typeof ArtistFavoriteCollectionSchema>;
@@ -29,7 +33,7 @@ export const MaterialTagEvidenceSchema = Type.Object({
 });
 export const MaterialTagSchema = Type.Object({ text, source: MaterialSourceSchema, category: nullableText, target: MaterialTargetSchema, evidence: optional(MaterialTagEvidenceSchema) });
 export const MaterialComponentSchema = Type.Object({ text, source: MaterialSourceSchema, category: optional(nullableText), weight: Type.Number(), target: MaterialTargetSchema, entryId: optional(text), entryRevision: optional(revision) });
-export const MaterialLinkSchema = Type.Object({ batchId: optional(text), itemIndex: optional(integer), feedback: optional(text), studyId: optional(text), sourceSha256: optional(text), field: optional(text), excerpt: optional(text) });
+export const MaterialLinkSchema = Type.Object({ batchId: optional(text), itemIndex: optional(integer), feedback: optional(text), referencePresetId: optional(text), sourceSha256: optional(text), field: optional(text), excerpt: optional(text) });
 const MaterialCoverBase = {
   sha256: text, mimeType: Type.Literal('image/webp'), width: integer, height: integer,
   byteLength: integer, tagText: text, tagCategory: nullableText, savedAt: text, importedAt: optional(text),
@@ -59,23 +63,6 @@ export type MaterialEntryInput = Static<typeof MaterialEntryInputSchema>;
 export const TagPayloadSchema = Type.Object({ ...MaterialEntrySchema.properties, kind: Type.Literal('tag') });
 export const ComboPayloadSchema = Type.Object({ ...MaterialEntrySchema.properties, kind: Type.Literal('combo') });
 export const NotePayloadSchema = Type.Object({ ...MaterialEntrySchema.properties, kind: Type.Literal('note') });
-
-export const StudyFieldSchema = Type.Object({ key: text, label: text, value: text });
-export const StudySummarySchema = Type.Object({
-  id: nonempty, revision, name: nonempty, sha256: text, mimeType: text, width: integer, height: integer,
-  byteLength: integer, sourceUrl: text, sourceAuthor: text, createdAt: text, updatedAt: text,
-  archived: Type.Boolean(), metadataStatus: values(['generation', 'other_metadata', 'missing', 'partial']),
-  metadataKind: text, sources: strings, warnings: strings, promptFieldCount: integer, parameterFieldCount: integer,
-});
-export const StudyPayloadSchema = Type.Object({
-  schemaVersion: Type.Literal(1), parserVersion: Type.Literal(1), study: StudySummarySchema,
-  notes: text, originalName: optional(text), previewSha256: text, previewByteLength: integer,
-  sections: optional(Type.Object({
-    prompts: optional(Type.Array(StudyFieldSchema)), parameters: optional(Type.Array(StudyFieldSchema)),
-    raw: optional(Type.Record(Type.String(), Type.Record(Type.String(), text))),
-  })),
-});
-export type StudyPayload = Static<typeof StudyPayloadSchema>;
 
 export const MetadataReplaySchema = Type.Object({
   model: text, parameters: Type.Record(Type.String(), Type.Union([Type.Boolean(), Type.Number(), text, Type.Null()])),
@@ -120,6 +107,72 @@ export const CharacterSnapshotSchema = closed({
   })),
 });
 export type CharacterSnapshot = Static<typeof CharacterSnapshotSchema>;
+
+const inputMime = values(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+export const InputImageFactSchema = closed({
+  sha256: sha256Hex, mimeType: inputMime, byteLength: positiveInt, width: positiveInt, height: positiveInt,
+});
+export type InputImageFact = Static<typeof InputImageFactSchema>;
+export const InputOriginSchema = Type.Union([
+  closed({ kind: values(['file', 'canvas']), name: optional(text) }),
+  closed({ kind: Type.Literal('reference_preset'), id: nonempty, revision, name: text, group: text }),
+  closed({ kind: Type.Literal('history'), id: nonempty, revision, assetId: nonempty, name: optional(text) }),
+]);
+export type InputOrigin = Static<typeof InputOriginSchema>;
+export const InputImageSlotSchema = closed({
+  ...InputImageFactSchema.properties,
+  origin: InputOriginSchema,
+  request: optional(InputImageFactSchema),
+});
+export type InputImageSlot = Static<typeof InputImageSlotSchema>;
+export const InputReferenceSlotSchema = Type.Union([
+  closed({
+    ...InputImageSlotSchema.properties,
+    kind: Type.Literal('precise'),
+    type: values(['character', 'style', 'character_style', 'outfit']),
+    sameOutfit: optional(Type.Boolean()),
+    strength: Type.Number({ minimum: 0, maximum: 5 }),
+    fidelity: optional(Type.Number({ minimum: 0, maximum: 1 })),
+    fit: optional(values(['pad', 'bucket'])),
+  }),
+  closed({
+    ...InputImageSlotSchema.properties,
+    kind: Type.Literal('vibe'),
+    strength: Type.Number({ minimum: 0, maximum: 1 }),
+    infoExtracted: Type.Number({ minimum: 0, maximum: 1 }),
+  }),
+]);
+export type InputReferenceSlot = Static<typeof InputReferenceSlotSchema>;
+export const InputModeSettingsSchema = Type.Union([
+  closed({ mode: Type.Literal('t2i') }),
+  closed({ mode: Type.Literal('i2i'), strength: Type.Number({ minimum: 0, maximum: 1 }), extraNoiseSeed: integer }),
+  closed({
+    mode: Type.Literal('enhance'),
+    magnitude: Type.Integer({ minimum: 1, maximum: 5 }),
+    scale: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal('max')]),
+    strength: optional(Type.Number({ minimum: 0, maximum: 1 })),
+    extraNoiseSeed: integer,
+  }),
+  closed({ mode: Type.Literal('inpaint'), model: nonempty, strength: Type.Number({ minimum: 0, maximum: 1 }) }),
+  closed({ mode: Type.Literal('upscale'), scale: Type.Union([Type.Literal(2), Type.Literal(4)]) }),
+  closed({
+    mode: Type.Literal('director'),
+    tool: nonempty,
+    options: Type.Record(Type.String(), Type.Union([text, Type.Number(), Type.Boolean(), Type.Null()])),
+  }),
+]);
+export type InputModeSettings = Static<typeof InputModeSettingsSchema>;
+export const InputSnapshotSchema = closed({
+  version: Type.Literal(1),
+  mode: values(['t2i', 'i2i', 'inpaint', 'enhance', 'upscale', 'director']),
+  source: optional(InputImageSlotSchema),
+  mask: optional(InputImageSlotSchema),
+  references: Type.Array(InputReferenceSlotSchema, { maxItems: 32 }),
+  settings: InputModeSettingsSchema,
+  replayIssues: optional(Type.Array(nonempty, { maxItems: 16 })),
+});
+export type InputSnapshot = Static<typeof InputSnapshotSchema>;
+
 /** A new history record as generation saves it, with its complete generation parameters. Generation checks the record
  * against this schema before it sends the request (client electron/ipc/nai.ts) and again where it saves the record
  * (client electron/ipc/store.ts addHistory); every other library write uses the stored history schema below. */
@@ -131,6 +184,7 @@ export const HistoryPayloadSchema = Type.Object({
   // Queued images (2026-10-14, issue #1): the durable batch, its namespaced request key and the item index. Kept beside
   // generationOrigin, whose key set the renderer checks strictly.
   queueOrigin: optional(QueueOriginSchema),
+  inputSnapshot: optional(InputSnapshotSchema),
 });
 export type HistoryPayload = Static<typeof HistoryPayloadSchema>;
 
@@ -192,6 +246,14 @@ export const ReferencePresetPayloadSchema = Type.Object({
   id: nonempty, name: text, group: text, kind: values(['vibe', 'precise']), filePath: text, fileUrl: text, createdAt: text,
   infoExtracted: Type.Number(), strength: Type.Number(), preciseType: preciseReferenceType(),
   fidelity: Type.Number(), informationExtracted: Type.Number(), width: Type.Number(), height: Type.Number(),
+  notes: optional(text),
+  mimeType: optional(values(['image/png', 'image/jpeg', 'image/webp'])),
+  sha256: optional(sha256Hex),
+  byteLength: optional(positiveInt),
+  originalName: optional(text),
+  sourceUrl: optional(text),
+  sourceAuthor: optional(text),
+  previewImages: optional(Type.Array(PreviewImageSchema)),
   sourceId: optional(text), sourceNames: optional(localizedNames), sourceGameNames: optional(localizedNames), sourceGameId: optional(text), sourceCategory: optional(text),
 });
 export type StylePresetPayload = Static<typeof StylePresetPayloadSchema>;
@@ -201,7 +263,7 @@ export type ReferencePresetPayload = Static<typeof ReferencePresetPayloadSchema>
 
 export type LibraryPayloadMap = {
   tag: Static<typeof TagPayloadSchema>; combo: Static<typeof ComboPayloadSchema>; note: Static<typeof NotePayloadSchema>;
-  study: StudyPayload; history: HistoryPayload; artist_favorite: ArtistFavoritePayload;
+  history: HistoryPayload; artist_favorite: ArtistFavoritePayload;
   style_preset: StylePresetPayload; positive_preset: PositivePresetPayload; prompt_chunk: PromptChunkPayload; reference_preset: ReferencePresetPayload;
 };
 // The one storage schema of library records. A stored history record keeps the generation parameters exactly as they
@@ -212,7 +274,7 @@ const StoredHistoryPayloadSchema = Type.Object({
   ...HistoryPayloadSchema.properties, fileUrl: optional(text), params: Type.Partial(GenerateParamsSchema, { additionalProperties: true }),
 }, { additionalProperties: true });
 export const libraryPayloads: Record<LibraryKind, TSchema> = {
-  tag: TagPayloadSchema, combo: ComboPayloadSchema, note: NotePayloadSchema, study: StudyPayloadSchema,
+  tag: TagPayloadSchema, combo: ComboPayloadSchema, note: NotePayloadSchema,
   history: StoredHistoryPayloadSchema,
   artist_favorite: Type.Object({ ...ArtistFavoritePayloadSchema.properties, image: optional(StoredHistoryPayloadSchema) }, { additionalProperties: true }),
   style_preset: StylePresetPayloadSchema, positive_preset: PositivePresetPayloadSchema, prompt_chunk: PromptChunkPayloadSchema,
@@ -249,15 +311,7 @@ export const MaterialSamplesRequestSchema = Type.Union([
   closed({ action: Type.Literal('cover'), entryId: nonempty }),
   closed({ action: Type.Literal('clear_cover'), entryId: nonempty, expectedCoverRevision: integer }),
 ]);
-export const StudyRequestSchema = Type.Union([
-  closed({ action: Type.Literal('import'), name: nonempty, data: nonempty, sourceUrl: optional(text), sourceAuthor: optional(text) }),
-  closed({ action: Type.Literal('list'), query: optional(text), offset: optional(integer), limit: optional(Type.Integer({ minimum: 1, maximum: 50 })), includeArchived: optional(Type.Boolean()) }),
-  closed({ action: Type.Literal('read'), id: nonempty, section: optional(values(['summary', 'prompts', 'parameters', 'raw', 'notes'])) }),
-  closed({ action: values(['image', 'original']), id: nonempty }),
-  closed({ action: Type.Literal('update'), id: nonempty, expectedRevision: revision, patch: closed({ name: optional(nonempty), sourceUrl: optional(text), sourceAuthor: optional(text), archived: optional(Type.Boolean()), notes: optional(text) }) }),
-]);
 export type MaterialLibraryRequest = Static<typeof MaterialLibraryRequestSchema>;
-export type StudyRequest = Static<typeof StudyRequestSchema>;
 export const AssetPreviewSchema = Type.Object({ assetId: nonempty, role: nonempty, cacheKey: nonempty, mimeType: optional(text), width: optional(Type.Number()), height: optional(Type.Number()) });
 export type AssetPreview = Static<typeof AssetPreviewSchema>;
 export const AssetVersionSummarySchema = Type.Object({ revision, name: text, createdAt: text, updatedAt: text });
@@ -287,38 +341,123 @@ const stylePresetAuthoredFields = {
 };
 const oneStylePreset = Type.Array(closed({kind:Type.Literal('style_preset'),id:nonempty,expectedRevision:revision}),{minItems:1,maxItems:1});
 const previewLabel = Type.String({maxLength:60});
-/** A library image as the image action names it: a history original (assetId) or an imported image (no assetId). */
-const libraryImageIdentity = closed({kind:values(['history','study']),id:Type.String({...nonempty,maxLength:512}),revision,assetId:optional(Type.String({...nonempty,maxLength:512}))});
-const assetUpdateDescription = 'Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; study: name, notes; style_preset: name, group, prompt, artists, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update.';
+/** A library image as the image action names it: a history original (assetId) or a reference image (no assetId). */
+const libraryImageIdentity = closed({kind:values(['history','reference_preset']),id:Type.String({...nonempty,maxLength:512}),revision,assetId:optional(Type.String({...nonempty,maxLength:512}))});
+
+const referenceCreateStagedImage = closed({
+  kind: Type.Literal('staged'),
+  ticket: Type.String({ ...nonempty, maxLength: 256 }),
+  sha256: sha256Hex,
+  byteLength: positiveInt,
+  originalName: optional(Type.String({ maxLength: 255 })),
+});
+const referenceCreateHistoryImage = closed({
+  kind: Type.Literal('history'),
+  id: Type.String({ ...nonempty, maxLength: 512 }),
+  revision,
+  assetId: Type.String({ ...nonempty, maxLength: 512 }),
+});
+const referenceCreateHistoryInputImage = closed({
+  kind: Type.Literal('history_input'),
+  id: Type.String({ ...nonempty, maxLength: 512 }),
+  revision,
+  slot: values(['source', 'reference']),
+  index: optional(Type.Integer({ minimum: 0, maximum: 31 })),
+  sha256: sha256Hex,
+});
+const referenceCreatePublicImage = Type.Union([
+  referenceCreateStagedImage,
+  referenceCreateHistoryImage,
+  referenceCreateHistoryInputImage,
+]);
+const referenceCreateDesktopImage = Type.Union([
+  referenceCreateStagedImage,
+  referenceCreateHistoryImage,
+  referenceCreateHistoryInputImage,
+  closed({
+    kind: Type.Literal('inline'),
+    data: Type.String({ minLength: 1, maxLength: 70_000_000 }),
+    originalName: optional(Type.String({ maxLength: 255 })),
+  }),
+]);
+const referenceCreatePatch = closed({
+  name: Type.String({ ...nonempty, maxLength: 512 }),
+  group: optional(text),
+  referenceKind: optional(values(['precise', 'vibe'])),
+  preciseType: optional(preciseReferenceType()),
+  strength: optional(Type.Number({ minimum: 0, maximum: 5 })),
+  fidelity: optional(Type.Number({ minimum: 0, maximum: 1 })),
+  infoExtracted: optional(Type.Number({ minimum: 0, maximum: 1 })),
+  informationExtracted: optional(Type.Number({ minimum: 0, maximum: 1 })),
+  notes: optional(text),
+  sourceUrl: optional(text),
+  sourceAuthor: optional(text),
+});
+
+const assetUpdateDescription = 'Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; style_preset: name, group, prompt, artists, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, notes, referenceKind (precise or vibe), strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted, sourceUrl, sourceAuthor; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update.';
 // Internal/manual list and read retain their original limits and complete records.
-const assetHostList = closed({action:Type.Literal('list'),query:optional(text),kinds:optional(Type.Array(LibraryKindSchema,{maxItems:10,uniqueItems:true})),collectionId:optional(nonempty),includeArchived:optional(Type.Boolean()),offset:optional(integer),limit:optional(Type.Integer({minimum:1,maximum:100})),sortBy:optional(values(['updatedAt','createdAt','name'])),sortDirection:optional(values(['asc','desc'])),historyTags:optional(Type.Array(Type.String({minLength:1,maxLength:256}),{maxItems:30})),historyTagMatch:optional(values(['all','any'])),historyTagSources:optional(Type.Array(HistoryTagSourceSchema,{minItems:1,maxItems:4,uniqueItems:true})),
+const assetHostList = closed({action:Type.Literal('list'),query:optional(text),kinds:optional(Type.Array(LibraryKindSchema,{maxItems:KIND_COUNT,uniqueItems:true})),collectionId:optional(nonempty),includeArchived:optional(Type.Boolean()),offset:optional(integer),limit:optional(Type.Integer({minimum:1,maximum:100})),sortBy:optional(values(['updatedAt','createdAt','name'])),sortDirection:optional(values(['asc','desc'])),historyTags:optional(Type.Array(Type.String({minLength:1,maxLength:256}),{maxItems:30})),historyTagMatch:optional(values(['all','any'])),historyTagSources:optional(Type.Array(HistoryTagSourceSchema,{minItems:1,maxItems:4,uniqueItems:true})),
   // History images a queued batch saved (2026-10-14, issue #1): queueOrigin.requestKey (namespaced host key) / batchId.
   queueRequestKey:optional(Type.String({minLength:1,maxLength:120,pattern:'\\S'})),queueBatchId:optional(Type.String({minLength:1,maxLength:120,pattern:'\\S'}))});
 const assetHostRead = closed({action:Type.Literal('read'),kind:LibraryKindSchema,id:nonempty,revision:optional(revision)});
+const assetFindReferences = closed({
+  action: Type.Literal('find-references'),
+  selector: optional(Type.String({ ...nonempty, maxLength: 512 })),
+  group: optional(text),
+  query: optional(text),
+  referenceKind: optional(values(['precise', 'vibe'])),
+  preciseType: optional(preciseReferenceType()),
+  includeArchived: optional(Type.Boolean()),
+  offset: optional(integer),
+  limit: optional(Type.Integer({ minimum: 1, maximum: 100 })),
+});
+const assetUses = closed({
+  action: Type.Literal('uses'),
+  kind: Type.Literal('reference_preset'),
+  id: Type.String({ ...nonempty, maxLength: 512 }),
+  revision: optional(revision),
+  includeArchived: optional(Type.Boolean()),
+  offset: optional(integer),
+  limit: optional(Type.Integer({ minimum: 1, maximum: 100 })),
+});
+const assetInputImage = closed({
+  action: Type.Literal('input-image'),
+  kind: Type.Literal('history'),
+  id: Type.String({ ...nonempty, maxLength: 512 }),
+  revision,
+  slot: values(['source', 'mask', 'reference']),
+  index: optional(Type.Integer({ minimum: 0, maximum: 31 })),
+  variant: optional(values(['thumbnail', 'original'])),
+});
 const assetRequestVariants = [
   closed({...assetHostList.properties,limit:optional(Type.Integer({minimum:1,maximum:20,default:10}))}),
   closed({...assetHostRead.properties,detail:optional(values(['summary','full']))}),
   closed({action:Type.Literal('image'),kind:Type.Literal('history'),id:Type.String({...nonempty,maxLength:512}),revision,assetId:Type.String({...nonempty,maxLength:512}),variant:optional(values(['thumbnail','original']))}),
-  // Issue #2: the single registered original of one study (imported image) revision; no assetId (a study has one original).
-  closed({action:Type.Literal('image'),kind:Type.Literal('study'),id:Type.String({pattern:'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$'}),revision,variant:optional(values(['thumbnail','original']))}),
+  closed({action:Type.Literal('image'),kind:Type.Literal('reference_preset'),id:Type.String({...nonempty,maxLength:512}),revision,variant:optional(values(['thumbnail','original']))}),
+  assetInputImage,
+  assetFindReferences,
+  assetUses,
   closed({action:Type.Literal('collections')}),
   closed({action:Type.Literal('create-collection'),name:Type.String({minLength:1,maxLength:512,pattern:'\\S',description:'User mixed collection name. Surrounding whitespace is trimmed; an existing same-name user collection is reused. No namespace argument. Use returned collection.id for add-to-collection.'})}),
   closed({action:Type.Literal('mutate'),command:Type.Literal('archive'),items:assetSelection,patch:optional(closed({archived:Type.Boolean()}))}),
   closed({action:Type.Literal('mutate'),command:Type.Literal('update'),items:assetSelection,patch:Type.Object({
     name:optional(Type.String({...nonempty,description:'Editable material name; never accepted for history or artist_favorite.'})),
     group:optional(Type.String({description:'Group name for tag/combo/note/style_preset/reference_preset only. Never history; mixed collections use add-to-collection.'})),
-    notes:optional(Type.String({description:'Note prose for tag/combo/note/study. Keep user feedback and AI observations attributed; do not add invented fields.'})),
+    notes:optional(Type.String({description:'Note prose for tag/combo/note/style_preset/reference_preset. Keep user feedback and AI observations attributed; do not add invented fields.'})),
     groupId:optional(Type.String({description:'History only: existing history-group raw ID from collections; empty string clears that history group. Never a user collection name or encoded user collectionId.'})),
     prompt:optional(text),content:optional(text),updatedAt:optional(text),
     ...stylePresetAuthoredFields,
+    referenceKind:optional(values(['precise','vibe'])),
     strength:optional(Type.Number({minimum:0,maximum:5})),infoExtracted:optional(Type.Number({minimum:0,maximum:1})),
     preciseType:optional(preciseReferenceType()),fidelity:optional(Type.Number({minimum:0,maximum:1})),informationExtracted:optional(Type.Number({minimum:0,maximum:1})),
+    sourceUrl:optional(text),sourceAuthor:optional(text),
   }, {additionalProperties:false,description:assetUpdateDescription})}),
   closed({action:Type.Literal('mutate'),command:values(['add-to-collection','remove-from-collection']),items:assetSelection,collectionId:nonempty}),
-  // Style presets by agents (issue #1): create one; give it sample images copied from library images, label or remove them.
+  // Style presets and reference images created by agents.
   closed({action:Type.Literal('create'),kind:Type.Literal('style_preset'),patch:closed({
     name:Type.String({...nonempty,maxLength:512}),group:optional(text),prompt:optional(text),notes:optional(text),...stylePresetAuthoredFields,
   })}),
+  closed({action:Type.Literal('create'),kind:Type.Literal('reference_preset'),image:referenceCreatePublicImage,patch:referenceCreatePatch}),
   closed({action:Type.Literal('mutate'),command:Type.Literal('add-preview'),items:oneStylePreset,image:libraryImageIdentity,label:optional(previewLabel)}),
   closed({action:Type.Literal('mutate'),command:Type.Literal('label-preview'),items:oneStylePreset,previewId:nonempty,label:previewLabel}),
   closed({action:Type.Literal('mutate'),command:Type.Literal('remove-preview'),items:oneStylePreset,previewId:nonempty}),
@@ -327,7 +466,7 @@ const assetRequestVariants = [
   // 30 days, restore brings them back, purge removes them for good.
   closed({action:Type.Literal('mutate'),command:Type.Literal('delete'),items:assetSelection,preview:optional(Type.Boolean())}),
   closed({action:Type.Literal('mutate'),command:Type.Literal('delete'),collectionId:nonempty,preview:optional(Type.Boolean())}),
-  closed({action:Type.Literal('mutate'),command:Type.Literal('delete-archived'),kinds:optional(Type.Array(LibraryKindSchema,{minItems:1,maxItems:10,uniqueItems:true})),preview:optional(Type.Boolean())}),
+  closed({action:Type.Literal('mutate'),command:Type.Literal('delete-archived'),kinds:optional(Type.Array(LibraryKindSchema,{minItems:1,maxItems:KIND_COUNT,uniqueItems:true})),preview:optional(Type.Boolean())}),
   closed({action:Type.Literal('recently-deleted'),query:optional(text),offset:optional(integer),limit:optional(Type.Integer({minimum:1,maximum:100}))}),
   closed({action:Type.Literal('restore'),trashIds}),
   closed({action:Type.Literal('purge'),trashIds}),
@@ -335,7 +474,7 @@ const assetRequestVariants = [
 // MCP requires an object root; the variants still own all action-specific required fields.
 export const AssetLibraryRequestSchema = Object.assign(Type.Union([...assetRequestVariants]), {
   type:'object' as const,
-  description:`AI list is summary-only (default 10, max 20, 12 KiB UTF-8 JSON). Explicit image reads one selected history original by kind/id/exact revision/registered assetId; variant defaults to thumbnail (max 384), original must be explicit. Native attachment only, no workspace, paths, batch, exports or automatic reads. Read detail:summary|full; history defaults to summary, other kinds to full. Summaries are not recipes or verified images. Explicit full is untruncated and may be large. Create a mixed user collection with {action:"create-collection",name}; reuse its returned collection.id for explicit versioned membership changes. System namespaces are not public; mutate delete with a user collectionId moves that collection (not its items) to Recently Deleted. ${assetUpdateDescription}`,
+  description:`AI list is summary-only (default 10, max 20, 12 KiB UTF-8 JSON). Explicit image reads one selected history original (by kind/id/exact revision/registered assetId) or reference_preset original (by kind/id/exact revision); input-image reads a captured input slot of a history image; variant defaults to thumbnail (max 384), original must be explicit. find-references looks up or pages reference images with exact selector/group/type filtering; uses lists history images that used a reference_preset. Read detail:summary|full; history defaults to summary, other kinds to full. Summaries are not recipes or verified images. Explicit full is untruncated and may be large. Create a mixed user collection with {action:"create-collection",name}; reuse its returned collection.id for explicit versioned membership changes. System namespaces are not public; mutate delete with a user collectionId moves that collection (not its items) to Recently Deleted. ${assetUpdateDescription}`,
   properties:Object.fromEntries([...new Set(assetRequestVariants.flatMap(variant=>Object.keys(variant.properties)))].map(key=>[
     key,Type.Union(assetRequestVariants.flatMap(variant=>key in variant.properties ? [(variant.properties as Record<string,TSchema>)[key]] : [])),
   ])),
@@ -344,6 +483,8 @@ export const AssetLibraryRequestSchema = Object.assign(Type.Union([...assetReque
 export type AssetLibraryRequest = Static<typeof AssetLibraryRequestSchema>;
 export const AssetLibraryDesktopRequestSchema = Type.Union([
   assetHostList, assetHostRead,
+  assetFindReferences, assetUses, assetInputImage,
+  closed({action:Type.Literal('create'),kind:Type.Literal('reference_preset'),image:referenceCreateDesktopImage,patch:referenceCreatePatch}),
   closed({action:Type.Literal('tag-suggestions'),query:optional(Type.String({maxLength:256})),limit:optional(Type.Integer({minimum:1,maximum:50}))}),
   closed({action:Type.Literal('mutate'),command:Type.Literal('set-custom-tags'),items:assetSelection,tags:Type.Array(Type.String({minLength:1,maxLength:256}),{maxItems:200})}),
   closed({action:Type.Literal('versions'),kind:LibraryKindSchema,id:nonempty}),
@@ -367,7 +508,8 @@ export type AssetLibraryDesktopRequest = Static<typeof AssetLibraryDesktopReques
  * (identity, revision, name). ui-trash-totals: Recently Deleted entries, files and sizes in all.
  */
 export const AssetLibraryWindowRequestSchema = Type.Union([
-  closed({action:Type.Literal('ui-list'),query:optional(Type.String({maxLength:1000})),kinds:optional(Type.Array(LibraryKindSchema,{maxItems:10,uniqueItems:true})),collectionId:optional(nonempty),
+  closed({action:Type.Literal('ui-list'),query:optional(Type.String({maxLength:1000})),kinds:optional(Type.Array(LibraryKindSchema,{maxItems:KIND_COUNT,uniqueItems:true})),collectionId:optional(nonempty),
+    group:optional(text),referenceKind:optional(values(['precise','vibe'])),preciseType:optional(preciseReferenceType()),
     archived:optional(values(['exclude','include','only'])),offset:optional(integer),limit:optional(Type.Integer({minimum:1,maximum:500})),
     sortBy:optional(values(['updatedAt','createdAt','name'])),sortDirection:optional(values(['asc','desc'])),
     mode:optional(values(['t2i','i2i','inpaint','enhance','upscale','director'])),model:optional(Type.String({minLength:1,maxLength:200})),
@@ -375,7 +517,7 @@ export const AssetLibraryWindowRequestSchema = Type.Union([
     createdFrom:optional(integer),createdBefore:optional(integer),summary:optional(Type.Boolean()),
     historyTags:optional(Type.Array(Type.String({minLength:1,maxLength:256}),{minItems:1,maxItems:30})),historyTagMatch:optional(values(['all','any']))}),
   closed({action:Type.Literal('ui-read'),kind:LibraryKindSchema,id:nonempty}),
-  closed({action:Type.Literal('ui-archived'),kinds:optional(Type.Array(LibraryKindSchema,{minItems:1,maxItems:10,uniqueItems:true}))}),
+  closed({action:Type.Literal('ui-archived'),kinds:optional(Type.Array(LibraryKindSchema,{minItems:1,maxItems:KIND_COUNT,uniqueItems:true}))}),
   closed({action:Type.Literal('ui-trash-totals')}),
 ]);
 export type AssetLibraryWindowRequest = Static<typeof AssetLibraryWindowRequestSchema>;
@@ -387,5 +529,5 @@ export const schemas: { libraryPayloads: Record<LibraryKind, TSchema>; generated
   libraryPayloads,
   generatedHistoryPayload: HistoryPayloadSchema,
   libraryItem: LibraryItemSchema,
-  requests: { material_library: MaterialLibraryRequestSchema, material_tags: MaterialTagsRequestSchema, material_samples: MaterialSamplesRequestSchema, material_studies: StudyRequestSchema, asset_library: AssetLibraryRequestSchema, asset_library_desktop: AssetLibraryDesktopRequestSchema, asset_library_window: AssetLibraryWindowRequestSchema, reference_import_commit: ReferenceImportCommitSchema },
+  requests: { material_library: MaterialLibraryRequestSchema, material_tags: MaterialTagsRequestSchema, material_samples: MaterialSamplesRequestSchema, asset_library: AssetLibraryRequestSchema, asset_library_desktop: AssetLibraryDesktopRequestSchema, asset_library_window: AssetLibraryWindowRequestSchema, reference_import_commit: ReferenceImportCommitSchema },
 };

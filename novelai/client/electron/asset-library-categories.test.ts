@@ -15,8 +15,8 @@ const cleanups: Cleanup[] = [];
 afterEach(() => runCleanups(cleanups.splice(0).reverse()));
 
 const categories: Record<string, LibraryKind[]> = {
-  history: ['history'], imports: ['study'], tags: ['tag', 'artist_favorite'],
-  presets: ['combo', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'], notes: ['note'],
+  history: ['history'], references: ['reference_preset'], tags: ['tag', 'artist_favorite'],
+  presets: ['combo', 'style_preset', 'positive_preset', 'prompt_chunk'], notes: ['note'],
 };
 const now = '2026-09-24T12:00:00Z';
 const material = { schemaVersion: 1, id: 'shared-id', revision: 1, name: 'fixture shared', group: 'mixed', notes: '  original\nfixture ', archived: false, createdAt: now, updatedAt: now };
@@ -34,7 +34,6 @@ async function setup() {
   repo.put('combo', material.id, { ...material, kind: 'combo', components: [{ text: 'fixture', source: 'english', target: 'style', weight: 1 }] });
   repo.put('note', material.id, { ...material, kind: 'note' });
   repo.put('artist_favorite', 'random:favorite-1', { collection: 'random', id: 'favorite-1', name: 'fixture favorite', artists: [], auxiliary: [], mutations: [], franchiseStyles: [], basePrompt: 'fixture', prompt: 'fixture', pairId: 'pair', variant: 'plain', sequence: 1, status: 'done', image: history });
-  repo.put('study', 'study-1', { schemaVersion: 1, parserVersion: 1, study: { id: 'study-1', revision: 1, name: 'fixture imported', sha256: 'a'.repeat(64), mimeType: 'image/png', width: 8, height: 8, byteLength: 10, createdAt: now, updatedAt: now, archived: false, metadataStatus: 'none', sources: [], warnings: [], promptFieldCount: 0, parameterFieldCount: 0 }, notes: 'fixture', originalName: 'fixture.png', sections: { prompts: [], parameters: [], raw: {} } });
   repo.put('style_preset', 'style-1', { id: 'style-1', name: 'fixture style', group: 'styles', prompt: '  fixture\nstyle ', createdAt: now });
   repo.put('positive_preset', 'positive-1', { id: 'positive-1', name: 'fixture positive', prompt: 'fixture positive', createdAt: now });
   repo.put('prompt_chunk', 'chunk-1', { id: 'chunk-1', name: 'fixture chunk', content: 'fixture chunk', createdAt: now, updatedAt: now });
@@ -81,14 +80,14 @@ it('MCP → HTTP → real SQLite returns five categories, combo in presets, and 
         expect(f.dispatch).toHaveBeenCalledTimes(before + 1);
       }
       const all = await call({ action: 'list', query: 'fixture', limit: 20 });
-      expect(all.items).toHaveLength(10);
+      expect(all.items).toHaveLength(9);
       const tag = all.items.find((item: any) => item.kind === 'tag');
       expect(tag).toMatchObject({ category: 'tags', id: 'shared-id', revision: 1, image: { inspected: false, preview: { role: 'cover' } } });
       expect(all.items.find((item: any) => item.kind === 'artist_favorite')).toMatchObject({ category: 'tags', image: { inspected: false, preview: { role: 'favorite-image' } } });
-      expect(all.items.find((item: any) => item.kind === 'study')).toMatchObject({ category: 'imports' });
-      const imported = await call({ action: 'read', kind: 'study', id: 'study-1', revision: 1 });
-      expect(imported.item.payload.sections).toEqual({ prompts: [], parameters: [], raw: {} });
-      expect(imported.responseInfo).toMatchObject({ category: 'imports', detail: 'full', truncated: false });
+      expect(all.items.find((item: any) => item.kind === 'reference_preset')).toMatchObject({ category: 'references' });
+      const imported = await call({ action: 'read', kind: 'reference_preset', id: 'reference-1', revision: 1 });
+      expect(imported.item.payload.kind).toBe('precise');
+      expect(imported.responseInfo).toMatchObject({ category: 'references', detail: 'full', truncated: false });
     }
     expect(f.repo.get('tag', 'shared-id')?.revision).toBe(1);
     expect(f.repo.get('combo', 'shared-id')?.revision).toBe(1);
@@ -109,13 +108,13 @@ it('category/kinds/collection/query are real intersections; legacy filters and s
       expect((await call({ action: 'list', category: 'history', historyTags: ['blue sky'], historyTagSources: ['character'] })).total).toBe(0);
       expect((await call({ action: 'list', category: 'history', query: 'hidden-negative' })).total).toBe(0);
       expect((await call({ action: 'list', historyTags: ['blue sky'] })).items.map((item: any) => item.kind)).toEqual(['history']);
-      expect((await call({ action: 'list', kinds: [] })).total).toBe(10);
+      expect((await call({ action: 'list', kinds: [] })).total).toBe(9);
       const seen: string[] = [];
       let offset: number | null = 0;
       do {
         const page: any = await call({ action: 'list', category: 'presets', limit: 2, offset, sortBy: 'name', sortDirection: 'asc' });
         seen.push(...page.items.map((item: any) => item.kind));
-        expect(page.total).toBe(5);
+        expect(page.total).toBe(4);
         offset = page.nextOffset;
       } while (offset !== null);
       expect(seen.sort()).toEqual([...categories.presets].sort());

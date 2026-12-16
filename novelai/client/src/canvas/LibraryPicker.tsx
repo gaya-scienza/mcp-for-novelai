@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 import clsx from 'clsx';
-import { Button, Checkbox, Icon, Spinner, TextInput, showToast } from '../ui';
+import { Button, Checkbox, Icon, Seg, Spinner, TextInput, showToast } from '../ui';
 import { useUiText, type UiText } from '../ui/i18n';
 import { useAppStore } from '../store';
 import { hostErrorText } from '../host-errors';
-import type { AssetDetail, AssetItem, AssetKind } from '../asset-library/types';
-import { applyLibraryItem, artistFavoriteRecipe } from '../asset-library/apply';
+import type { AssetItem, AssetKind } from '../asset-library/types';
+import { artistFavoriteRecipe } from '../asset-library/apply';
 import { appendPromptChunk } from '../prompt-chunks';
 import { componentsFromEntry, materialPrompt } from '../workspace/material-library-ui';
 import type { MaterialComponent, MaterialEntry } from '../workspace/material-library-types';
 import { persistWorkspaceState } from '../store';
 import type { DanbooruTagResult } from '../workspace/danbooru-types';
-import { supportsNAIPreciseReference, supportsNAIVibeTransfer, type PromptTemplate } from '../types';
-import { useLibraryItems } from '../library/data';
+import type { PromptTemplate } from '../types';
+import { useLibraryItems, useReferenceGroups } from '../library/data';
 import { Thumb } from '../library/Thumb';
 import { NameDialog } from '../library/dialogs';
 import { createItem } from '../library/MaterialDetail';
@@ -21,11 +21,12 @@ import { openInLibrary } from '../library/intent';
 import type { LibraryApi } from '../library/api';
 import type { LibraryCategory } from '../library/model';
 import { navigate } from '../shell/route';
-import { imageFromAssetDetail, stageImageInput } from '../app/ImageActions';
+import { addLibraryImageReference, stageLibraryImage } from '../asset-library/reference-input';
+import { referenceSummary } from '../library/reference-params';
 import type { GenerationSourceMode } from '../workspace/source-selection';
 import { StylePresetImagesManager } from './StylePresetImages';
 import type { PositivePromptPreset } from '../types';
-import { Popover } from './controls';
+import { Popover, Select } from './controls';
 import type { RecipeScope } from './scope';
 import { planCombo, readComboFields, writeComboFields, type ComboScope } from './combo-apply';
 import { showStepToast } from './guarded-undo';
@@ -48,7 +49,7 @@ const TAB_CATEGORY: Record<Exclude<PromptTab, 'templates'>, LibraryCategory> = {
 
 /** The list request of one kind in the picker (the library page's ui-list, newest first, archived left out). */
 export function pickerRequest(kind: AssetKind, query: string): Record<string, unknown> {
-  const images = kind === 'history' || kind === 'study';
+  const images = kind === 'history' || kind === 'reference_preset';
   return { action: 'ui-list', kinds: [kind], query: query.trim(), archived: 'exclude', sortBy: images ? 'createdAt' : 'updatedAt', sortDirection: 'desc' };
 }
 
@@ -392,83 +393,79 @@ function DanbooruSearch({ query, onInsert }: { query: string; onInsert(text: str
   </div>;
 }
 
-/**
- * The references' 参考预设 picker: the library's reference presets with their pictures; one adds that reference with the
- * values of the chosen version (applyLibraryItem, as the old rail did). Managing them lives in the library (预设 › 参考).
- */
-export function ReferencePresetPicker({ open, anchor, onClose }: { open: boolean; anchor: RefObject<HTMLElement | null>; onClose(): void }) {
-  const { t, language } = useUiText();
-  const [query, setQuery] = useState('');
-  const shownQuery = useDebounced(query);
-  const list = useLibraryItems(api(), pickerRequest('reference_preset', shownQuery), open);
-  const add = async (item: AssetItem) => {
-    const model = useAppStore.getState().params.model;
-    const supported = item.payload?.kind === 'vibe' ? supportsNAIVibeTransfer(model) : supportsNAIPreciseReference(model);
-    if (!supported) { showToast({ message: t('cv.lib.refNoModel'), tone: 'warn' }); return; }
-    onClose();
-    try {
-      await applyLibraryItem(item, 'base', useAppStore.getState(), window.naiDesktop);
-      showToast({ message: t('cv.lib.refDone', { name: itemTitle(item) }), tone: 'ok' });
-    } catch (error) { showToast({ message: t('cv.lib.failed', { reason: hostErrorText(error, language) }), tone: 'danger' }); }
-  };
-  return <Popover open={open} anchor={anchor} onClose={onClose} label={t('cv.lib.refTitle')} width={360} placement="bottom-end" className="cv-lib-pop">
-    <div className="cv-lib-head">
-      <div className="cv-lib-title"><b>{t('cv.lib.refTitle')}</b></div>
-      <TextInput className="cv-lib-search" autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder={t('cv.lib.search')} aria-label={t('cv.lib.search')} />
-    </div>
-    <div className="cv-pop-scroll cv-lib-list" data-testid="cv-lib-list-references">
-      <ListState loading={list.loading} error={list.error} empty={!list.items.length} query={shownQuery} />
-      {list.items.map(item => <div key={item.id} className="cv-pop-item cv-lib-ref">
-        <button type="button" className="cv-pop-main cv-lib-ref-main" onClick={() => void add(item)} data-testid={`cv-lib-item-${item.id}`}>
-          <Thumb api={api()} item={item} alt="" />
-          <span className="cv-lib-ref-tx"><b>{itemTitle(item)}</b><span>{cardExcerpt(item, t).text}</span></span>
-        </button>
-        <span className="cv-lib-act ui-faint">{t('cv.lib.add')}</span>
-      </div>)}
-      {list.hasMore && <Button size="sm" variant="ghost" className="cv-lib-more" busy={list.loadingMore} onClick={list.loadMore}>{t('cv.lib.more')}</Button>}
-    </div>
-    <div className="cv-pop-foot">
-      <Button size="sm" variant="ghost" icon="library" onClick={() => { onClose(); openInLibrary({ view: { type: 'category', category: 'presets' } }); }}>{t('cv.lib.refManage')}</Button>
-    </div>
-  </Popover>;
+type ImageTab = 'references' | 'history';
+type PickerPurpose = 'reference' | 'source';
+
+/** The list request of one tab of the image picker (参考图 with its group filter, or history images). */
+export function imagePickerRequest(tab: ImageTab, query: string, group: string | null): Record<string, unknown> {
+  return tab === 'references' ? { ...pickerRequest('reference_preset', query), ...(group !== null ? { group } : {}) } : pickerRequest('history', query);
 }
 
 /**
- * The source card's 从素材库选 picker: the library's images (history), newest first; one becomes the mode's source
- * through stageImageInput (applied at once with undo, as every other entry).
+ * The canvas's 从素材库选 (the references section and the source card): 参考图 (by group) or history images. For the
+ * references, several can be picked and added at once: a 参考图 with its own mode and values, a history image as a
+ * Precise reference (character, strength 1). For a source, one image is staged for the mode (stageImageInput, with
+ * undo). Every image goes to the canvas with its origin, so the next image records where its inputs came from.
  */
-export function HistorySourcePicker({ open, anchor, onClose, mode }: { open: boolean; anchor: RefObject<HTMLElement | null>; onClose(): void; mode: GenerationSourceMode }) {
+export function LibraryImagePicker({ open, anchor, onClose, purpose, mode = 'i2i' }: { open: boolean; anchor: RefObject<HTMLElement | null>; onClose(): void; purpose: PickerPurpose; mode?: GenerationSourceMode }) {
   const { t, language } = useUiText();
+  const [tab, setTab] = useState<ImageTab>('references');
+  const [group, setGroup] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const shownQuery = useDebounced(query);
-  const list = useLibraryItems(api(), pickerRequest('history', shownQuery), open);
+  const groups = useReferenceGroups(api(), open);
+  const list = useLibraryItems(api(), imagePickerRequest(tab, shownQuery, group), open);
+  const [picked, setPicked] = useState<AssetItem[]>([]);
   const [busy, setBusy] = useState('');
-  const use = async (item: AssetItem) => {
-    setBusy(item.id);
+  useEffect(() => { if (!open) { setPicked([]); setBusy(''); } }, [open]);
+  const toggle = (item: AssetItem) => setPicked(current => current.some(value => value.kind === item.kind && value.id === item.id) ? current.filter(value => !(value.kind === item.kind && value.id === item.id)) : [...current, item]);
+  const addPicked = async () => {
+    setBusy('add');
+    let added = 0;
     try {
-      const detail = await api().assetLibrary({ action: 'ui-read', kind: item.kind, id: item.id }) as AssetDetail;
-      const image = imageFromAssetDetail(detail);
-      if (!image) throw new Error(t('cv.src.unreadable'));
+      for (const item of picked) { await addLibraryImageReference(api(), item); added++; }
       onClose();
-      await stageImageInput(image, mode);
-    } catch (error) { showToast({ message: hostErrorText(error, language), tone: 'danger' }); }
+      showToast({ message: t('cv.lib.pick.added', { n: added }), tone: 'ok' });
+    } catch (error) {
+      if (added) showToast({ message: t('cv.lib.pick.added', { n: added }), tone: 'ok' });
+      showToast({ message: t('cv.lib.failed', { reason: hostErrorText(error, language) }), tone: 'danger' });
+      setPicked(current => current.slice(added));
+    } finally { setBusy(''); }
+  };
+  const stage = async (item: AssetItem) => {
+    setBusy(item.id);
+    try { onClose(); await stageLibraryImage(api(), item, mode); }
+    catch (error) { showToast({ message: hostErrorText(error, language), tone: 'danger' }); }
     finally { setBusy(''); }
   };
-  return <Popover open={open} anchor={anchor} onClose={onClose} label={t('cv.lib.srcTitle')} width={392} className="cv-lib-pop">
+  const groupOptions = [{ value: '\u0000all', label: t('rf.group.all') }, { value: '', label: t('rf.group.none') }, ...groups.map(value => ({ value, label: value }))];
+  const title = purpose === 'reference' ? t('cv.lib.pick.refTitle') : t('cv.lib.srcTitle');
+  return <Popover open={open} anchor={anchor} onClose={onClose} label={title} width={420} placement={purpose === 'reference' ? 'bottom-end' : 'bottom-start'} className="cv-lib-pop">
     <div className="cv-lib-head">
-      <div className="cv-lib-title"><b>{t('cv.lib.srcTitle')}</b></div>
-      <TextInput className="cv-lib-search" autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder={t('cv.lib.srcSearch')} aria-label={t('cv.lib.srcSearch')} />
+      <div className="cv-lib-title"><b>{title}</b></div>
+      <Seg<ImageTab> full size="sm" label={t('cv.lib.pick.from')} value={tab} onChange={next => { setTab(next); }} options={[{ value: 'references', label: t('cv.lib.pick.references') }, { value: 'history', label: t('cv.lib.pick.history') }]} />
+      <div className="cv-lib-pickrow">
+        <TextInput className="cv-lib-search" autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder={tab === 'history' ? t('cv.lib.srcSearch') : t('cv.lib.search')} aria-label={t('cv.lib.search')} />
+        {tab === 'references' && <Select<string> className="cv-lib-group" label={t('rf.group')} value={group === null ? '\u0000all' : group} options={groupOptions} onChange={value => setGroup(value === '\u0000all' ? null : value)} testId="cv-lib-group" placement="bottom-end" />}
+      </div>
     </div>
-    <div className="cv-pop-scroll" data-testid="cv-lib-list-history">
-      <ListState loading={list.loading} error={list.error} empty={!list.items.length} query={shownQuery} none={t('cv.lib.srcNone')} />
-      <div className="cv-lib-grid">{list.items.map(item => <button key={item.id} type="button" className={clsx('cv-lib-tile', busy === item.id && 'is-busy')} disabled={!!busy}
-        aria-label={t('cv.lib.srcOpen', { name: itemTitle(item) })} title={itemTitle(item)} onClick={() => void use(item)} data-testid={`cv-lib-image-${item.id}`}>
-        <Thumb api={api()} item={item} alt="" />
-      </button>)}</div>
+    <div className="cv-pop-scroll" data-testid={`cv-lib-list-${tab}`}>
+      <ListState loading={list.loading} error={list.error} empty={!list.items.length} query={shownQuery} none={tab === 'history' ? t('cv.lib.srcNone') : t('cv.lib.pick.noReferences')} />
+      <div className="cv-lib-grid">{list.items.map(item => {
+        const on = picked.some(value => value.kind === item.kind && value.id === item.id);
+        return <button key={`${item.kind}:${item.id}`} type="button" className={clsx('cv-lib-tile', on && 'is-on', busy === item.id && 'is-busy')} disabled={!!busy} aria-pressed={purpose === 'reference' ? on : undefined}
+          aria-label={purpose === 'reference' ? t('cv.lib.pick.toggle', { name: itemTitle(item) }) : t('cv.lib.srcOpen', { name: itemTitle(item) })} title={item.kind === 'reference_preset' ? `${itemTitle(item)} · ${referenceSummary(item.payload, t)}` : itemTitle(item)}
+          onClick={() => purpose === 'reference' ? toggle(item) : void stage(item)} data-testid={`cv-lib-image-${item.id}`}>
+          <Thumb api={api()} item={item} alt="" />
+          {item.kind === 'reference_preset' && <span className="cv-lib-tile-name">{itemTitle(item)}</span>}
+          {on && <span className="cv-lib-tile-check"><Icon name="check" size={12} /></span>}
+        </button>;
+      })}</div>
       {list.hasMore && <Button size="sm" variant="ghost" className="cv-lib-more" busy={list.loadingMore} onClick={list.loadMore}>{t('cv.lib.more')}</Button>}
     </div>
     <div className="cv-pop-foot">
-      <Button size="sm" variant="ghost" icon="library" onClick={() => { onClose(); openInLibrary({ view: { type: 'category', category: 'history' } }); }}>{t('cv.lib.browse')}</Button>
+      <Button size="sm" variant="ghost" icon="library" onClick={() => { onClose(); openInLibrary({ view: { type: 'category', category: tab === 'references' ? 'references' : 'history' } }); }}>{t('cv.lib.browse')}</Button>
+      {purpose === 'reference' && <Button size="sm" variant="primary" icon="plus" disabled={!picked.length} busy={busy === 'add'} onClick={() => void addPicked()} data-testid="cv-lib-add">{picked.length ? t('cv.lib.pick.addN', { n: picked.length }) : t('cv.lib.add')}</Button>}
     </div>
   </Popover>;
 }

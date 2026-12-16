@@ -136,7 +136,7 @@ const mediumCanvas = (over: Record<string, any> = {}) => canvas({
 });
 
 /** Fields the canvas freeze has and the queue deliberately does not take over (user decisions, 2026-11-02). */
-const comparable = (snapshot: any) => { const copy = structuredClone(snapshot); delete copy.extras?.historyGroupId; delete copy.batchCount; return copy; };
+const comparable = (snapshot: any) => { const copy = structuredClone(snapshot); delete copy.extras?.historyGroupId; delete copy.batchCount; delete copy.inputSnapshot; return copy; };
 const modes: Array<[string, GenerationMode, () => any]> = [
   ['t2i, version 1', 't2i', () => canvas({ workbenchImage: null })],
   ['t2i, historical assembly', 't2i', () => canvas({ params: legacyParams(), workbenchImage: null })],
@@ -166,6 +166,9 @@ describe('captured canvas recipes freeze what the retired canvas submit froze', 
     const frozen = await h.freeze(saved);
     // A random canvas seed is drawn at enqueue (randomSeed 97 here); the frozen recipe itself keeps the random policy.
     expect(comparable(frozen)).toEqual(comparable(retired));
+    // The queue adds what the image is made from (inputSnapshot): its originals, no library claim from this canvas.
+    expect(frozen.inputSnapshot).toMatchObject({ version: 1, mode, settings: { mode } });
+    if (mode !== 't2i') expect(frozen.inputSnapshot.source.origin).toEqual({ kind: 'canvas' });
     // And its final prompt is the one read_prompt_review shows for the same canvas.
     const review = await h.review(mode);
     if (review.effective?.request?.input !== undefined) expect(saved.snapshot.reviewInput.effective.request.input).toBe(review.effective.request.input);

@@ -187,7 +187,7 @@ async function main(argv) {
       data, history: HISTORY_SIZES.length, sizes: HISTORY_SIZES, presetImages: PRESET_SIZES, marks: true, imageScale: 1, agentRatio: 0, archivedRatio: 0,
       // All on today's date (the canvas strip shows the newest day's images), a few minutes apart.
       days: 0, now: new Date(new Date().setHours(12, 0, 0, 0)).toISOString(),
-      tags: 4, combos: 0, notes: 0, imports: 0, favorites: 0, collections: 0, trash: 0, stylePresets: 2, positivePresets: 1, chunks: 0, referencePresets: 0,
+      tags: 4, combos: 0, notes: 0, favorites: 0, collections: 0, trash: 0, stylePresets: 2, positivePresets: 1, chunks: 0, referencePresets: 0,
     }));
     const [firstWidth, firstHeight] = windows[0];
     client = await step('test-client start', () => startClient({ data, port: 'auto', 'fake-novelai': fake.url, locale: 'zh-CN', size: `${firstWidth}x${firstHeight}` }));

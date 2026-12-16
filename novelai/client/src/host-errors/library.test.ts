@@ -19,12 +19,9 @@ describe("library host error catalog", () => {
     expect(hostErrorText(trashed, "zh-CN")).toBe("这份素材在「最近删除」中（trashId t1）；请先用 restore 恢复。");
   });
 
-  it("renders study errors", () => {
-    const error = { code: "study_busy", message: "Too many study files are pending; wait for the current imports to finish.", reason: "study.busy" };
-    expect(hostErrorText(error, "zh-CN")).toBe("研读待处理文件已满，请等已有导入结束。");
-    expect(hostErrorText(error, "en-US")).toBe("Too many study files are pending; wait for the current imports to finish.");
-    expect(hostErrorText({ code: "image_too_large", message: "x", reason: "library.study_image_pixels" }, "zh-CN")).toBe("研读图片超过 3200 万像素。");
+  it("renders image read errors", () => {
     expect(hostErrorText({ code: "image_too_large", message: "x", reason: "library.history_image_pixels" }, "en-US")).toBe("The history image exceeds 32 million pixels.");
+    expect(hostErrorText({ code: "invalid_argument", message: "x", reason: "library.image_kind" }, "zh-CN")).toBe("只读取历史图片或参考图登记的原图。");
   });
 
   it("renders tag cover errors", () => {
@@ -48,7 +45,7 @@ describe("library host error catalog", () => {
     const entries = Object.entries(LIBRARY_ERROR_TEXTS);
     expect(entries.length).toBeGreaterThan(100);
     for (const [key, text] of entries) {
-      expect(key).toMatch(/^(?:(?:library|material|cover|study|trash)\.[a-z0-9_]+|[a-z_]+)$/);
+      expect(key).toMatch(/^(?:(?:library|material|cover|trash)\.[a-z0-9_]+|[a-z_]+)$/);
       expect(text["zh-CN"].trim(), key).not.toBe("");
       expect(text["en-US"].trim(), key).not.toBe("");
       expect(placeholders(text["zh-CN"]), key).toEqual(placeholders(text["en-US"]));

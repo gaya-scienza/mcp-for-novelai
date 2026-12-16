@@ -42,20 +42,16 @@ export async function recoverLibraryFileOperations(repo: LibraryRepository) {
     if (operation.payload?.scope === 'trash') continue;
     const value = operation.payload;
     try {
-      if (!['history','study','reference_preset'].includes(value.kind) || typeof value.id !== 'string' || !value.id) throw new Error('不支持的文件恢复记录，已保留供核对。');
+      if (!['history','reference_preset'].includes(value.kind) || typeof value.id !== 'string' || !value.id) throw new Error('不支持的文件恢复记录，已保留供核对。');
       if (operation.action === 'create') {
         validateLibraryPayload(value.kind, value.item);
-        const itemId = value.kind === 'study' ? value.item.study.id : value.item.id;
-        if (itemId !== value.id) throw new Error('文件恢复条目身份不匹配。');
+        if (value.item.id !== value.id) throw new Error('文件恢复条目身份不匹配。');
         const files = value.files ?? [value];
         if (!Array.isArray(files) || files.length < 1 || files.length > 64) throw new Error('文件恢复清单无效。');
-        if (value.kind !== 'study' && !files.some(file => file.target === value.item.filePath)) throw new Error('文件恢复清单与素材原图路径不匹配。');
-        if (value.kind === 'study') {
-          const extension: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
-          const original = files.find(file => typeof file.target === 'string' && path.basename(file.target) === `original.${extension[value.item.study.mimeType]}` && path.basename(path.dirname(file.target)) === value.id);
-          const preview = files.find(file => typeof file.target === 'string' && path.basename(file.target) === 'preview.webp' && path.dirname(file.target) === path.dirname(original?.target ?? ''));
-          if (!original || !preview || original.sha256 !== value.item.study.sha256 || original.byteLength !== value.item.study.byteLength || preview.sha256 !== value.item.previewSha256 || preview.byteLength !== value.item.previewByteLength) throw new Error('研读原图或预览清单与记录不匹配。');
-        }
+        if (!files.some(file => file.target === value.item.filePath)) throw new Error('文件恢复清单与素材原图路径不匹配。');
+        // Every recorded digest of the item must match its manifest (a migrated study import names its preview too).
+        const recorded = value.kind !== 'reference_preset' ? [] : [value.item, ...(Array.isArray(value.item.previewImages) ? value.item.previewImages : [])].filter(image => image && typeof image.filePath === 'string' && typeof image.sha256 === 'string');
+        for (const image of recorded) { const file = files.find(entry => entry.target === image.filePath); if (file && (file.sha256 !== image.sha256 || (image.byteLength !== undefined && file.byteLength !== image.byteLength))) throw new Error('文件恢复清单与素材记录摘要不匹配。'); }
         for (const file of files) await verifyCreatedFile(file);
         const expectedRevision = value.expectedRevision ?? 0, current = repo.get(value.kind, value.id);
         if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('文件恢复版本无效。');

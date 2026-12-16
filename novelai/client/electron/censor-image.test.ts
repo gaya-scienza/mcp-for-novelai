@@ -84,11 +84,11 @@ describe('censor_image', () => {
     expect(Math.abs(at(decoded, 4, 4)[2] - at(decoded, 5, 4)[2])).toBeGreaterThan(150);
   });
 
-  it('returns a WebP preview and takes a study without assetId', async () => {
+  it('returns a WebP preview and takes a reference image without assetId', async () => {
     const { run, readOriginal, mask } = await setup();
-    const result = await run({ kind: 'study', id: 's1', revision: 1, mask, style: 'black', preview: true });
-    expect(readOriginal).toHaveBeenCalledWith({ kind: 'study', id: 's1', revision: 1 });
-    expect(result).toMatchObject({ kind: 'study', preview: true, saved: false, style: 'black', sizePx: null, featherPx: 0, quality: null });
+    const result = await run({ kind: 'reference_preset', id: 'r1', revision: 1, mask, style: 'black', preview: true });
+    expect(readOriginal).toHaveBeenCalledWith({ kind: 'reference_preset', id: 'r1', revision: 1 });
+    expect(result).toMatchObject({ kind: 'reference_preset', preview: true, saved: false, style: 'black', sizePx: null, featherPx: 0, quality: null });
     const bytes = Buffer.from(result.image.data, 'base64');
     expect((await sharp(bytes).metadata()).format).toBe('webp');
     expect(result.image).toMatchObject({ mimeType: 'image/webp', width: W, height: H, byteLength: bytes.length });
@@ -100,7 +100,7 @@ describe('censor_image', () => {
     readOriginal.mockClear();
     const base = { ...target, mask, style: 'mosaic', preview: false };
     for (const bad of [{ ...base, style: 'sticker' }, { ...base, sizePx: 1 }, { ...base, style: 'black', sizePx: 8 }, { ...base, featherPx: 49 }, { ...base, quality: 59 }, { ...base, preview: undefined }, { ...base, mask: 'not base64!' },
-      { ...base, mask: Buffer.from('plain text').toString('base64') }, { ...base, assetId: undefined }, { ...base, kind: 'tag' }, { ...base, path: '/tmp/x' }, { ...base, kind: 'study' }, null])
+      { ...base, mask: Buffer.from('plain text').toString('base64') }, { ...base, assetId: undefined }, { ...base, kind: 'tag' }, { ...base, path: '/tmp/x' }, { ...base, kind: 'reference_preset' }, { ...base, kind: 'study', assetId: undefined }, null])
       await expect(run(bad), JSON.stringify(bad)?.slice(0, 80)).rejects.toMatchObject({ code: 'invalid_argument' });
     expect(readOriginal).not.toHaveBeenCalled();
     readOriginal.mockResolvedValueOnce({ data: 'R0lGODlh', mimeType: 'image/gif', width: 1, height: 1, sha256: 'x', assetId: 'a1' });

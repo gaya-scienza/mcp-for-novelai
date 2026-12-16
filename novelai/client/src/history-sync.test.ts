@@ -49,7 +49,7 @@ describe('background read models follow what changed', () => {
     // An unrelated kind named without ids does not cost history its named ids.
     expect(run([{ changedKinds: ['history'], ids: ['h1'] }, { changedKinds: ['style_preset'] }]).refreshHistoryItems).toHaveBeenCalledWith(['h1']);
     for (const kind of ['style_preset', 'positive_preset', 'prompt_chunk']) { const value = run([{ changedKinds: [kind], ids: ['p'] }]); expect(value.refreshSettings).toHaveBeenCalledOnce(); expect(value.reads).toBe(1); }
-    for (const kind of ['tag', 'combo', 'note', 'study', 'reference_preset', 'artist_favorite']) expect(run([{ changedKinds: [kind], ids: ['x'] }]).reads).toBe(0);
+    for (const kind of ['tag', 'combo', 'note', 'reference_preset', 'artist_favorite']) expect(run([{ changedKinds: [kind], ids: ['x'] }]).reads).toBe(0);
     expect(run([{ changedKinds: [], ids: [] }]).reads).toBe(0);
     const unknown = run([{ changedKinds: ['history'], ids: ['h1'] }, { revision: 3 }]);
     expect(unknown.models).toEqual(['settings', 'history']); expect(unknown.refreshHistoryItems).toHaveBeenCalledWith(null);

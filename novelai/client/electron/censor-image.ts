@@ -5,7 +5,7 @@ import { encodeCensoredJpeg } from './censored-export';
 import { CENSOR_RANGES, CENSOR_STYLES, mosaicCells, standardBlurSize, standardMosaicSize, type CensorStyle } from '../src/censor/model';
 
 /**
- * censor_image (bridge method of the asset_library tool's censor action): one registered history or study original
+ * censor_image (bridge method of the asset_library tool's censor action): one registered history original or reference image (reference_preset)
  * with a mask the MCP server rasterized, censored the way the window's editor does it (src/censor: the same mosaic
  * cells from the top left corner, the image on white), returned as a preview or as the JPEG to save. The original is
  * read through the library's strict original read and never written; nothing is saved here (the MCP server writes the
@@ -77,7 +77,7 @@ async function previewOf(rendered: CensorRendered) {
 }
 
 type Original = { data: string; mimeType: string; width: number; height: number; sha256: string; assetId: string };
-type Target = { kind: 'history'; id: string; revision: number; assetId: string } | { kind: 'study'; id: string; revision: number };
+type Target = { kind: 'history'; id: string; revision: number; assetId: string } | { kind: 'reference_preset'; id: string; revision: number };
 const record = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : refuse('censor_image takes an object.');
 const KEYS = ['kind', 'id', 'revision', 'assetId', 'sourceSha256', 'mask', 'style', 'sizePx', 'featherPx', 'quality', 'preview'];
 
@@ -87,9 +87,9 @@ export function createCensorImageMethod(readOriginal: (target: Target) => Promis
     const args = record(raw);
     const unknown = Object.keys(args).filter(key => !KEYS.includes(key));
     if (unknown.length) refuse(`censor_image does not accept: ${unknown.join(', ')}.`);
-    if (args.kind !== 'history' && args.kind !== 'study') refuse('kind must be history or study.');
+    if (args.kind !== 'history' && args.kind !== 'reference_preset') refuse('kind must be history or reference_preset.');
     if (typeof args.id !== 'string' || !args.id || !Number.isSafeInteger(args.revision) || args.revision < 1) refuse('id and revision must name one saved revision.');
-    if (args.kind === 'history' ? typeof args.assetId !== 'string' || !args.assetId : args.assetId !== undefined) refuse('assetId names a history original; a study has none.');
+    if (args.kind === 'history' ? typeof args.assetId !== 'string' || !args.assetId : args.assetId !== undefined) refuse('assetId names a history original; a reference image has none.');
     if (!CENSOR_STYLES.includes(args.style)) refuse(`style must be one of ${CENSOR_STYLES.join(', ')}.`);
     const range = args.style === 'blur' ? CENSOR_RANGES.blur : CENSOR_RANGES.mosaic;
     if (args.sizePx !== undefined && (!Number.isSafeInteger(args.sizePx) || args.sizePx < range.min || args.sizePx > range.max || args.style === 'black' || args.style === 'white')) refuse(`sizePx is the mosaic cell or the blur radius: an integer from ${range.min} to ${range.max}, not used with black or white.`);
@@ -100,7 +100,7 @@ export function createCensorImageMethod(readOriginal: (target: Target) => Promis
     if (typeof args.mask !== 'string' || !args.mask || args.mask.length > CENSOR_IMAGE_LIMITS.maskBytes * 1.4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(args.mask)) refuse('mask must be the base64 of a PNG of at most 4 MiB.');
     const mask = Buffer.from(args.mask, 'base64');
     if (mask.length > CENSOR_IMAGE_LIMITS.maskBytes || !mask.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) refuse('mask must be the base64 of a PNG of at most 4 MiB.');
-    const original = await readOriginal(args.kind === 'history' ? { kind: 'history', id: args.id, revision: args.revision, assetId: args.assetId } : { kind: 'study', id: args.id, revision: args.revision });
+    const original = await readOriginal(args.kind === 'history' ? { kind: 'history', id: args.id, revision: args.revision, assetId: args.assetId } : { kind: 'reference_preset', id: args.id, revision: args.revision });
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(original.mimeType)) throw hostError('unsupported_image', 'Only PNG, JPEG and WebP originals can be censored.');
     // The mask was made for the original the caller measured; a different original now is refused, never censored.
     if (args.sourceSha256 !== undefined && args.sourceSha256 !== original.sha256) throw hostError('image_changed', 'The original is not the one the mask was made for; read the image again.');

@@ -2,6 +2,7 @@ import { stylePresetStyleText } from '../style-preset';
 import type { AssetItem, AssetKind } from '../asset-library/types';
 import type { IconName } from '../ui';
 import type { UiText } from '../ui/i18n';
+import { referenceSummary } from './reference-params';
 
 /** Reading names and excerpts of library items for cards and the drawer (step 4b1). Pure; never used to apply or save. */
 export function itemTitle(item: Pick<AssetItem, 'kind' | 'id' | 'name' | 'payload'>): string {
@@ -17,14 +18,14 @@ export function itemTitle(item: Pick<AssetItem, 'kind' | 'id' | 'name' | 'payloa
   return item.name || item.id;
 }
 
-/** The file name of a history original or an imported image. */
+/** The file name of a history original or a reference image. */
 export function fileName(item: Pick<AssetItem, 'kind' | 'payload' | 'name'>): string {
-  const path = item.payload?.filePath ?? item.payload?.study?.fileName;
+  const path = item.payload?.filePath;
   return typeof path === 'string' && path ? path.split(/[\\/]/).pop() ?? path : item.name;
 }
 
 export const KIND_ICONS: Record<AssetKind | 'collection', IconName> = {
-  history: 'history', study: 'imported', tag: 'tag', combo: 'combo', note: 'note', style_preset: 'preset', positive_preset: 'preset',
+  history: 'history', tag: 'tag', combo: 'combo', note: 'note', style_preset: 'preset', positive_preset: 'preset',
   prompt_chunk: 'preset', reference_preset: 'image', artist_favorite: 'artist', collection: 'collection',
 };
 
@@ -62,11 +63,7 @@ export function cardExcerpt(item: AssetItem, t: UiText): { text: string; meta: s
     case 'style_preset': return { text: stylePresetStyleText(payload as { prompt: string }), meta: payload.group ? String(payload.group) : '' };
     case 'positive_preset': return { text: String(payload.prompt ?? ''), meta: payload.group ? String(payload.group) : '' };
     case 'prompt_chunk': return { text: String(payload.content ?? ''), meta: '' };
-    case 'reference_preset': {
-      const parts = [payload.kind === 'vibe' ? t('pre.ref.vibe') : t('pre.ref.precise'), t('pre.ref.strength', { v: String(payload.strength ?? '') })];
-      parts.push(payload.kind === 'vibe' ? t('pre.ref.info', { v: String(payload.infoExtracted ?? '') }) : t('pre.ref.fidelity', { v: String(payload.fidelity ?? '') }));
-      return { text: parts.join(' · '), meta: payload.group ? String(payload.group) : '' };
-    }
+    case 'reference_preset': return { text: referenceSummary(payload, t), meta: payload.group ? String(payload.group) : '' };
     case 'artist_favorite': return { text: String(payload.prompt ?? ''), meta: '' };
     default: return { text: String(payload.notes ?? ''), meta: '' };
   }

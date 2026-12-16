@@ -10,11 +10,9 @@ vi.mock('../store', async (importOriginal) => {
 import { renderToStaticMarkup } from 'react-dom/server';
 import { assetQueryClient } from '../asset-library/query';
 import type { AssetDetail, AssetItem } from '../asset-library/types';
-import type { ImageMetadataReport } from '../png-meta';
 import { useAppStore } from '../store';
 import { uiText } from '../ui/i18n';
 import { StylePresetFields, StylePresetView, stylePresetDraftError, stylePresetDraftOf, stylePresetDraftParams, stylePresetPatch } from './StylePresetDetail';
-import { saveImageStylePreset, stylePresetFromReport } from './StudyStylePreset';
 import { saveEdit } from './MaterialDetail';
 
 // A Style preset in the library (issue #1): the structured fields shown, edited and saved, and a preset made from an
@@ -110,36 +108,5 @@ describe('the Style preset in the drawer (SSR)', () => {
     expect(en.match(CJK)).toBeNull();
     setLanguage('en-US');
     expect(renderToStaticMarkup(<StylePresetView api={api} detail={detail({ ...stored, previewImages: [] })} />).match(CJK)).toBeNull();
-  });
-});
-
-describe('a Style preset from an imported image', () => {
-  const report = (imported: Record<string, unknown>) => ({ kind: 'novelai', software: 'NovelAI', imported, characterCaptions: [], entries: [], rawMetadata: {}, rawText: '', warnings: [] }) as never as ImageMetadataReport;
-  it('takes the artists of the style text and of the prompt, holds the text negatives apart and keeps the settings the app generates with', () => {
-    const draft = stylePresetFromReport(report({
-      stylePrompt: 'artist:alpha, watercolor, 1.2::artist:beta::', positivePrompt: '1girl, garden, artist:gamma, Artist:Alpha, 0.8::artist:delta::, very aesthetic',
-      negativePrompt: 'lowres, text, 3d, speech bubble, bad hands', model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0.2, sampler: 'k_euler_ancestral', noiseSchedule: 'karras', ucPreset: 3, qualityPreset: 'none', seed: 7, width: 832,
-    }));
-    expect(draft).toEqual({
-      artists: [{ name: 'artist:alpha', weight: 1, enabled: true }, { name: 'artist:beta', weight: 1.2, enabled: true }, { name: 'artist:gamma', weight: 1, enabled: true }, { name: 'artist:delta', weight: 0.8, enabled: true }],
-      prompt: 'watercolor', negativePrompt: 'lowres, 3d, bad hands', textNegativePrompt: 'text, speech bubble',
-      params: { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0.2, sampler: 'k_euler_ancestral', noiseSchedule: 'karras', ucPreset: 3, qualityPreset: 'none' },
-    });
-    // Another program's image: values this app does not generate with are left out; nothing is invented.
-    expect(stylePresetFromReport(report({ positivePrompt: 'a castle', model: 'sdxl-base', steps: 80, cfgScale: 12, sampler: 'DPM++ 3M', noiseSchedule: 'beta', ucPreset: 9 }))).toEqual({ artists: [], prompt: '', negativePrompt: '', textNegativePrompt: '', params: {} });
-  });
-  it('creates the preset and adds the image as its first sample; a sample that cannot be added leaves the preset saved', async () => {
-    const calls: Array<Record<string, unknown>> = [];
-    const library = (failSample = false) => ({ assetLibrary: async (args: Record<string, unknown>) => { calls.push(args); if (args.action === 'create') return { item: { id: 'new', revision: 1 } }; if (failSample) throw new Error('unreadable'); return {}; } });
-    const draft = stylePresetFromReport(report({ stylePrompt: 'artist:alpha, watercolor', negativePrompt: 'text', steps: 28 }));
-    expect(await saveImageStylePreset(library(), { id: 'study-1', revision: 2 }, { name: ' Watercolor ', group: '', draft, withParams: true, referenceLabel: '参考原图' })).toEqual({ id: 'new', sampleError: undefined });
-    expect(calls).toEqual([
-      { action: 'create', kind: 'style_preset', patch: { name: 'Watercolor', group: '', prompt: 'watercolor', artists: [{ name: 'artist:alpha', weight: 1, enabled: true }], textNegativePrompt: 'text', params: { steps: 28 } } },
-      { action: 'mutate', command: 'add-preview', items: [{ kind: 'style_preset', id: 'new', expectedRevision: 1 }], image: { kind: 'study', id: 'study-1', revision: 2 }, label: '参考原图' },
-    ]);
-    calls.length = 0;
-    const partial = await saveImageStylePreset(library(true), { id: 'study-1', revision: 2 }, { name: 'W', group: 'G', draft, withParams: false, referenceLabel: 'Reference' });
-    expect(partial.id).toBe('new'); expect(partial.sampleError).toBeInstanceOf(Error);
-    expect(calls[0].patch).toEqual({ name: 'W', group: 'G', prompt: 'watercolor', artists: [{ name: 'artist:alpha', weight: 1, enabled: true }], textNegativePrompt: 'text' });
   });
 });

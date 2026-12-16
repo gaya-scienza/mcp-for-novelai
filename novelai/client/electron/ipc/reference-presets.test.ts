@@ -1,7 +1,9 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createHash } from "crypto";
+import sharp from "sharp";
 import { runCleanupsSync } from '../../src/test-support/temp-dirs';
 import {
   createReferencePresetGroup,
@@ -16,6 +18,12 @@ import { openLibraryRepository, type LibraryRepository } from "../library/reposi
 import { activateLibrary, deactivateLibrary } from "../library-runtime";
 
 const roots: string[] = [], repositories: LibraryRepository[] = [];
+/** Real images: the host measures every saved reference image. */
+let png: Buffer, jpeg: Buffer;
+beforeAll(async () => {
+  png = await sharp({ create: { width: 6, height: 4, channels: 3, background: "#7fa86b" } }).png().toBuffer();
+  jpeg = await sharp({ create: { width: 9, height: 13, channels: 3, background: "#c49a5a" } }).jpeg().toBuffer();
+});
 
 afterEach(() => runCleanupsSync([() => deactivateLibrary(), ...repositories.splice(0).map(repository => () => repository.close()), ...roots.splice(0).map((root) => () => fs.rmSync(root, { recursive: true, force: true }))]));
 
@@ -39,7 +47,7 @@ describe("reference preset persistence", () => {
   it("lists the saved groups as they are, empty or occupied", async () => {
     const root = temporaryRoot();
     for (const group of ["原神", "自定义"]) await createReferencePresetGroup(group, root);
-    await saveReferencePreset({ name: "占用", group: "鸣潮", kind: "precise", base64: Buffer.from("image").toString("base64") }, root);
+    await saveReferencePreset({ name: "占用", group: "鸣潮", kind: "precise", base64: png.toString("base64") }, root);
 
     const library = await listReferencePresets(root);
     expect([...library.groups].sort()).toEqual(["原神", "自定义", "鸣潮"].sort());
@@ -53,7 +61,7 @@ describe("reference preset persistence", () => {
       name: "安柏",
       group: "原神 · 游戏内角色图",
       kind: "precise",
-      base64: Buffer.from("image").toString("base64"),
+      base64: png.toString("base64"),
     }, root);
     expect((await listReferencePresets(root)).groups).toContain("原神");
     expect((await listReferencePresets(root)).groups.filter((group) => group === "原神 · 游戏内角色图")).toHaveLength(1);
@@ -65,7 +73,7 @@ describe("reference preset persistence", () => {
       {
         name: "默认氛围",
         kind: "vibe",
-        base64: Buffer.from("image").toString("base64"),
+        base64: png.toString("base64"),
         extension: "png",
       },
       root,
@@ -76,7 +84,7 @@ describe("reference preset persistence", () => {
 
   it("saves, reads, groups and deletes a local preset", async () => {
     const root = temporaryRoot();
-    const image = Buffer.from("local-image-bytes");
+    const image = jpeg;
     const saved = await saveReferencePreset(
       {
         name: "角色参考",
@@ -104,14 +112,18 @@ describe("reference preset persistence", () => {
       name: "角色参考",
       group: "常用",
       kind: "precise",
-      width: 832,
-      height: 1216,
+      width: 9,
+      height: 13,
+      mimeType: "image/jpeg",
+      sha256: createHash("sha256").update(jpeg).digest("hex"),
+      byteLength: jpeg.length,
       sourceId: "genshin/amber/default",
       sourceNames: { "zh-CN": "安柏", "ja-JP": "アンバー", "en-US": "Amber" },
       sourceGameId: "原神",
       sourceCategory: "游戏内角色图",
     });
     expect(saved.preset?.fileUrl).toMatch(/^nai-local:\/\/file\//);
+    expect(path.extname(saved.preset!.filePath)).toBe(".jpg");
 
     const read = await readReferencePreset(saved.preset!.id, root);
     expect(Buffer.from(read.base64!, "base64")).toEqual(image);
@@ -137,13 +149,23 @@ describe("reference preset persistence", () => {
     expect(fs.readdirSync(path.join(root, "reference-presets"))).toEqual([path.basename(saved.preset!.filePath)]);
   });
 
+  it("measures the bytes: the real type names the file, and data that is not an image is refused without writes", async () => {
+    const root = temporaryRoot();
+    const saved = await saveReferencePreset({ name: "伪装", kind: "precise", base64: `data:image/webp;base64,${jpeg.toString("base64")}`, extension: "webp", width: 1, height: 1, strength: 4.5, preciseType: "character&style_anyoutfit" }, root);
+    expect(saved.preset).toMatchObject({ mimeType: "image/jpeg", width: 9, height: 13, strength: 4.5, preciseType: "character&style_anyoutfit" });
+    expect(path.extname(saved.preset!.filePath)).toBe(".jpg");
+    expect(await saveReferencePreset({ name: "坏图", kind: "vibe", base64: Buffer.from("not an image").toString("base64") }, root)).toMatchObject({ ok: false, code: "reference_preset_image_invalid" });
+    expect((await listReferencePresets(root)).presets.map(preset => preset.name)).toEqual(["伪装"]);
+    expect(fs.readdirSync(path.join(root, "reference-presets"))).toHaveLength(1);
+  });
+
   it("keeps a preset whose image file is missing and says so when it is read", async () => {
     const root = temporaryRoot();
     const saved = await saveReferencePreset(
       {
         name: "氛围",
         kind: "vibe",
-        base64: Buffer.from("image").toString("base64"),
+        base64: png.toString("base64"),
         extension: "png",
         infoExtracted: 0.7,
         strength: 0.6,

@@ -64,16 +64,11 @@ async function harness() {
   activateLibraryTrash(trash);
   const { createAssetLibraryService } = await import('./asset-library-service');
   const service = createAssetLibraryService({ repository: repo, trash, toFileUrl: file => `fixture:${file}` });
-  const { createImageStudyService } = await import('./image-studies');
-  const { parseImageStudy } = await import('./image-study-parser');
-  const studies = createImageStudyService({ directory: path.join(library, 'studies'), repository: repo, parse: parseImageStudy });
-  closers.push(() => studies.dispose());
   const storage = await import('./ipc/storage');
   const { selectionOf: _selection, ...actions } = await import('../src/library/api');
   const api = {
     // The window's IPC (main.ts novelai:assets): deletedBy user, and the window's own actions (oss/lib-1103).
     assetLibrary: (args: Record<string, unknown>) => service.asset_library(args, { deletedBy: { kind: 'user' }, window: true }),
-    materialStudies: (args: Record<string, unknown>) => studies.material_studies(args as never),
     renameHistoryGroup: async (id: string, name: string) => storage.renameGroup(id, name),
     deleteHistoryGroup: async (id: string) => storage.removeGroup(id),
     exportHistoryGroup: (id: string) => storage.exportGroup(id),
@@ -87,7 +82,7 @@ async function harness() {
   /** The same service as an agent bridge call (deletedBy agent). */
   const agent = (args: Record<string, unknown>) => service.asset_library(args, { deletedBy: { kind: 'agent', client: { name: 'claude-code', version: '1' } } as never });
   const read = async (kind: string, id: string) => (await api.assetLibrary({ action: 'read', kind, id })).item;
-  return { repo, service, trash, studies, storage, api, agent, read, actions, image, tag, output };
+  return { repo, service, trash, storage, api, agent, read, actions, image, tag, output };
 }
 
 

@@ -1,5 +1,5 @@
 import type { UpstreamReasonFields } from '../types';
-import type { GenerateExtras, GenerateParams, HistoryItem, I2IParams, NAIInpaintModel, AugmentOptions, DirectorTool } from "../types";
+import type { GenerateExtras, GenerateParams, HistoryItem, I2IParams, InputSnapshot, NAIInpaintModel, AugmentOptions, DirectorTool } from "../types";
 
 export const GENERATION_MODES = ["t2i", "i2i", "inpaint", "enhance", "upscale", "director"] as const;
 export type GenerationMode = typeof GENERATION_MODES[number];
@@ -63,6 +63,8 @@ export interface GenerationSnapshot extends PostprocessRecipe {
    * base64, and the batch service puts the bytes back for the image it submits. Never reaches the generation service.
    */
   referenceImages?: Record<string, string>;
+  /** Authored/verified input snapshot captured before request cropping/resizing, persisted onto HistoryItem. */
+  inputSnapshot?: InputSnapshot;
 }
 export interface GenerationRequest {
   workspaceId: string; expectedRevision: number; requestKey: string; mode: GenerationMode;

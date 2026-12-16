@@ -21,8 +21,9 @@ const textOf = (html: string) => html.replace(/<!-- -->/g, '').replace(/<[^>]+>/
 describe('searching all categories (step 4c1)', () => {
   it('asks every category with the request its own view uses (one short page each)', () => {
     expect(searchAllRequest('history', ' cat ', 'exclude')).toEqual({ action: 'ui-list', kinds: ['history'], query: 'cat', archived: 'exclude', sortBy: 'createdAt', sortDirection: 'desc', limit: SEARCH_ALL_PER_GROUP });
-    expect(searchAllRequest('presets', 'cat', 'include')).toMatchObject({ kinds: ['style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'], sortBy: 'updatedAt', archived: 'include' });
-    expect(LIBRARY_CATEGORIES.map(category => searchAllRequest(category, 'x', 'exclude').kinds.length)).toEqual([1, 1, 1, 1, 1, 4, 1]);
+    expect(searchAllRequest('presets', 'cat', 'include')).toMatchObject({ kinds: ['style_preset', 'positive_preset', 'prompt_chunk'], sortBy: 'updatedAt', archived: 'include' });
+    expect(searchAllRequest('references', 'cat', 'exclude')).toMatchObject({ kinds: ['reference_preset'], sortBy: 'createdAt' });
+    expect(LIBRARY_CATEGORIES.map(category => searchAllRequest(category, 'x', 'exclude').kinds.length)).toEqual([1, 1, 1, 1, 1, 3, 1]);
   });
 
   it('groups the results by category with their whole counts; an empty category is left out; nothing found says so', async () => {

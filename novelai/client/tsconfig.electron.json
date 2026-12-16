@@ -29,7 +29,6 @@
     "src/anlas.ts",
     "src/error-message.ts",
     "electron/bootstrap.ts",
-    "electron/image-study-worker.ts",
     "electron/library/history-tag-index-worker.ts",
     "shared/runtime/*.cjs"
   ],

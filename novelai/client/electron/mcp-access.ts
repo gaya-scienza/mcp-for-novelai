@@ -25,7 +25,6 @@ export interface McpAccessFacts {
   /** <data root>/workspace: the project root the MCP server uses without NOVELAI_PROJECT_ROOT. */
   workspaceRoot: string;
   materialInbox: string;
-  studyInbox: string;
   /** The executable or bundle path changes from launch to launch (portable, AppImage, a translocated or mounted app). */
   temporaryLocation: boolean;
   /** The workspace bridge of this client is serving (an MCP server started now can reach it). Default false. */
@@ -123,8 +122,8 @@ export function buildMcpAccess(facts: McpAccessFacts): McpAccessInfo {
   return {
     platform: facts.platform, packaged: facts.packaged, executable: facts.executable, bundle: facts.bundle, bundleExists: facts.bundleExists,
     sourceEntry: facts.sourceEntry, dataRoot: facts.dataRoot, customDataRoot: facts.customDataRoot, dataDirEnv: DATA_DIR_ENV,
-    projectRootEnv: PROJECT_ROOT_ENV, workspaceRoot: facts.workspaceRoot, materialInbox: facts.materialInbox, studyInbox: facts.studyInbox,
-    inboxFolders: [PROJECT_FOLDERS.materialInbox, PROJECT_FOLDERS.studyInbox], temporaryLocation: facts.temporaryLocation,
+    projectRootEnv: PROJECT_ROOT_ENV, workspaceRoot: facts.workspaceRoot, materialInbox: facts.materialInbox,
+    inboxFolders: [PROJECT_FOLDERS.materialInbox], temporaryLocation: facts.temporaryLocation,
     bridgeReady: facts.bridgeReady === true, toolTimeoutSeconds: MCP_TOOL_TIMEOUT_SECONDS, startupTimeoutSeconds: MCP_STARTUP_TIMEOUT_SECONDS,
     claudeCommand, jsonConfig, sourceCommand, clients,
   };

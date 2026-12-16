@@ -24,9 +24,8 @@ const token = {raw:'1.2::watercolor::',value:'watercolor',weight:1.2,kind:'style
 const preview = {id:'preview-1',name:'sample',filePath:'/fixture/preview.webp',fileUrl:'file:///fixture/preview.webp',createdAt:now};
 const payloads = {
   tag:{...material,kind:'tag',tag:{text:'watercolor',source:'danbooru',category:'general',target:'style',evidence:{checkedAt:now,canonicalName:'watercolor',resolution:'canonical',tagStatus:'active',category:'general',postCount:123,deprecated:false,aliasStatus:'none',aliases:[{from:'watercolour',to:'watercolor'}],wiki:{status:'found',body:'A medium.',format:'dtext',truncated:false},sources:['fixture'],errors:[]}}},
-  combo:{...material,kind:'combo',components:[{text:'watercolor',source:'danbooru',category:'general',weight:1.2,target:'style',entryId:'material-1',entryRevision:1},{text:'blue sky',source:'english',weight:0.8,target:'base'}],links:[{studyId:'study-1',sourceSha256:'a'.repeat(64),field:'Comment.prompt',excerpt:'  original\ntext  ',batchId:'batch-1',itemIndex:1,feedback:'User observation'}]},
+  combo:{...material,kind:'combo',components:[{text:'watercolor',source:'danbooru',category:'general',weight:1.2,target:'style',entryId:'material-1',entryRevision:1},{text:'blue sky',source:'english',weight:0.8,target:'base'}],links:[{referencePresetId:'reference-1',sourceSha256:'a'.repeat(64),field:'Comment.prompt',excerpt:'  original\ntext  ',batchId:'batch-1',itemIndex:1,feedback:'User observation'}]},
   note:{...material,kind:'note'},
-  study:{schemaVersion:1,parserVersion:1,study:{id:'study-1',revision:1,name:'Study',sha256:'a'.repeat(64),mimeType:'image/png',width:832,height:1216,byteLength:100,sourceUrl:'https://example.com/art',sourceAuthor:'Fixture artist',createdAt:now,updatedAt:now,archived:false,metadataStatus:'generation',metadataKind:'novelai',sources:['png-text'],warnings:[],promptFieldCount:1,parameterFieldCount:1},notes:'Authored notes',originalName:'Original.png',previewSha256:'b'.repeat(64),previewByteLength:50,sections:{prompts:[{key:'Comment.prompt',label:'Prompt',value:'  a red mug\n  '}],parameters:[{key:'Comment.seed',label:'Seed',value:'42'}],raw:{'png-text':{Comment:'{"seed":42,"prompt":"a red mug"}'}}}},
   history,
   artist_favorite:{collection:'artist-string-draw',id:'recipe-1',artists:[{name:'fixture_artist',weight:1.1}],auxiliary:[token],mutations:[{...token,category:'medium'}],franchiseStyles:[{...token,category:'franchise'}],basePrompt:'a red mug',prompt:'watercolor, a red mug',move:'weight',pairId:'pair-1',variant:'mutated',sequence:2,status:'done',image:history,liked:true,saving:false,generationModel:params.model,generationSeed:42},
   style_preset:{id:'style-1',name:'Watercolor',prompt:'  watercolor,\nsoft light  ',group:'paint',createdAt:now,previewImages:[preview,{...preview,id:'preview-2',label:'two characters'}],artists:[{name:'artist:fixture_artist',weight:1.2,enabled:true},{name:'artist:other',weight:-1.5,enabled:false}],negativePrompt:'3d, photo',textNegativePrompt:'text, speech bubble',characterStylePrompt:'thick outlines',textStylePrompt:'no text',params:{model:params.model,sampler:params.sampler,noiseSchedule:'karras',steps:28,cfgScale:5,cfgRescale:0,ucPreset:0,qualityPreset:'standard'},notes:'One character: Base only.'},
@@ -41,7 +40,7 @@ test('all material kinds preserve complete typed payloads and exact authored dat
     const before = structuredClone(payload);
     assert.equal(validateContract(payload, contractSchemas.libraryPayloads[kind]), payload);
     assert.deepEqual(payload, before, kind);
-    const item = {schemaVersion:1,kind,id:`fixture:${payload.id ?? 'study-1'}`,revision:1,name:'Fixture',archived:false,createdAt:now,updatedAt:now,source:{namespace:'fixture',legacyId:'old-id'},payload};
+    const item = {schemaVersion:1,kind,id:`fixture:${payload.id}`,revision:1,name:'Fixture',archived:false,createdAt:now,updatedAt:now,source:{namespace:'fixture',legacyId:'old-id'},payload};
     validateContract(item, contractSchemas.libraryItem);
     assert.deepEqual(JSON.parse(JSON.stringify(item)).payload, before, kind);
   }
@@ -55,7 +54,6 @@ test('nested payload errors are rejected without coercion, defaults or deletion'
     ['history', value => {value.params.metadataReplay.parameters.uncond_scale = Infinity;}],
     ['history', value => {value.params.promptAssemblyVersion = 2;}],
     ['artist_favorite', value => {value.artists[0].weight = '1.1';}],
-    ['study', value => {value.sections.prompts[0].value = 42;}],
     ['reference_preset', value => {value.sourceNames['zh-CN'] = 2;}],
     ['combo', value => {value.components[1].weight = NaN;}],
     // A style preset's structured fields (issue #1): each one is typed, none is coerced.
@@ -152,7 +150,7 @@ import type { LibraryKind, LibraryItem, HistoryPayload, GenerateParams, ArtistFa
 import type * as Legacy from '../types';
 import type { MaterialEntry as LegacyMaterialEntry } from '../workspace/material-library-types';
 type Same<A,B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-export const kinds: LibraryKind[] = ['tag','combo','note','study','history','artist_favorite','style_preset','positive_preset','prompt_chunk','reference_preset'];
+export const kinds: LibraryKind[] = ['tag','combo','note','history','artist_favorite','style_preset','positive_preset','prompt_chunk','reference_preset'];
 export const params: Same<GenerateParams,Legacy.GenerateParams> = true;
 export const history: Same<HistoryPayload,Legacy.HistoryItem> = true;
 export const style: Same<StylePresetPayload,Legacy.StylePromptPreset> = true;

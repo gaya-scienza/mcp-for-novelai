@@ -79,12 +79,15 @@ To prepare, generate, wait and save one original, use `nai generate -f draft.jso
 For four draws in a ZIP, use `nai generate -f draft.json --count 4 -o picks.zip`.
 A [default style preset](docs/cli.md#styles-and-generation) lets a draft contain just the scene, characters and size.
 Each call starts a new run unless you pass `--key`. `nai generate resume <key>` continues to the original destination.
+A draft or the command line can name its source and precise references as local files, saved reference images or
+history images: `nai generate --scene "rain" --source ./crop.png --ref "MK III" -o result.png`.
 
 A few more:
 
 ```sh
 nai tags "looking at viewer"        # Danbooru facts: canonical name, post count, wiki
-nai study import ref.png            # import an image with the settings it carries
+nai ref add armor.png --name "MK III" --type outfit   # keep an image as a reusable reference
+nai asset recipe 2ce58f34-… --replay -o replay.json   # remake an image with the exact inputs it was made from
 nai workspace read                  # what is on the canvas now; images saved as files
 nai call asset_library @args.json   # any action of any tool, with JSON arguments
 nai skill                           # the agent guide for the installed version
@@ -94,9 +97,8 @@ nai skill                           # the agent guide for the installed version
 
 | MCP tool | `nai` | What it does |
 | --- | --- | --- |
-| `asset_library` | `nai asset …`, `nai style …` | Search, read, view, organise, delete and restore everything in the library; write style presets; censor an image |
+| `asset_library` | `nai asset …`, `nai style …`, `nai ref …` | Search, read, view, organise, delete and restore everything in the library; save reference images; write style presets; censor an image |
 | `material_library` | `nai material …` | Prompt materials: tags, combos and notes; tag search; tag covers |
-| `material_studies` | `nai study …` | Import images with their generation metadata and read them |
 | `tag_details` | `nai tags` | Danbooru facts about tags: canonical name, aliases, post count, wiki, co-occurring tags |
 | `prepare_recipe` | `nai prepare` | Freeze one recipe (Txt2Img, Img2Img, Inpaint, Enhance, Upscale, Director) and read back the exact effective input |
 | `enqueue_recipes` | `nai enqueue`, `nai generate` | **Generate:** put frozen recipes into the queue (paid, no further confirmation) |
@@ -111,15 +113,16 @@ Details: [MCP tools reference](docs/mcp-tools.md) and [The `nai` command line](d
 
 What an agent can do with them:
 
-- **Start from what the library holds**: read back the settings a history image was made with, use an imported image
-  as a source, and apply a style preset by its id instead of copying its text.
+- **Start from what the library holds**: read back the settings and the input images a history image was made with,
+  use a saved reference image, a history image or a local file as a source or precise reference, and apply a style
+  preset by its id instead of copying its text.
 - **Prepare before anything is paid**: `prepare_recipe` freezes a recipe, written out in the call or captured from the
   live canvas, and reads back what will actually be sent. A value NovelAI would not take as written (a size off the
   64-pixel grid, too many steps) is corrected with a warning instead of refused.
 - **Generate and follow the batch**: `enqueue_recipes` queues frozen recipes under a `requestKey`, so a retried call
   never queues twice.
 - **Use what the canvas has**: V5 Full at High or Medium effort, Enhance Max✨, and precise references (character,
-  style, outfit) taken from library images.
+  style, outfit) taken from reference images, history images or local files.
 - **Tidy up afterwards**: save a run into its own project, file images into collections, keep tags, combos and notes
   as materials, write style presets with their sample images, and censor an image into a metadata-free JPG.
 
@@ -129,7 +132,7 @@ What an agent can do with them:
 
 ![The library: history images by day, with one image open in the detail drawer showing its prompt, its settings and the agent that made it](docs/images/library.png)
 
-The home page. History images by day, imported images and prompt materials, with search, filters (mode, model, date,
+The home page. History images by day, reference images and prompt materials, with search, filters (mode, model, date,
 source, archived), collections, projects, version history and multi-select. An image's drawer shows the prompt and
 settings it was made with and who made it, and sends any of it back to the canvas. Deleted items go to **Recently
 deleted** for 30 days.
@@ -140,7 +143,7 @@ deleted** for 30 days.
 
 A style is more than a prompt. A preset keeps its artists (each with a weight and an on/off switch), the negative text
 that belongs to the style, recommended sampling settings, notes and up to six labelled sample images. Choosing one on
-the canvas applies it, an agent applies it by id, and an imported image that carries settings can be saved as a preset.
+the canvas applies it, and an agent applies it by id.
 
 ### Canvas
 
@@ -169,15 +172,15 @@ Paint over part of an image to cover it with a mosaic, a blur, black or white, a
 all: no prompt, no settings, no EXIF, none of NovelAI's hidden data. One image or up to 100 at a time; the originals in
 the library are only read. An agent does the same with `asset_library` `censor` (`nai asset censor`).
 
-### Tags and imported images
+### Tags and reference images
 
-| Danbooru tags and the combo tray | The settings an imported image carries |
-| --- | --- |
-| ![Tags as materials with covers, a tag's Danbooru facts, and the combo tray](docs/images/tags.png) | ![The generation settings read from an imported image](docs/images/import-settings.png) |
+![Tags as materials with covers, a tag's Danbooru facts, and the combo tray](docs/images/tags.png)
 
 A tag's canonical name, aliases, post count, wiki and the tags it appears with; tag search from an English prefix (or a
 Chinese word, with the optional dictionary). Tags you keep become materials with a cover image. PNG, JPEG and WebP
-files come in with the generation settings they carry, and can be the source of an Img2Img, Inpaint or Post image.
+images you want to reuse become **reference images**, sorted into groups with their reference type and strength: a
+precise reference or the source of an Img2Img, Inpaint or Post image, from the canvas or from an agent. A new history
+image also keeps the source, mask and references it was made from.
 
 ### Also
 
@@ -294,7 +297,7 @@ to open the app (it still waits for an app that is already starting). A server y
 never starts the app. On macOS the app starts through LaunchServices in the background; on Windows outside the agent's
 process tree (WMI), so closing the agent's terminal does not close it; on Linux as a detached process.
 
-![Settings › MCP access: recent connections, the command for the agent you pick, and the ten tools](docs/images/settings-mcp.png)
+![Settings › MCP access: recent connections, the command for the agent you pick, and the tools](docs/images/settings-mcp.png)
 
 <details>
 <summary><b>The configuration for each client</b> (Claude Code, Cursor, Codex, Pi, DeepSeek Harness, others)</summary>

@@ -10,6 +10,7 @@ import { MANUAL_BATCH_LIMITS } from './batch-service';
 import { QUEUE_WORKSPACE } from './queue-recipe-service';
 import { processableImage } from './ipc/image-codec';
 import { hostError } from './host-error';
+import { captureManualInputSnapshot, parseInputOriginHints, type InputCaptureStore, type InputOriginHints } from './input-snapshot';
 
 /**
  * Manual generation in the shared queue (step 4a, user decision 2). A Generate click of this window freezes what the
@@ -27,7 +28,7 @@ export type ManualEnqueueResult = ManualEnqueueReply;
 /** The image of a click (i2i, inpaint, upscale, Director): its bytes as the request uses them, read when the click
  * is made, before the balance refresh and the quote, so a source changed meanwhile (by the user or an agent) does not
  * replace it. */
-export interface ManualSource { bytes: Buffer; mimeType: string; name: string }
+export interface ManualSource { bytes: Buffer; mimeType: string; name: string; /** The file's own bytes when they differ (a WebP decoded to PNG): the input record keeps these. */ original?: Buffer }
 /** A source file a click may freeze: at most 128 MiB (the window's manual generation read any size; the queue limit of
  * 20 MiB for agent recipes does not apply), and at most 64 megapixels (generation-service). */
 export const MANUAL_SOURCE_MAX_BYTES = 128 * 1024 * 1024;
@@ -48,7 +49,7 @@ export async function readManualSourceFile(filePath: unknown): Promise<ManualSou
   const mimeType = sniff(original), name = path.basename(filePath);
   if (!mimeType) throw hostError('invalid_image', 'Only PNG, JPEG, WebP and GIF images can be used.', 'manual.source_type');
   if (mimeType !== 'image/webp') return { bytes: original, mimeType, name };
-  try { return { bytes: await processableImage(original), mimeType: 'image/png', name }; }
+  try { return { bytes: await processableImage(original), mimeType: 'image/png', name, original }; }
   catch { throw hostError('invalid_image', 'The WebP image could not be decoded (at most 32 MB and 64 megapixels).', 'manual.source_webp'); }
 }
 
@@ -86,6 +87,9 @@ export interface ManualGenerationDependencies {
   };
   /** The images captured at their clicks (sourceId of the request). */
   sources: Pick<ManualSourceStore, 'take'>;
+  /** The input store (input-snapshot): every click records what it was made from (inputSnapshot), written before its
+   * batch is queued. Without it (tests of the queue alone) no record is made. */
+  inputs?: InputCaptureStore;
   /** Tests: the random seed of an image whose seed mode is random. */
   randomSeed?: () => number;
 }
@@ -97,7 +101,7 @@ const REQUEST_KEY = /^manual-[A-Za-z0-9-]{8,100}$/;
 const seeded = (mode: ManualMode) => mode !== 'upscale' && mode !== 'director';
 
 /** The checked request of one click. */
-export function parseManualRequest(raw: unknown): ManualGenerationRequest {
+export function parseManualRequest(raw: unknown): ManualGenerationRequest & { inputOrigins?: InputOriginHints } {
   const value = object(raw, 'The manual generation request');
   if (typeof value.requestKey !== 'string' || !REQUEST_KEY.test(value.requestKey)) fail('invalid_arguments', 'A manual generation needs its own requestKey (manual-…).', 'manual.request_key');
   if (!MANUAL_MODES.includes(value.mode)) fail('invalid_arguments', 'Unknown manual generation mode.', 'manual.mode');
@@ -106,7 +110,8 @@ export function parseManualRequest(raw: unknown): ManualGenerationRequest {
   if (typeof value.intervalSeconds !== 'number' || !Number.isFinite(value.intervalSeconds) || value.intervalSeconds < 0 || value.intervalSeconds > MANUAL_BATCH_LIMITS.intervalSeconds) fail('invalid_arguments', `The pause between images is 0–${MANUAL_BATCH_LIMITS.intervalSeconds} seconds.`, 'manual.interval', { max: MANUAL_BATCH_LIMITS.intervalSeconds });
   const params = object(value.params, 'params') as GenerateParams, extras = object(value.extras, 'extras') as GenerateExtras;
   if (!Array.isArray(extras.charCaptions) || !Array.isArray(extras.vibeImages)) fail('invalid_arguments', 'extras need charCaptions and vibeImages.', 'manual.extras');
-  const request: ManualGenerationRequest = { requestKey: value.requestKey, mode, count: value.count, intervalSeconds: value.intervalSeconds, params, extras };
+  const inputOrigins = parseInputOriginHints(value.inputOrigins);
+  const request: ManualGenerationRequest & { inputOrigins?: InputOriginHints } = { requestKey: value.requestKey, mode, count: value.count, intervalSeconds: value.intervalSeconds, params, extras, ...(inputOrigins ? { inputOrigins } : {}) };
   // Image modes name the source captured at the click (novelai:manual:capture-source).
   if (mode !== 't2i') {
     if (value.sourceId === undefined) fail('source_missing', 'Load an image first.');
@@ -162,9 +167,15 @@ export function createManualGeneration(deps: ManualGenerationDependencies) {
       const prepare = (request.mode === 't2i' || request.mode === 'i2i') && !request.params.preservePromptText
         ? (item: GenerationSnapshot) => ({ ...item, params: { ...item.params, positivePrompt: expandWildcards(item.params.positivePrompt), negativePrompt: expandWildcards(item.params.negativePrompt) } })
         : undefined;
-      const batch = await deps.batch.enqueueManual({ workspaceId: QUEUE_WORKSPACE, expectedRevision: 0, requestKey: request.requestKey, execution: 'queued', mode: request.mode,
-        count: request.count, intervalSeconds: request.intervalSeconds, seeds: manualSeeds(request, deps.randomSeed), snapshot }, { ...(prepare ? { prepare } : {}), ...(source ? { source: { bytes: source.bytes, mimeType: source.mimeType } } : {}) });
-      return { batch, ahead: deps.batch.itemsAhead(batch.batchId) };
+      // What the click is made from, recorded before it is queued (a failure refuses the click: nothing is sent).
+      // Its blobs stay pinned until the batch holds them (batch-service inputRoots).
+      const captured = deps.inputs ? await captureManualInputSnapshot({ mode: request.mode, snapshot, source: source ? source.original ?? source.bytes : null, origins: request.inputOrigins, store: deps.inputs }) : null;
+      if (captured) snapshot.inputSnapshot = captured.inputSnapshot;
+      try {
+        const batch = await deps.batch.enqueueManual({ workspaceId: QUEUE_WORKSPACE, expectedRevision: 0, requestKey: request.requestKey, execution: 'queued', mode: request.mode,
+          count: request.count, intervalSeconds: request.intervalSeconds, seeds: manualSeeds(request, deps.randomSeed), snapshot }, { ...(prepare ? { prepare } : {}), ...(source ? { source: { bytes: source.bytes, mimeType: source.mimeType } } : {}) });
+        return { batch, ahead: deps.batch.itemsAhead(batch.batchId) };
+      } finally { captured?.release(); }
     },
     /** The batch of this click, or null: nothing was queued under this requestKey in this run of the app. */
     lookup(raw: unknown): ManualEnqueueResult | { batch: null; ahead: number } {

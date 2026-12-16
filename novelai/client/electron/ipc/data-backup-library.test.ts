@@ -9,6 +9,10 @@ import { activateLibrary, deactivateLibrary } from '../library-runtime';
 import {DEFAULT_PARAMS} from '../../src/types';
 import { hostMessageText } from '../../src/host-errors/compose';
 import { loadArtistFavoriteLibrary, saveArtistFavoriteCollection } from './artist-favorites';
+import { createHash } from 'node:crypto';
+import sharp from 'sharp';
+import { readInput, writeInput } from '../input-media-store';
+import { convertStudyPayload } from '../library/migrate-v8';
 
 const mock = vi.hoisted(()=>({userData:'/private/tmp/unset-backup-test',state:{} as any,showSaveDialog:vi.fn(),showOpenDialog:vi.fn()}));
 vi.mock('electron',()=>({
@@ -519,5 +523,115 @@ describe('backup format name', () => {
     await rewrite(exported.path!, (_zip, manifest) => { manifest.format = 'some-other-backup'; });
     mock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [exported.path!] });
     expect(await inspectDataBackup()).toMatchObject({ ok: false, code: 'backup_read_failed', details: { detail: { reason: 'backup.format_unsupported' } }, message: expect.stringContaining('The backup format or version is not supported') });
+  });
+});
+
+describe('recipe inputs and reference images in backups (library v9)', () => {
+  const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  const blob = (libraryDirectory: string, fact: { sha256: string }, extension: string) => path.join(libraryDirectory, 'input-blobs', 'sha256', fact.sha256.slice(0, 2), `${fact.sha256}.${extension}`);
+  /** A history record (two revisions) whose inputSnapshot names a source and a reference held in the input store. */
+  async function withInputs() {
+    const context = await source();
+    const png = await sharp({ create: { width: 6, height: 4, channels: 3, background: '#c33' } }).png().toBuffer();
+    const webp = await sharp({ create: { width: 3, height: 5, channels: 3, background: '#33c' } }).webp().toBuffer();
+    const sourceFact = { sha256: sha(png), mimeType: 'image/png' as const, byteLength: png.length, width: 6, height: 4 };
+    const referenceFact = { sha256: sha(webp), mimeType: 'image/webp' as const, byteLength: webp.length, width: 3, height: 5 };
+    writeInput(sourceFact, png); writeInput(referenceFact, webp);
+    const inputSnapshot = { version: 1, mode: 'i2i', source: { ...sourceFact, origin: { kind: 'canvas' } }, references: [{ ...referenceFact, origin: { kind: 'reference_preset', id: 'rp-1', revision: 1, name: 'Veil-67', group: 'Veil' }, kind: 'vibe', strength: 0.6, infoExtracted: 1 }], settings: { mode: 'i2i', strength: 0.7, extraNoiseSeed: 9 } };
+    context.repository.put('history', 'history-1', { ...context.repository.get('history', 'history-1')!.payload, inputSnapshot });
+    return { ...context, png, webp, sourceFact, referenceFact, inputSnapshot };
+  }
+  it('a full backup carries the recipe inputs of history records and restores them into the target input store', async () => {
+    const origin = await withInputs();
+    const exported = await exportDataBackup({ destination: 'internal', categories: [...categories] });
+    expect(exported).toMatchObject({ ok: true, complete: true });
+    const zip = await JSZip.loadAsync(await fs.readFile(exported.path!));
+    expect(JSON.parse(await zip.file('library/manifest.json')!.async('string')).inputs.map((input: any) => [input.sha256, input.stored])).toEqual([[origin.sourceFact.sha256, true], [origin.referenceFact.sha256, true]]);
+    for (const fact of [origin.sourceFact, origin.referenceFact]) {
+      expect(Object.keys(zip.files).filter(name => name.includes(fact.sha256))).toEqual([`library/blobs/${fact.sha256}`]);
+    }
+    const destination = await fixture();
+    const restored = await importDataBackup({ path: exported.path!, categories: [...categories], confirmConfigurationOverwrite: false });
+    expect(restored).toMatchObject({ ok: true, complete: true });
+    expect(destination.repository.get('history', 'history-1')!.payload.inputSnapshot).toEqual(origin.inputSnapshot);
+    expect(readInput(origin.sourceFact)).toEqual(origin.png); expect(readInput(origin.referenceFact)).toEqual(origin.webp);
+    expect(await fs.readFile(blob(destination.libraryDirectory, origin.referenceFact, 'webp'))).toEqual(origin.webp);
+  });
+  it('a per-category image history carrier keeps inputSnapshot, carries its inputs once and restores them', async () => {
+    const origin = await withInputs();
+    const exported = await exportDataBackup({ destination: 'internal', categories: ['imageHistory'] });
+    expect(exported).toMatchObject({ ok: true, complete: true });
+    const zip = await JSZip.loadAsync(await fs.readFile(exported.path!)), carrier = JSON.parse(await zip.file('data/image-history.json')!.async('string'));
+    expect(carrier.items[0].inputSnapshot).toEqual(origin.inputSnapshot);
+    expect(carrier.items[0].inputAssets).toEqual([
+      { asset: `assets/${origin.sourceFact.sha256}.png`, sha256: origin.sourceFact.sha256, bytes: origin.png.length, originalName: `input-${origin.sourceFact.sha256.slice(0, 16)}.png` },
+      { asset: `assets/${origin.referenceFact.sha256}.webp`, sha256: origin.referenceFact.sha256, bytes: origin.webp.length, originalName: `input-${origin.referenceFact.sha256.slice(0, 16)}.webp` },
+    ]);
+    expect(JSON.stringify(carrier)).not.toContain(path.join(origin.libraryDirectory, 'input-blobs'));
+    const destination = await fixture();
+    const restored = await importDataBackup({ path: exported.path!, categories: ['imageHistory'], confirmConfigurationOverwrite: false });
+    expect(restored.ok, restored.message).toBe(true);
+    const [item] = destination.repository.all('history');
+    expect(item.payload.inputSnapshot).toEqual(origin.inputSnapshot); expect(item.payload).not.toHaveProperty('inputAssets');
+    expect(await fs.readFile(blob(destination.libraryDirectory, origin.sourceFact, 'png'))).toEqual(origin.png);
+    expect(readInput(origin.referenceFact)).toEqual(origin.webp);
+  });
+  it('an input missing at export degrades the archive, and one removed from a carrier is found again on inspection', async () => {
+    const origin = await withInputs();
+    await fs.unlink(blob(origin.libraryDirectory, origin.referenceFact, 'webp'));
+    const partial = await exportDataBackup({ destination: 'internal', categories: ['imageHistory'] });
+    expect(partial).toMatchObject({ ok: true, complete: false, degraded: true });
+    expect(partial.integrityReasons).toEqual([expect.objectContaining({ code: 'portable-assets-missing:imageHistory', params: { category: 'imageHistory', count: 1 } })]);
+    const unified = await exportDataBackup({ destination: 'internal', categories: [...categories] });
+    expect(unified).toMatchObject({ ok: true, complete: false });
+    expect(unified.integrityReasons?.map(reason => reason.code)).toContain('library-assets-missing');
+    // A forged carrier without its input assets and a forged complete verdict: inspection still finds both missing.
+    writeInput(origin.referenceFact, origin.webp);
+    const complete = await exportDataBackup({ destination: 'internal', categories: ['imageHistory'] });
+    const zip = await JSZip.loadAsync(await fs.readFile(complete.path!)), carrier = JSON.parse(await zip.file('data/image-history.json')!.async('string'));
+    delete carrier.items[0].inputAssets; zip.file('data/image-history.json', JSON.stringify(carrier));
+    await fs.writeFile(complete.path!, await zip.generateAsync({ type: 'nodebuffer' }));
+    mock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [complete.path!] });
+    const inspected = await inspectDataBackup();
+    expect(inspected).toMatchObject({ ok: true, complete: false, degraded: true });
+    expect(inspected.integrityReasons).toEqual([expect.objectContaining({ code: 'portable-assets-missing:imageHistory', params: { category: 'imageHistory', count: 2 } })]);
+  });
+  it('a per-category import refuses a damaged inputSnapshot before writing any image, input or row', async () => {
+    await withInputs();
+    const exported = await exportDataBackup({ destination: 'internal', categories: ['imageHistory'] });
+    const zip = await JSZip.loadAsync(await fs.readFile(exported.path!)), carrier = JSON.parse(await zip.file('data/image-history.json')!.async('string'));
+    carrier.items[0].inputSnapshot.settings = { mode: 'i2i', strength: 7 }; zip.file('data/image-history.json', JSON.stringify(carrier));
+    await fs.writeFile(exported.path!, await zip.generateAsync({ type: 'nodebuffer' }));
+    const destination = await fixture();
+    const restored = await importDataBackup({ path: exported.path!, categories: ['imageHistory'], confirmConfigurationOverwrite: false });
+    expect(restored).toMatchObject({ ok: false, details: { detail: { code: 'backup_invalid_record', reason: 'backup.invalid_record.history' } } });
+    expect(restored.message).toMatch(/inputSnapshot/);
+    expect(destination.repository.all()).toEqual([]);
+    expect(await fs.readdir(mock.state.settings.outputDir)).toEqual([]);
+    await expect(fs.access(path.join(destination.libraryDirectory, 'input-blobs'))).rejects.toThrow();
+  });
+  it('a reference image migrated from a study keeps its folder in a full backup and its authored text in a per-category one', async () => {
+    const origin = await fixture(), id = '00000000-0000-4000-8000-0000000000aa';
+    const original = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#888' } }).png().toBuffer(), preview = await sharp(original).webp().toBuffer();
+    const folder = path.join(origin.libraryDirectory, 'studies', id); await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, 'original.png'), original); await fs.writeFile(path.join(folder, 'preview.webp'), preview);
+    const study = { schemaVersion: 1, parserVersion: 1, study: { id, revision: 1, name: 'AH-32.png', sha256: sha(original), mimeType: 'image/png', width: 8, height: 8, byteLength: original.length, sourceUrl: 'https://example.com/ah', sourceAuthor: 'Fixture', createdAt: now, updatedAt: now, archived: false, metadataStatus: 'missing', metadataKind: 'unknown', sources: [], warnings: [], promptFieldCount: 0, parameterFieldCount: 0 }, notes: 'Keep the coat', originalName: 'AH-32.png', previewSha256: sha(preview), previewByteLength: preview.length };
+    origin.repository.put('reference_preset', id, convertStudyPayload(study, id, origin.libraryDirectory), { name: 'AH-32.png' });
+    const full = await exportDataBackup({ destination: 'internal', categories: [...categories] });
+    expect(full).toMatchObject({ ok: true, complete: true });
+    // Backup names have millisecond stamps: keep this one apart from the next export.
+    const fullPath = `${full.path!}.full.naisbackup`; await fs.rename(full.path!, fullPath);
+    const perCategory = await exportDataBackup({ destination: 'internal', categories: ['referencePresets'] });
+    const carrier = JSON.parse(await (await JSZip.loadAsync(await fs.readFile(perCategory.path!))).file('data/reference-presets.json')!.async('string'));
+    expect(carrier.presets[0]).not.toHaveProperty('previewImages'); expect(JSON.stringify(carrier)).not.toContain(origin.libraryDirectory);
+    const unified = await fixture();
+    const fullRestore = await importDataBackup({ path: fullPath, categories: [...categories], confirmConfigurationOverwrite: false }); expect(fullRestore, JSON.stringify(fullRestore)).toMatchObject({ ok: true, complete: true });
+    expect(unified.repository.get('reference_preset', id)!.payload).toMatchObject({ group: 'AH', notes: 'Keep the coat', filePath: path.join(unified.libraryDirectory, 'studies', id, 'original.png') });
+    expect(await fs.readFile(path.join(unified.libraryDirectory, 'studies', id, 'preview.webp'))).toEqual(preview);
+    const portable = await fixture();
+    expect(await importDataBackup({ path: perCategory.path!, categories: ['referencePresets'], confirmConfigurationOverwrite: false })).toMatchObject({ ok: true });
+    const [restored] = portable.repository.all('reference_preset');
+    expect(restored.payload).toMatchObject({ name: 'AH-32.png', group: 'AH', notes: 'Keep the coat', sourceUrl: 'https://example.com/ah', sourceAuthor: 'Fixture', originalName: 'AH-32.png', sha256: sha(original), mimeType: 'image/png' });
+    expect(await fs.readFile(restored.payload.filePath)).toEqual(original);
   });
 });

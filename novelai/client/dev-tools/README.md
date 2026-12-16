@@ -189,7 +189,7 @@ Control routes for scripts in other processes: `/__fake/health|requests|faults|r
 ## seed-library — sample library in a new, empty data root
 
 ```sh
-node dev-tools/seed-library.mjs --data ../../.tmp/lib10k --history 10000 [--trash 30] [--tags 40] [--imports 12] [--image-scale 8] [--quiet]
+node dev-tools/seed-library.mjs --data ../../.tmp/lib10k --history 10000 [--trash 30] [--tags 40] [--reference-presets 24] [--image-scale 8] [--quiet]
 node dev-tools/seed-library.mjs --data ../../.tmp/sizes --history 5 --sizes 832x1216,1216x832,1024x1024,1664x2432,64x64 --preset-images 1664x2432,1216x832,64x64 --image-scale 1 --marks
 ```
 
@@ -200,7 +200,11 @@ Built with the client's compiled repository (`dist-electron/electron/library/rep
 data root: history images over `--days` (120) with all six modes, six models, six projects (history groups, named
 through `putCollection` before items join them), ~5 % archived, ~30 % agent-sourced (generationOrigin/queueOrigin),
 some with two continuous revisions and custom tags; tags (most with covers), combos, notes, style/positive presets,
-prompt chunks, reference presets, artist favourites, user collections and imported images (studies with previews);
+prompt chunks, reference images (`reference_preset`, library v9) in named groups (`Veil`, `AH`, `anchor`, `Outfits`,
+`Styles`, `Moods`, `导入迁移` and ungrouped) with both reference kinds, every precise type, PNG/WebP/JPEG originals in
+`<data>/reference-presets` and their measured facts, artist favourites and user collections. Image-to-image history
+records carry an `inputSnapshot` whose inputs are in the content-addressed input store
+(`<data>/library/input-blobs/sha256/`), some taken from a reference image (origin `reference_preset`);
 optional Recently Deleted entries through the client's own trash module. Every record passes
 `validateLibraryPayload` (history also `validateGeneratedHistoryPayload`), and `integrityCheck()` must be `ok`.
 Image files are `1/--image-scale` placeholders of the recorded size. 10 000 images take about 9 s (see the report).

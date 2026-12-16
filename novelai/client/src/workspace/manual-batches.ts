@@ -1,6 +1,7 @@
 import type { AugmentOptions, DirectorTool, GenerateExtras, GenerateParams, HistoryItem, I2IParams, NAIInpaintModel } from "../types";
 import { isBatchTerminal, type BatchJob } from "./batch-types";
 import type { GenerationStatus } from "./generation-types";
+import type { InputOrigins } from "./input-origins";
 
 /**
  * Manual generation in the shared queue (step 4a). The window sends one request per Generate click
@@ -22,6 +23,8 @@ export interface ManualGenerationRequest {
   director?: { tool: DirectorTool; options: AugmentOptions };
   /** Image modes: the source captured at the click (novelai:manual:capture-source). */
   sourceId?: string;
+  /** Where the source and the references came from (input-origins.ts); recorded in the image's inputSnapshot, never sent to NovelAI. */
+  inputOrigins?: InputOrigins;
 }
 export interface ManualEnqueueReply { batch: BatchJob; ahead: number }
 export interface ManualItemEvent {

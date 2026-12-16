@@ -4,9 +4,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import JSZip from 'jszip';
 import sharp from 'sharp';
+import { probeInput } from '../input-image';
 import type { ReferencePreset, ReferenceImportEntry, ReferenceImportPreview, ReferenceImportCommitRequest, ReferenceImportCommitResult } from '../../src/types';
 import type { LibraryRepository } from '../library/repository';
 import type { LibrarySource } from '../library/types';
+import { MAX_PRECISE_REFERENCE_STRENGTH } from '../../src/types';
 import { validateLibraryPayload, validateLibraryRequest } from '../library/validation';
 import { beginLibraryFileOperation } from '../library-file-operations';
 import { hostError, type HostErrorParams } from '../host-error';
@@ -31,7 +33,15 @@ const entryText = (reason: string, message: string, params?: HostErrorParams): H
 export const REFERENCE_PRESET_FORMAT = 'mcp-for-novelai-reference-presets';
 
 const MAX_IMAGE = 50 * 1024 * 1024, MAX_ARCHIVE = 128 * 1024 * 1024, MAX_PRESETS = 5000;
-const semanticKeys = ['name', 'kind', 'infoExtracted', 'strength', 'preciseType', 'fidelity', 'informationExtracted', 'width', 'height', 'sourceId', 'sourceNames', 'sourceGameNames', 'sourceGameId', 'sourceCategory'] as const;
+/** What a preset means besides its image: the fingerprint. Dimensions follow from the image bytes, so they are not part of it. */
+const semanticKeys = ['name', 'kind', 'infoExtracted', 'strength', 'preciseType', 'fidelity', 'informationExtracted', 'sourceId', 'sourceNames', 'sourceGameNames', 'sourceGameId', 'sourceCategory'] as const;
+/** Parameters the preview shows: the semantic keys and the measured size. */
+const parameterKeys = [...semanticKeys, 'width', 'height'] as const;
+/** Authored values a package carries over unchanged (validated, never coerced). Image facts are measured instead. */
+const authoredKeys = [...semanticKeys, 'group', 'notes', 'sourceUrl', 'sourceAuthor', 'originalName'] as const;
+const imageFactKeys = ['sha256', 'mimeType', 'byteLength', 'width', 'height'] as const;
+const PRESET_MIME_EXTENSION: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
+const TEXT_LIMITS = { notes: 100_000, sourceUrl: 4000, sourceAuthor: 500, originalName: 255 } as const;
 const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 const errorFields = (error: unknown): HostDetail => hostDetail(error, 'reference_import_failed', 'The import did not complete.');
 function stable(value: any): any {
@@ -82,22 +92,30 @@ export class ReferenceImportService {
         const image = zip.file(asset); if (!image) throw invalidEntry('image_missing', 'The package is missing the reference image.');
         const bytes = await boundedZipBytes(image, Math.min(MAX_IMAGE, MAX_ARCHIVE - total)); total += bytes.length;
         if (!bytes.length) throw invalidEntry('image_empty', 'The reference image is empty.');
-        const metadata = await sharp(bytes, { limitInputPixels: 100_000_000 }).metadata();
-        if (!['png', 'jpeg', 'webp'].includes(metadata.format ?? '')) throw invalidEntry('image_format_invalid', 'The reference image format is invalid.');
-        const preset = this.normalize(raw, ''); if (!preset) throw invalidEntry('name_empty', 'The preset name is empty.');
+        // The image is measured from its bytes: the manifest's file name, size and type are never trusted.
+        let fact: Awaited<ReturnType<typeof probeInput>>;
+        try { fact = await probeInput(bytes, { maxBytes: MAX_IMAGE, maxPixels: 64 * 1024 * 1024 }); } catch { throw invalidEntry('image_format_invalid', 'The reference image format is invalid.'); }
+        if (!PRESET_MIME_EXTENSION[fact.mimeType]) throw invalidEntry('image_format_invalid', 'The reference image format is invalid.');
+        const normalized = this.normalize(raw, ''); if (!normalized) throw invalidEntry('name_empty', 'The preset name is empty.');
+        const { previewImages: _previews, ...preset } = normalized as ReferencePreset;
         // Defaults are only for fields absent in older archives. Supplied values
         // must survive unchanged and pass the shared schema rather than coercion.
-        for (const key of [...semanticKeys, 'group'] as const) if (Object.hasOwn(raw, key)) (preset as any)[key] = raw[key];
+        for (const key of authoredKeys) if (Object.hasOwn(raw, key)) (preset as any)[key] = raw[key];
+        for (const key of imageFactKeys) (preset as any)[key] = fact[key];
         validateLibraryPayload('reference_preset', preset);
         if (!preset.name.trim() || preset.name.length > 4000 || preset.group.length > 500 || /[\x00-\x1f]/.test(preset.group)) throw invalidEntry('name_or_group_invalid', 'The name or group is invalid.');
-        for (const key of ['infoExtracted', 'strength', 'fidelity', 'informationExtracted'] as const) if (preset[key] < 0 || preset[key] > 1) throw invalidEntry('value_out_of_range', `${key} must be between 0 and 1.`, { key });
-        for (const key of ['width', 'height'] as const) if (!Number.isSafeInteger(preset[key]) || preset[key] < 0 || preset[key] > 32768) throw invalidEntry('dimension_invalid', `The ${key} dimension is invalid.`, { key });
-        entry.preset = preset; entry.bytes = bytes; entry.imageSha256 = hash(bytes);
+        for (const key of Object.keys(TEXT_LIMITS) as Array<keyof typeof TEXT_LIMITS>) if ((preset[key]?.length ?? 0) > TEXT_LIMITS[key]) throw invalidEntry('text_too_long', `${key} is longer than ${TEXT_LIMITS[key]} characters.`, { key, limit: TEXT_LIMITS[key] });
+        // V5 precise references take strength 0–5; every other weight is 0–1.
+        for (const key of ['infoExtracted', 'strength', 'fidelity', 'informationExtracted'] as const) {
+          const max = key === 'strength' && preset.kind === 'precise' ? MAX_PRECISE_REFERENCE_STRENGTH : 1;
+          if (preset[key] < 0 || preset[key] > max) throw invalidEntry('value_out_of_range', `${key} must be between 0 and ${max}.`, { key, max });
+        }
+        entry.preset = preset; entry.bytes = bytes; entry.imageSha256 = fact.sha256;
         entry.fingerprint = referenceFingerprint(preset, entry.imageSha256);
         const legacyId = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `sha256:${entry.fingerprint}`;
         if (legacyId.length > 500 || /[\x00-\x1f]/.test(legacyId)) throw invalidEntry('source_id_invalid', 'The source ID in the package is invalid.');
         entry.source = { namespace: 'reference-archive', legacyId };
-        entry.extension = path.extname(asset).toLowerCase();
+        entry.extension = PRESET_MIME_EXTENSION[fact.mimeType];
         if (previews) entry.previewUrl = `data:image/webp;base64,${(await sharp(bytes).resize(96, 96, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 65 }).toBuffer()).toString('base64')}`;
       } catch (error) { entry.error = errorFields(error); entry.bytes = undefined; }
       entries.push(entry);
@@ -110,7 +128,7 @@ export class ReferenceImportService {
     for (const item of this.repo.all('reference_preset')) {
       const preset = item.payload as ReferencePreset; let fingerprint: string | undefined;
       try { const stat = await fs.stat(preset.filePath); if (stat.isFile() && stat.size <= MAX_IMAGE) fingerprint = referenceFingerprint(preset, hash(await fs.readFile(preset.filePath))); } catch { /* An unavailable local image is not proof of equal content. */ }
-      entries.push({ id: item.id, name: item.name, revision: item.revision, source: item.source, fingerprint, archived: item.archived, parameters: Object.fromEntries(semanticKeys.map(key => [key, preset[key]])) });
+      entries.push({ id: item.id, name: item.name, revision: item.revision, source: item.source, fingerprint, archived: item.archived, parameters: Object.fromEntries(parameterKeys.map(key => [key, preset[key]])) });
     }
     if (revision !== this.repo.getRevision()) throw changed('library_changed', 'The material library changed; preview again.');
     return { revision, entries, signature: hash(JSON.stringify(stable(entries))) };
@@ -121,7 +139,7 @@ export class ReferenceImportService {
       const archive = await this.archive(filePath, true), snapshot = await this.snapshot();
       const seen: ArchiveEntry[] = [];
       const entries = archive.entries.map((entry): ReferenceImportEntryText => {
-        const base = { entryId: entry.entryId, name: entry.name, kind: entry.preset?.kind, group: entry.preset?.group, previewUrl: entry.previewUrl, parameters: entry.preset ? Object.fromEntries(semanticKeys.map(key => [key, entry.preset![key]])) : undefined };
+        const base = { entryId: entry.entryId, name: entry.name, kind: entry.preset?.kind, group: entry.preset?.group, previewUrl: entry.previewUrl, parameters: entry.preset ? Object.fromEntries(parameterKeys.map(key => [key, entry.preset![key]])) : undefined };
         if (entry.error) return { ...base, status: 'invalid', defaultAction: 'skip', ...entry.error };
         const identical = snapshot.entries.filter(item => item.fingerprint === entry.fingerprint);
         const duplicate = seen.some(item => item.fingerprint === entry.fingerprint);
@@ -177,8 +195,8 @@ export class ReferenceImportService {
         const id = session.localIds.get(entry.entryId)!;
         target = path.join(this.directory, `${id}${entry.extension}`);
         const preset = this.normalize({ ...entry.preset, id, createdAt: new Date().toISOString() }, target)!;
-        // Preserve every validated semantic value; normalization supplies only local identity/URL.
-        for (const key of [...semanticKeys, 'group'] as const) (preset as any)[key] = entry.preset[key];
+        // Preserve every validated authored value and the measured image; normalization supplies only local identity/URL.
+        for (const key of [...authoredKeys, ...imageFactKeys] as const) { if (entry.preset[key] === undefined) delete (preset as any)[key]; else (preset as any)[key] = entry.preset[key]; }
         validateLibraryPayload('reference_preset', preset);
         await fs.mkdir(this.directory, { recursive: true });
         if (this.repo.getRevision() !== expectedRevision) throw libraryChanged();

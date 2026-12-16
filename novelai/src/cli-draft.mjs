@@ -1,12 +1,37 @@
 /** High-level drafts are CLI sugar. Expansion reads each style once per plan; the result is a plain batch plan. */
 import { CliUsageError } from './cli-spec.mjs';
 import { batchItems } from './cli-batch.mjs';
+import { imageFlag } from './cli-image-inputs.mjs';
 import { readJsonFile } from './cli-files.mjs';
 import { MEDIUM_FILLED, MODE_FIELDS, resolveRecipe } from './recipe-queue.mjs';
 import { BridgeError } from './bridge-client.mjs';
 
 const usage = message => { throw new CliUsageError(message); };
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Parse flags without consulting the library or opening an input image. */
+function imageOverrides({ options: o, cwd }) {
+  const overrides = {};
+  if (o.mode !== undefined) overrides.mode = o.mode;
+  if (o.source !== undefined) overrides.source = imageFlag(o.source, cwd);
+  if (o.ref !== undefined) overrides.references = o.ref.map(raw => imageFlag(raw, cwd));
+  if (o.strength !== undefined) {
+    if (o.strength < 0 || o.strength > 1) usage('--strength takes a number from 0 to 1.');
+    overrides.strength = o.strength;
+  }
+  return overrides;
+}
+
+export function withImageOverrides(recipe, overrides) {
+  const args = { ...recipe, ...overrides };
+  if (recipe.references !== undefined && overrides.references !== undefined) {
+    if (!Array.isArray(recipe.references)) usage('references must be an array.');
+    args.references = [...recipe.references, ...overrides.references];
+  }
+  if (args.source && !args.mode) args.mode = 'i2i';
+  if (args.mode === 'i2i' && args.source && args.strength === undefined) args.strength = 0.7;
+  return args;
+}
 
 /** Keep the requested input separate from resolution: a retry must not consult a changed default or preset. */
 export async function readDraft(ctx) {
@@ -16,8 +41,8 @@ export async function readDraft(ctx) {
   if (o.style !== undefined && o['no-style']) usage('Choose either --style or --no-style.');
   const input = o.file !== undefined ? await readJsonFile(o.file, { cwd: ctx.cwd, label: 'The draft' })
     : { scene: o.scene, ...(o.character !== undefined && { character: o.character }) };
-  const overrides = {};
-  for (const field of ['width', 'height', 'seed']) if (o[field] !== undefined) overrides[field] = o[field];
+  const overrides = imageOverrides(ctx);
+  for (const field of ['width', 'height', 'seed', 'model', 'steps']) if (o[field] !== undefined) overrides[field] = o[field];
   if (o['allow-text']) overrides.allowText = true;
   if (o['negative-remove']) overrides.negativeRemove = o['negative-remove'];
   return { input, overrides, ...(o.count !== undefined && { count: o.count }), ...(o.style !== undefined && { style: o.style }), ...(o['no-style'] && { noStyle: true }) };
@@ -39,6 +64,7 @@ const rawRecipe = (raw, args) => raw.scene === undefined && raw.character === un
   && MODE_FIELDS[args.mode]?.required?.every(key => Object.hasOwn(args, key) || (args.effort === 'medium' && MEDIUM_FILLED.includes(key)));
 
 const textCharacters = characters => Array.isArray(characters) && characters.some(item => typeof item === 'string');
+export const hasDraftFields = input => record(input) && (input.scene !== undefined || input.character !== undefined || input.style !== undefined || textCharacters(input.characters));
 
 /** Shorthands may replace whole defaults, never silently discard a field supplied alongside them. */
 function shorthand({ scene, character, ...fields }) {
@@ -57,17 +83,23 @@ function shorthand({ scene, character, ...fields }) {
 }
 
 /** Expands to {items:[{name, count?, …recipe}], styles, warnings}; `count` (--count) replaces every item's count. */
-export async function expandDraft({ input, overrides, style, noStyle, count }, lookup) {
+export async function expandDraft({ input, overrides = {}, style, noStyle, count }, lookup, images) {
   const plan = namedPlan(input);
   if (plan.defaults !== undefined && !record(plan.defaults)) usage('defaults must be an object.');
-  const defaults = { mode: 't2i', ...plan.defaults };
-  const { mode, recipes, names, counts } = batchItems({ ...plan, defaults }, { count });
+  const defaults = { mode: overrides.source || plan.defaults?.source ? 'i2i' : 't2i', ...plan.defaults };
+  // Decide the mode per item before the batch's single-mode check. A flag overrides every item.
+  const inputs = Array.isArray(plan.items) ? plan.items.map(item => {
+    if (!record(item)) return item;
+    const mode = overrides.mode ?? item.mode ?? plan.defaults?.mode ?? (item.source ? 'i2i' : defaults.mode);
+    return { ...item, mode };
+  }) : plan.items;
+  const { mode, recipes, names, counts } = batchItems({ ...plan, defaults, items: inputs }, { count });
   const postprocess = mode === 'upscale' || mode === 'director';
   const cache = new Map(), styles = new Map(), items = [], warnings = [];
   for (const [index, raw] of recipes.entries()) {
     const name = names[index];
     const { style: localStyle, stylePresetId, ...recipe } = shorthand(raw);
-    const args = { ...(!postprocess && { seed: null }), ...recipe, ...overrides };
+    const args = withImageOverrides({ ...(!postprocess && { seed: null }), ...recipe }, overrides);
     const selectors = [style, localStyle, stylePresetId].filter(value => value !== undefined);
     if (selectors.length > 1 || (selectors.length && noStyle)) usage(`${name}: use just one style selector.`);
     const selector = selectors[0];
@@ -88,6 +120,7 @@ export async function expandDraft({ input, overrides, style, noStyle, count }, l
       if (args.stylePrompt === undefined) args.stylePrompt = '';
       if (args.negativePrompt === undefined) args.negativePrompt = '';
     }
+    await images?.normalize(args, preset);
     try {
       // Use the same per-mode checks and preset semantics as prepare_recipe, without writing any host recipes here.
       const { plan, args: expanded } = resolveRecipe(args, { stylePreset: preset });

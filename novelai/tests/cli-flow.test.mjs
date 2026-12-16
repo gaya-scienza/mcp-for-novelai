@@ -47,7 +47,7 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x4
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => JSON.parse(JSON.stringify(value));
 const PROMPT = '1girl, garden, wide shot from across the pond, long shadows, soft warm light';
-const STUDY = '0b4d4a50-1c0e-4c7e-9a52-6c2f5d1e7a10';
+const PRESET = '0b4d4a50-1c0e-4c7e-9a52-6c2f5d1e7a10';
 const ENTRY = '12345678-1234-1234-1234-123456789abc';
 
 /** A history image as the host's asset_library read returns it (the record the compact view is made from). */
@@ -66,13 +66,13 @@ const historyImage = (request, bytes = PNG) => ({ kind: request.kind, id: reques
 
 /**
  * The host: the real queue-recipe service for the recipe methods (with an in-memory batch backend whose batches
- * finish at once), and small doubles for the library, studies, materials, the queue reads and the canvas.
+ * finish at once), and small doubles for the library, materials, the queue reads and the canvas.
  */
 async function host(t) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'novelai-cli-flow-')));
   t.after(() => rm(base, { recursive: true, force: true }));
   const runtimeDir = join(base, 'runtime'), project = join(base, 'project'), data = join(base, 'data');
-  for (const dir of [runtimeDir, project, data, join(project, 'novelai', 'library-inbox'), join(project, 'novelai', 'library-exports'), join(project, 'novelai', 'study-inbox'), join(project, 'novelai', 'study-exports')]) await mkdir(dir, { recursive: true });
+  for (const dir of [runtimeDir, project, data, join(project, 'novelai', 'library-inbox'), join(project, 'novelai', 'library-exports')]) await mkdir(dir, { recursive: true });
   const jobs = [];
   const backend = {
     ready: Promise.resolve(),
@@ -101,14 +101,12 @@ async function host(t) {
   const handlers = {
     asset_library(args) {
       if (args.action === 'read' && args.kind === 'history') return histories[args.id] ?? historyRecord(args.id, project);
-      if (args.action === 'read' && args.kind === 'study') return { item: { kind: 'study', id: args.id, revision: 3, name: 'study', payload: {} }, responseInfo: {} };
+      if (args.action === 'read' && args.kind === 'reference_preset') return { item: { kind: 'reference_preset', id: args.id, revision: 3, name: 'reference_preset', payload: {} }, responseInfo: {} };
       if (args.action === 'image') return historyImage(args);
       throw new BridgeError('unsupported', `asset_library ${args.action} is not in this double.`);
     },
     read_queue: args => finished(args.batchId),
     get_queue_result: args => ({ variant: args.variant, mimeType: 'image/png', data: PNG.toString('base64'), width: 1, height: 1, index: args.index, historyId: finished(args.batchId).items[args.itemIndex].results[0].id, filePath: join(project, 'out', `img-${args.itemIndex}.png`) }),
-    material_studies: args => args.action === 'image' ? { id: args.id, revision: 1, mimeType: 'image/jpeg', data: JPEG.toString('base64') }
-      : args.action === 'import' ? { study: { id: randomUUID(), revision: 1, name: args.name, sha256: sha(Buffer.from(args.data, 'base64')), metadataStatus: 'missing', metadataKind: 'unknown' } } : { items: [], total: 0 },
     material_samples: args => args.action === 'cover' ? { entryId: args.entryId, coverRevision: 1, mimeType: 'image/png', data: PNG.toString('base64') }
       : args.action === 'set_local_cover' ? { entryId: args.entryId, entryRevision: args.revision, coverRevision: args.expectedCoverRevision + 1, coverStatus: 'ready', cover: { source: 'local', rating: null } } : {},
     material_library: args => args.action === 'import' ? { imported: args.data?.entries?.length ?? 0 } : {},
@@ -275,7 +273,7 @@ test('nai images: every tool that returns an image writes it to a file (savedIma
   const h = await host(t);
   const checks = [
     [['asset', 'image', 'h2'], 'image/png', PNG],
-    [['study', 'image', STUDY], 'image/jpeg', JPEG],
+    [['asset', 'image', PRESET, '--kind', 'reference_preset'], 'image/png', PNG],
     [['material', 'cover', ENTRY], 'image/png', PNG],
     [['workspace', 'read'], 'image/png', PNG],
     [['ws', '--asset', 'a1', '--asset', 'a2'], 'image/png', PNG],
@@ -305,7 +303,7 @@ test('nai images: every tool that returns an image writes it to a file (savedIma
   const twice = await h.nai(['asset', 'image', 'h2', '-r', '2', '--asset-id', 'path:h2', '--out', join('shots', 'pick.png')]);
   assert.equal(twice.code, EXIT.ok, twice.text);
   // --image-dir: another folder.
-  const elsewhere = await h.nai(['--image-dir', join(h.base, 'shots'), 'study', 'image', STUDY]);
+  const elsewhere = await h.nai(['--image-dir', join(h.base, 'shots'), 'asset', 'image', PRESET, '--kind', 'reference_preset']);
   assert.equal(elsewhere.code, EXIT.ok, elsewhere.text); assert.ok(isAbsolute(elsewhere.out.savedImages[0].file));
   assert.deepEqual((await readdir(join(h.base, 'shots'))).length, 1);
   // (Creating a symbolic link needs extra rights on Windows.)
@@ -315,7 +313,7 @@ test('nai images: every tool that returns an image writes it to a file (savedIma
   const scratch = join(linked.base, 'scratch');
   await mkdir(scratch);
   await symlink(scratch, join(linked.project, '.tmp'));
-  const followed = await linked.nai(['study', 'image', STUDY]);
+  const followed = await linked.nai(['asset', 'image', PRESET, '--kind', 'reference_preset']);
   assert.equal(followed.code, EXIT.ok, followed.text);
   assert.equal((await readdir(join(scratch, 'nai-cli'))).length, 1);
 });
@@ -369,7 +367,7 @@ test('nai call: inline JSON, @file and stdin-less defaults reach every tool thro
   }
   // tools: names and one schema, without the app.
   const names = await h.nai(['tools', '--names']);
-  assert.deepEqual(names.out, ['material_library', 'tag_details', 'material_studies', 'asset_library', 'prepare_recipe', 'enqueue_recipes', 'list_queue', 'read_queue', 'get_queue_result', 'read_workspace']);
+  assert.deepEqual(names.out, ['material_library', 'tag_details', 'asset_library', 'prepare_recipe', 'enqueue_recipes', 'list_queue', 'read_queue', 'get_queue_result', 'read_workspace']);
   const schema = await h.nai(['tools', 'prepare_recipe']);
   assert.equal(schema.out.inputSchema.type, 'object');
   assert.equal(h.methods().length, sent, 'tools/list reaches no host');
@@ -486,29 +484,11 @@ test('nai enqueue interrupted: during the enqueue it says to repeat the same key
   h.held.clear();
 });
 
-test('nai copies local files into the inbox a tool reads by name: study import, material import and set-cover; inbox names and files there are used as they are', async t => {
+test('nai copies local files into the inbox a tool reads by name: material import and set-cover; inbox names and files there are used as they are', async t => {
   const h = await host(t);
   const outside = join(h.base, 'downloads');
   await mkdir(outside);
   await writeFile(join(outside, 'one.png'), PNG);
-  await writeFile(join(outside, 'two.png'), PNG);
-  const inbox = join(h.project, 'novelai', 'study-inbox');
-  await writeFile(join(inbox, 'one.png'), 'another file of that name');
-  await writeFile(join(inbox, 'here.png'), PNG);
-  const imported = await h.nai(['study', 'import', join(outside, 'one.png'), '../downloads/two.png', 'here.png', join(inbox, 'here.png')], { cwd: h.project });
-  assert.equal(imported.code, EXIT.ok, imported.text);
-  const sent = h.calls.filter(call => call.method === 'material_studies').map(call => call.args.name);
-  assert.deepEqual(sent, ['one-1.png', 'two.png', 'here.png', 'here.png'], 'a name taken in the inbox gets a free one');
-  assert.deepEqual(imported.out.copied, [{ from: join(outside, 'one.png'), to: 'novelai/study-inbox/one-1.png' }, { from: join(outside, 'two.png'), to: 'novelai/study-inbox/two.png' }]);
-  assert.equal(await readFile(join(inbox, 'one.png'), 'utf8'), 'another file of that name', 'nothing in the inbox is replaced');
-  // The same file again: the copy made before is used, not another one.
-  const again = await h.nai(['study', 'import', join(outside, 'two.png')]);
-  assert.deepEqual(again.out.copied, [{ from: join(outside, 'two.png'), to: 'novelai/study-inbox/two.png', reused: true }]);
-  assert.deepEqual((await readdir(inbox)).sort(), ['here.png', 'one-1.png', 'one.png', 'two.png']);
-  // A missing name is passed on, and the tool reports it.
-  const missing = await h.nai(['study', 'import', 'nowhere.png']);
-  assert.equal(missing.out.items[0].status, 'failed');
-
   // material import -f: the backup goes through the library inbox (created when missing), under a name the tool takes.
   await rm(join(h.project, 'novelai', 'library-inbox'), { recursive: true });
   await writeFile(join(outside, '素材 backup.json'), JSON.stringify({ schemaVersion: 1, entries: [] }));
@@ -540,22 +520,9 @@ test('nai enqueue --wait: when the wait fails after the enqueue, the answer says
 
 test('nai inbox files: a name that is a file here is that file, also when the inbox holds an older one of that name', async t => {
   const h = await host(t);
-  const inbox = join(h.project, 'novelai', 'study-inbox'), library = join(h.project, 'novelai', 'library-inbox');
+  const library = join(h.project, 'novelai', 'library-inbox');
   const work = join(h.base, 'work');
   await mkdir(work);
-  // An older ref.png in the inbox, a different ref.png in the working directory: the one here is imported.
-  await writeFile(join(inbox, 'ref.png'), JPEG);
-  await writeFile(join(work, 'ref.png'), PNG);
-  const fresh = await h.nai(['study', 'import', 'ref.png'], { cwd: work });
-  assert.equal(fresh.code, EXIT.ok, fresh.text);
-  assert.deepEqual(fresh.out.copied, [{ from: join(work, 'ref.png'), to: 'novelai/study-inbox/ref-1.png' }]);
-  const sentStudy = h.calls.filter(call => call.method === 'material_studies').at(-1).args;
-  assert.equal(sentStudy.name, 'ref-1.png'); assert.deepEqual(Buffer.from(sentStudy.data, 'base64'), PNG);
-  assert.deepEqual(await readFile(join(inbox, 'ref.png')), JPEG, 'the older file stays');
-  // The same bytes again reuse that copy; a name that is no file here is the inbox's file.
-  assert.deepEqual((await h.nai(['study', 'import', 'ref.png'], { cwd: work })).out.copied, [{ from: join(work, 'ref.png'), to: 'novelai/study-inbox/ref-1.png', reused: true }]);
-  const fromInbox = await h.nai(['study', 'import', 'ref.png'], { cwd: h.base });
-  assert.equal(fromInbox.out.copied, undefined); assert.deepEqual(Buffer.from(h.calls.filter(call => call.method === 'material_studies').at(-1).args.data, 'base64'), JPEG);
   // material import -f backup.json: the backup here, not an older one of that name in the library inbox.
   await mkdir(library, { recursive: true });
   await writeFile(join(library, 'backup.json'), JSON.stringify({ schemaVersion: 1, entries: [{ old: true }] }));
@@ -564,11 +531,6 @@ test('nai inbox files: a name that is a file here is that file, also when the in
   assert.equal(restored.code, EXIT.ok, restored.text);
   assert.deepEqual(restored.out.copied, [{ from: join(work, 'backup.json'), to: 'novelai/library-inbox/backup-1.json' }]);
   assert.deepEqual(h.calls.filter(call => call.method === 'material_library').at(-1).args.data, { schemaVersion: 1, entries: [] });
-  // --manifest and set-cover share the rule.
-  await writeFile(join(inbox, 'm.json'), JSON.stringify({ files: ['ref.png'] }));
-  await writeFile(join(work, 'm.json'), JSON.stringify({ files: ['ref-1.png'] }));
-  const manifest = await h.nai(['study', 'import', '--manifest', 'm.json'], { cwd: work });
-  assert.deepEqual(manifest.out.copied, [{ from: join(work, 'm.json'), to: 'novelai/study-inbox/m-1.json' }]);
   await writeFile(join(library, 'cover.png'), JPEG);
   await writeFile(join(work, 'cover.png'), PNG);
   const cover = await h.nai(['material', 'set-cover', ENTRY, 'cover.png', '-r', '7', '--expected-cover-revision', '0'], { cwd: work });
@@ -606,9 +568,9 @@ test('nai --out: empty is a usage error; an existing folder or a path ending in 
   const intoFolder = await h.nai(['asset', 'image', 'h2', '--out', 'picked']);
   assert.equal(intoFolder.code, EXIT.ok, intoFolder.text);
   assert.ok(intoFolder.out.savedImages[0].file.startsWith(join(h.project, 'picked', 'history-h2-')), intoFolder.out.savedImages[0].file);
-  const newFolder = await h.nai(['study', 'image', STUDY, '--out', `new${process.platform === 'win32' ? '\\' : '/'}`]);
+  const newFolder = await h.nai(['asset', 'image', PRESET, '--kind', 'reference_preset', '--out', `new${process.platform === 'win32' ? '\\' : '/'}`]);
   assert.equal(newFolder.code, EXIT.ok, newFolder.text);
-  assert.ok(newFolder.out.savedImages[0].file.startsWith(join(h.project, 'new', 'study-')) && newFolder.out.savedImages[0].file.endsWith('.jpg'));
+  assert.ok(newFolder.out.savedImages[0].file.startsWith(join(h.project, 'new', 'reference_preset-')) && newFolder.out.savedImages[0].file.endsWith('.png'));
 });
 
 test('named batch: one receipt, one enqueue, compact originals and export-only recovery', async t => {

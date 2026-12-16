@@ -12,7 +12,7 @@ export const bigItem = (id = 'history-1', kind = 'history') => ({
   payload: { params: {positivePrompt: 'PROMPT_SENTINEL'.repeat(4000), negativePrompt: 'NEGATIVE_SENTINEL'.repeat(4000)},
     charCaptions: Array.from({length: 32}, () => ({prompt:'CHAR_SENTINEL'.repeat(4000)})),
     image: {params: {positivePrompt:'IMAGE_SENTINEL'.repeat(4000)}, dataUrl:'data:image/png;base64,LEAK'},
-    study: {name: 'study'.repeat(2000), nested: 'STUDY_SENTINEL'.repeat(4000)}, sections: {raw:'LEAK'}, model:'nai-diffusion-5-full', width:1024, height:1024 },
+    preset: {name: 'reference_preset'.repeat(2000), nested: 'PRESET_SENTINEL'.repeat(4000)}, sections: {raw:'LEAK'}, model:'nai-diffusion-5-full', width:1024, height:1024 },
   unknown: 'UNKNOWN_SENTINEL'.repeat(4000),
 });
 export async function mcpClient(t, bridge) {
@@ -24,7 +24,7 @@ export async function mcpClient(t, bridge) {
   return client;
 }
 test('MCP bounds actual text plus structured content, with no hidden full payload', async t => {
-  const items = Array.from({length:10}, (_,i)=>bigItem(`id-${i}`, ['history','artist_favorite','study'][i%3]));
+  const items = Array.from({length:10}, (_,i)=>bigItem(`id-${i}`, ['history','artist_favorite','reference_preset'][i%3]));
   const bridge = {call: async()=>({items,total:10,offset:0,limit:10,revision:9})};
   const client = await mcpClient(t,bridge);
   const mcp = await client.callTool({name:'asset_library',arguments:{action:'list'}});
@@ -33,7 +33,7 @@ test('MCP bounds actual text plus structured content, with no hidden full payloa
     console.log('list UTF-8 bytes:',Buffer.byteLength(text));
     assert.ok(Buffer.byteLength(text)<=12*1024, `oversize: ${Buffer.byteLength(text)}`);
     assert.deepEqual(JSON.parse(text),result.structuredContent);
-    assert.ok(!/NEGATIVE_SENTINEL|CHAR_SENTINEL|STUDY_SENTINEL|UNKNOWN_SENTINEL|LEAK/.test(JSON.stringify(result)));
+    assert.ok(!/NEGATIVE_SENTINEL|CHAR_SENTINEL|PRESET_SENTINEL|UNKNOWN_SENTINEL|LEAK/.test(JSON.stringify(result)));
     assert.ok(!text.includes('IMAGE_SENTINEL'.repeat(20)));
     assert.equal(JSON.parse(text).detail,'summary');
   }
@@ -100,7 +100,7 @@ test('layered read bounds all side arrays; explicit full preserves exact version
     }
   }
   assert.ok(calls.every(args=>!Object.hasOwn(args,'detail')));
-  for(const kind of ['artist_favorite','study','note','reference_preset']) {
+  for(const kind of ['artist_favorite','note','reference_preset']) {
     const record={item:{...item,kind},assets:[],links:[]};const result=(await (await mcpClient(t,{call:async()=>record})).callTool({name:'asset_library',arguments:{action:'read',kind,id:item.id}})).structuredContent;
     assert.deepEqual(result.item,record.item);assert.equal(result.responseInfo.detail,'full');
   }

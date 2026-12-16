@@ -1,15 +1,14 @@
 /**
  * Where `nai` works: its data folder and project root, decided once before any business module is loaded (the
  * MCP modules read NOVELAI_DATA_DIR and NOVELAI_PROJECT_ROOT when they are imported: src/business-guards.mjs
- * PROJECT_ROOT, src/material-tools.mjs and src/study-tools.mjs inbox folders). src/cli.mjs resolves them here, writes
+ * PROJECT_ROOT, src/material-tools.mjs inbox folder). src/cli.mjs resolves them here, writes
  * them into process.env and only then imports src/cli-run.mjs, so every layer sees the same two folders.
  *
  * Data folder: --data-dir, else NOVELAI_DATA_DIR, else the app's default (client/shared/runtime/data-paths.cjs).
  * Project root: --project, else NOVELAI_PROJECT_ROOT, else the nearest folder at or above the working directory that
  * has a .mcp.json / .pi/mcp.json whose mcpServers.novelai.env sets NOVELAI_PROJECT_ROOT (then that value, with ${VAR}
  * and ${VAR:-default} expanded, is the project root, a relative one taken from that folder: the same root the agent's
- * MCP server there uses; this comes before the folder's inboxes), or holds novelai/library-inbox or
- * novelai/study-inbox, else <data folder>/workspace. Of those configuration files
+ * MCP server there uses; this comes before the folder's inboxes), or holds novelai/library-inbox, else <data folder>/workspace. Of those configuration files
  * only that one key is read. Nothing is written.
  */
 import { readFileSync, statSync } from 'node:fs';
@@ -57,7 +56,8 @@ export function projectMarker(directory, env = process.env) {
     const configured = configuredProjectRoot(markerPath, env);
     if (configured) return { root: path.resolve(directory, configured), marker: file, markerPath };
   }
-  for (const inbox of ['novelai/library-inbox', 'novelai/study-inbox']) if (isDirectory(path.join(directory, ...inbox.split('/')))) return { root: directory, marker: inbox, markerPath: path.join(directory, ...inbox.split('/')) };
+  const markerPath = path.join(directory, 'novelai', 'library-inbox');
+  if (isDirectory(markerPath)) return { root: directory, marker: 'novelai/library-inbox', markerPath };
   return null;
 }
 

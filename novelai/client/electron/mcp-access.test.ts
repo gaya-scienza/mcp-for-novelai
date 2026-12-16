@@ -9,7 +9,7 @@ const mac: McpAccessFacts = {
   dataRoot: "/Users/u/Library/Application Support/mcp-for-novelai", customDataRoot: false,
   workspaceRoot: "/Users/u/Library/Application Support/mcp-for-novelai/workspace",
   materialInbox: "/Users/u/Library/Application Support/mcp-for-novelai/workspace/novelai/library-inbox",
-  studyInbox: "/Users/u/Library/Application Support/mcp-for-novelai/workspace/novelai/study-inbox", temporaryLocation: false,
+  temporaryLocation: false,
 };
 
 describe("shellWord", () => {
@@ -56,7 +56,7 @@ describe("buildMcpAccess", () => {
     expect(info.claudeCommand).toBe('claude mcp add novelai --env ELECTRON_RUN_AS_NODE=1 --env "NOVELAI_DATA_DIR=/Users/u/Library/Application Support/mcp-for-novelai" -- "/Applications/MCP for NovelAI.app/Contents/MacOS/MCP for NovelAI" "/Applications/MCP for NovelAI.app/Contents/Resources/mcp/novelai-mcp.mjs"');
     expect(JSON.parse(info.jsonConfig)).toEqual({ mcpServers: { novelai: { command: mac.executable, args: [mac.bundle], env: { ELECTRON_RUN_AS_NODE: "1", NOVELAI_DATA_DIR: mac.dataRoot } } } });
     expect(info.sourceCommand).toBe('claude mcp add novelai --env "NOVELAI_DATA_DIR=/Users/u/Library/Application Support/mcp-for-novelai" -- node <clone>/novelai/src/mcp.mjs');
-    expect(info).toMatchObject({ projectRootEnv: "NOVELAI_PROJECT_ROOT", dataDirEnv: "NOVELAI_DATA_DIR", inboxFolders: ["novelai/library-inbox", "novelai/study-inbox"], workspaceRoot: mac.workspaceRoot });
+    expect(info).toMatchObject({ projectRootEnv: "NOVELAI_PROJECT_ROOT", dataDirEnv: "NOVELAI_DATA_DIR", inboxFolders: ["novelai/library-inbox"], workspaceRoot: mac.workspaceRoot });
   });
 
   it("passes a custom data root on to the MCP server, so it finds this client", () => {

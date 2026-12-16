@@ -12,7 +12,7 @@ import { createAssetImageExporter, parseImageExportRequest } from './asset-image
 import type { ImageExportRequest } from '../src/asset-library/image-export';
 import { IMAGE_EXPORT_LIMITS } from './asset-image-sanitize';
 import { metadataPng, plain, stealth, SECRET } from './asset-image-export-fixtures';
-import { parseImageStudy } from './image-study-parser';
+import { parseImageMeta } from '../src/png-meta';
 import { waitUntil } from '../src/test-support/wait-until';
 
 const roots: string[]=[], repos: LibraryRepository[]=[];
@@ -62,7 +62,7 @@ describe('desktop library export boundary and actual ZIP',()=>{
     expect(outcome).toMatchObject({status:'saved',success:1,failed:1});expect(outcome.rows[1].reason).toBe('stealth');
     const zipBytes=await fs.readFile(target);expect(zipBytes.includes(Buffer.from(SECRET))).toBe(false);
     const zip=await JSZip.loadAsync(zipBytes,{checkCRC32:true});expect(Object.keys(zip.files)).toEqual(['item-001-image-001.png','report.json']);
-    expect((await parseImageStudy(await zip.file('item-001-image-001.png')!.async('nodebuffer'))).sources).toEqual([]);
+    expect(parseImageMeta(Uint8Array.from(await zip.file('item-001-image-001.png')!.async('nodebuffer')).buffer)).toEqual({});
     expect(await fs.readFile(a.file)).toEqual(original);expect(await fs.readFile(b.file)).toEqual(hidden);
   });
   it('cancels with zero writes (including temporary files)',async()=>{
@@ -133,14 +133,16 @@ describe('desktop library export boundary and actual ZIP',()=>{
     await waitUntil(()=>expect(choose).toHaveBeenCalledTimes(1));
     await expect(run(request(a.identity))).rejects.toThrow('already running');resolve(target);expect((await first).status).toBe('saved');expect(choose).toHaveBeenCalledTimes(1);
   });
-  it('prefers original for favorites and study, exports all registered other previews with unique ordinal names',async()=>{
+  it('prefers original for favorites and reference images, exports all registered other previews with unique ordinal names',async()=>{
     const {repo,run,root,target,add}=await setup(),a=await add('a',await plain()),b=await add('b',await metadataPng());
     repo.put('artist_favorite','random:f',{collection:'random',image:{filePath:a.file},previewImages:[{filePath:b.file}]});
     repo.put('style_preset','s',{previewImages:[{filePath:a.file},{filePath:b.file}]});
-    const id='11111111-2222-3333-4444-555555555555';await fs.mkdir(path.join(root,'studies',id),{recursive:true});await fs.writeFile(path.join(root,'studies',id,'original.png'),await plain());
-    repo.put('study',id,{study:{id,mimeType:'image/png'}});
-    const outcome=await run(request({kind:'artist_favorite',id:'random:f',revision:1},{kind:'style_preset',id:'s',revision:1},{kind:'study',id,revision:1}));expect(outcome).toMatchObject({status:'saved',success:4,failed:0});expect(outcome.rows.map(row=>row.reason)).toEqual(['original','preview','preview','original']);
-    expect(Object.keys((await JSZip.loadAsync(await fs.readFile(target))).files)).toHaveLength(5);
+    const reference=path.join(root,'reference.webp'),referenceBytes=await sharp(await plain()).webp().toBuffer();await fs.writeFile(reference,referenceBytes);
+    repo.put('reference_preset','r',{name:'Fern',kind:'precise',filePath:reference,sha256:digest(referenceBytes),previewImages:[{filePath:b.file}]});
+    const outcome=await run(request({kind:'artist_favorite',id:'random:f',revision:1},{kind:'style_preset',id:'s',revision:1},{kind:'reference_preset',id:'r',revision:1}));expect(outcome).toMatchObject({status:'saved',success:4,failed:0});expect(outcome.rows.map(row=>row.reason)).toEqual(['original','preview','preview','original']);
+    const zip=await JSZip.loadAsync(await fs.readFile(target));expect(Object.keys(zip.files)).toHaveLength(5);
+    expect(await zip.file('item-003-image-001.webp')!.async('nodebuffer')).toEqual(referenceBytes);
+    expect(()=>parseImageExportRequest(request({kind:'study' as any,id:'r',revision:1}))).toThrow();
   });
   it('enforces closed schema and all count/file/batch limits before unbounded reads',async()=>{
     const {repo,run,add,choose}=await setup(),a=await add('a',await plain());

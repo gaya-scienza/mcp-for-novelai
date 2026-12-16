@@ -8,7 +8,7 @@ import type { McpClientId } from '../../types';
  */
 export const MCP_SERVER_NAME = 'novelai';
 export const MCP_TOOL_GROUPS = {
-  library: ['asset_library', 'material_library', 'material_studies', 'tag_details'],
+  library: ['asset_library', 'material_library', 'tag_details'],
   queue: ['prepare_recipe', 'enqueue_recipes', 'list_queue', 'read_queue', 'get_queue_result'],
   canvas: ['read_workspace'],
 } as const;

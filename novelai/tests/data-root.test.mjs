@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm, writeFile, symlink, link, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -82,9 +82,44 @@ test('the stdio server started from source finds the client through the same dat
   assert.deepEqual(seen.map(entry => entry.body.method), ['list_queue']);
 });
 
+test('stdio image inputs: no paths, links, directories, oversized files, raw data or caller-supplied tickets reach the bridge', async t => {
+  const data = await temp(t, 'nai-stdio-images-'), project = join(data, 'project');
+  const inbox = join(project, 'novelai', 'library-inbox');
+  const seen = await fakeBridge(t, data);
+  await mkdir(inbox, { recursive: true });
+  const outside = join(project, 'novelai', 'outside.png');
+  await writeFile(outside, 'private');
+  await link(outside, join(inbox, 'hard.png'));
+  await symlink(outside, join(inbox, 'linked.png'));
+  await mkdir(join(inbox, 'dir.png'));
+  await writeFile(join(inbox, 'big.png'), 'x');
+  await truncate(join(inbox, 'big.png'), 20 * 1024 * 1024 + 1);
+  const client = new Client({ name: 'stdio-images', version: '1' });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'src', 'mcp.mjs')], cwd: project, stderr: 'pipe',
+    env: { PATH: process.env.PATH ?? '', NOVELAI_DATA_DIR: data, NOVELAI_PROJECT_ROOT: project, NOVELAI_MCP_AUTOSTART: '0' } }));
+  t.after(() => client.close());
+  const create = image => ({ action: 'create', kind: 'reference_preset', image, patch: { name: 'image' } });
+  const refused = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(result.isError, true, JSON.stringify(args));
+    assert.ok(!JSON.stringify(result.structuredContent).includes(project));
+  };
+  for (const file of ['../outside.png', '..\\outside.png', outside, 'a/b.png', 'linked.png', 'hard.png', 'dir.png', 'big.png', 'file:outside.png']) {
+    const source = { kind: 'inbox', file };
+    await refused('asset_library', create(source));
+    await refused('prepare_recipe', { mode: 'upscale', source, preview: true });
+  }
+  await refused('asset_library', create({ kind: 'inline', data: 'private' }));
+  await refused('asset_library', create({ kind: 'staged', ticket: 'private', sha256: 'a'.repeat(64), byteLength: 1 }));
+  assert.deepEqual(seen, []);
+  await writeFile(join(inbox, 'direct.png'), 'image');
+  // The bridge fixture returns an unrelated response: the stage is attempted, its invalid facts refuse the create.
+  await refused('asset_library', create({ kind: 'inbox', file: 'direct.png' }));
+  assert.deepEqual(seen.map(({ body: { method, args } }) => ({ method, args })), [{ method: 'stage_recipe_input', args: { data: Buffer.from('image').toString('base64'), originalName: 'direct.png' } }]);
+});
+
 const INBOX_CODE = `const guards = await import(${JSON.stringify(moduleUrl('business-guards.mjs'))});
   const material = await import(${JSON.stringify(moduleUrl('material-tools.mjs'))});
-  const study = await import(${JSON.stringify(moduleUrl('study-tools.mjs'))});
   const { createNovelAiMcpServer } = await import(${JSON.stringify(moduleUrl('mcp.mjs'))});
   const { Client } = await import(${JSON.stringify(import.meta.resolve('@modelcontextprotocol/sdk/client/index.js'))});
   const { InMemoryTransport } = await import(${JSON.stringify(import.meta.resolve('@modelcontextprotocol/sdk/inMemory.js'))});
@@ -92,7 +127,7 @@ const INBOX_CODE = `const guards = await import(${JSON.stringify(moduleUrl('busi
   const client = new Client({ name: 'inbox', version: '1' }); const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a); await client.connect(b);
   const exported = (await client.callTool({ name: 'material_library', arguments: { action: 'export' } })).structuredContent;
-  console.log(JSON.stringify({ projectRoot: guards.PROJECT_ROOT, source: guards.PROJECT_ROOT_SOURCE, materialInbox: material.MATERIAL_INBOX, materialExports: material.MATERIAL_EXPORTS, studyInbox: study.STUDY_INBOX, studyExports: study.STUDY_EXPORTS, exported }));
+  console.log(JSON.stringify({ projectRoot: guards.PROJECT_ROOT, source: guards.PROJECT_ROOT_SOURCE, materialInbox: material.MATERIAL_INBOX, materialExports: material.MATERIAL_EXPORTS, exported }));
   process.exit(0);`;
 
 test('inbox and export folders: NOVELAI_PROJECT_ROOT/novelai/... when set, else <data root>/workspace/novelai/...; results name the root', async t => {
@@ -100,8 +135,8 @@ test('inbox and export folders: NOVELAI_PROJECT_ROOT/novelai/... when set, else 
   const sep = process.platform === 'win32' ? '\\' : '/';
   const withProject = await child(INBOX_CODE, { NOVELAI_DATA_DIR: data, NOVELAI_PROJECT_ROOT: project });
   assert.equal(withProject.projectRoot, project); assert.equal(withProject.source, 'NOVELAI_PROJECT_ROOT');
-  assert.deepEqual([withProject.materialInbox, withProject.materialExports, withProject.studyInbox, withProject.studyExports],
-    ['library-inbox', 'library-exports', 'study-inbox', 'study-exports'].map(name => join(project, 'novelai', name) + sep));
+  assert.deepEqual([withProject.materialInbox, withProject.materialExports],
+    ['library-inbox', 'library-exports'].map(name => join(project, 'novelai', name) + sep));
   assert.match(withProject.exported.file, /^novelai\/library-exports\/[a-f0-9-]{36}\.json$/);
   assert.equal(withProject.exported.pathBase, 'project-root'); assert.equal(withProject.exported.projectRoot, 'NOVELAI_PROJECT_ROOT');
   assert.ok(!JSON.stringify(withProject.exported).includes(project), 'the absolute project root is not echoed');
@@ -111,7 +146,7 @@ test('inbox and export folders: NOVELAI_PROJECT_ROOT/novelai/... when set, else 
   const fallback = await child(INBOX_CODE, { NOVELAI_DATA_DIR: data });
   const workspace = join(data, 'workspace');
   assert.equal(fallback.projectRoot, workspace); assert.equal(fallback.source, 'data-dir-workspace');
-  assert.deepEqual([fallback.materialInbox, fallback.studyInbox], [join(workspace, 'novelai', 'library-inbox') + sep, join(workspace, 'novelai', 'study-inbox') + sep]);
+  assert.deepEqual([fallback.materialInbox], [join(workspace, 'novelai', 'library-inbox') + sep]);
   assert.match(fallback.exported.file, /^novelai\/library-exports\/[a-f0-9-]{36}\.json$/);
   assert.equal(fallback.exported.projectRoot, 'data-dir-workspace');
   assert.equal((await readdir(join(workspace, 'novelai', 'library-exports'))).length, 1);

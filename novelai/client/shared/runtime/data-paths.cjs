@@ -17,8 +17,8 @@
  *   settings.json (SETTINGS_FILE_NAME, rotated to .bak and .bak2)  the client's settings,
  *             account summary and encrypted token
  *   library.sqlite                                          asset library database, the one store of
- *             the library (created empty, version 8, by the first start of a data root)
- *   library/  asset library files (studies/, covers/)
+ *             the library (created empty, version 9, by the first start of a data root)
+ *   library/  asset library files (input-blobs/, covers/, and legacy studies/ migrated in place)
  *   trash/    Recently Deleted: files of deleted library items, one folder per entry (electron/library-trash.ts);
  *             the entries themselves are rows of library.sqlite. Purged after 30 days; never in a backup.
  *   runtime/bridge.json, runtime/frozen-queue, runtime/queue-recipes,
@@ -31,7 +31,7 @@
  *             helper script, its log and states), pending.json (an update handed to the helper); never in a backup
  *   output/   default image output folder of an isolated run (NOVELAI_DATA_DIR naming another folder
  *             than the default data root, isCustomDataRoot); otherwise the default is <Pictures>/MCP for NovelAI
- *   workspace/novelai/{library,study}-{inbox,exports}       inbox and export folders used
+ *   workspace/novelai/library-{inbox,exports}               inbox and export folders used
  *             when NOVELAI_PROJECT_ROOT is not set
  */
 const fs = require('node:fs');
@@ -49,8 +49,6 @@ const DEFAULT_OUTPUT_FOLDER_NAME = 'MCP for NovelAI';
 const PROJECT_FOLDERS = Object.freeze({
   materialInbox: 'novelai/library-inbox',
   materialExports: 'novelai/library-exports',
-  studyInbox: 'novelai/study-inbox',
-  studyExports: 'novelai/study-exports',
 });
 /** projectRoot().source values. */
 const PROJECT_ROOT_SOURCES = Object.freeze({ env: PROJECT_ROOT_ENV, dataDir: 'data-dir-workspace' });
@@ -133,6 +131,8 @@ function dataPathsFor(root, options = {}) {
     library,
     libraryDatabase: p.join(root, 'library.sqlite'),
     studies: p.join(library, 'studies'),
+    inputBlobs: p.join(library, 'input-blobs'),
+    referencePresets: p.join(root, 'reference-presets'),
     runtime,
     bridgeFile: p.join(runtime, 'bridge.json'),
     tagDictionary: p.join(runtime, 'tag-dictionary'),
@@ -245,10 +245,10 @@ function resolveProjectRoot(options = {}) {
 }
 
 /**
- * The four inbox/export folders under a project root.
+ * The inbox/export folders under a project root.
  * @param {string} projectRoot
  * @param {{ platform?: string }} [options]
- * @returns {{ materialInbox: string, materialExports: string, studyInbox: string, studyExports: string }}
+ * @returns {{ materialInbox: string, materialExports: string }}
  */
 function projectDirectories(projectRoot, options = {}) {
   const p = pathFor(options.platform ?? process.platform);
@@ -256,8 +256,6 @@ function projectDirectories(projectRoot, options = {}) {
   return {
     materialInbox: at(PROJECT_FOLDERS.materialInbox),
     materialExports: at(PROJECT_FOLDERS.materialExports),
-    studyInbox: at(PROJECT_FOLDERS.studyInbox),
-    studyExports: at(PROJECT_FOLDERS.studyExports),
   };
 }
 

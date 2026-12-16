@@ -22,7 +22,8 @@ import { batchFactsOf, type BatchFacts } from "../src/library/image-facts";
 import { createCanvasRecipeCapture } from "./canvas-recipe-capture";
 import { createQueueLimitsPublisher } from "./queue-limits-file";
 import { createMaterialLibraryService } from "./material-library";
-import { createImageStudyService } from "./image-studies";
+import { createInputCaptureStore } from './input-snapshot';
+import { stageRecipeInput } from './input-media-store';
 import { buildPromptReview } from "./prompt-review";
 import { hasActiveGenerationJobs, reserveQueueGeneration } from "./ipc/job-registry";
 import { createManualGeneration, createManualSourceStore } from "./manual-generation";
@@ -566,7 +567,6 @@ function registerIpc() {
   const assetService = createAssetLibraryService({ repository,
     toFileUrl: toLocalMediaUrl, trash: activeLibraryTrash(), batchFacts: () => libraryBatchFacts?.() ?? new Map(),
     material: args => legacyMaterialHandlers.material_library(args),
-    study: args => legacyMaterialHandlers.material_studies(args),
   });
   const exportImages = createAssetImageExporter({ repository, chooseDestination: async () => {
     if (!mainWindow || mainWindow.isDestroyed()) return undefined;
@@ -666,7 +666,16 @@ function registerIpc() {
   // an image mode is read when the click is made (novelai:manual:capture-source, before the balance refresh and the
   // quote) and handed to that click's enqueue, so a source changed meanwhile does not replace it.
   const manualSources = createManualSourceStore();
-  const manual = createManualGeneration({ batch, sources: manualSources });
+  const readOriginal = createHistoryImageReader(repository);
+  const inputs = createInputCaptureStore({ originSha256: async origin => {
+    if (origin.kind !== 'history' && origin.kind !== 'reference_preset') return null;
+    const { id, revision } = origin;
+    const image = await readOriginal(origin.kind === 'history'
+      ? { kind: 'history', id, revision, assetId: origin.assetId, variant: 'original' }
+      : { kind: 'reference_preset', id, revision, variant: 'original' });
+    return image.sourceSha256;
+  } });
+  const manual = createManualGeneration({ batch, sources: manualSources, inputs });
   const fromWindow = (event: Electron.IpcMainInvokeEvent) => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender.id === mainWindow.webContents.id && event.senderFrame === mainWindow.webContents.mainFrame);
   const manualFailure = (error: any) => ({ ok: false as const, error: hostErrorFields(error, 'manual_generation_failed', 'The click was not queued.') });
   ipcMain.handle('novelai:manual:enqueue', async (event, request: unknown) => {
@@ -682,7 +691,7 @@ function registerIpc() {
     if (!fromWindow(event)) return { ok: false, error: { code: 'forbidden_workspace', message: 'Only this window can generate here.' } };
     try { return { ok: true, result: manual.lookup(request) }; } catch (error) { return manualFailure(error); }
   });
-  const queue = createQueueRecipeService({ runtimeDir: dataPaths.runtime, batch, generation,
+  const queue = createQueueRecipeService({ runtimeDir: dataPaths.runtime, batch, generation, repository, inputs,
     // Queue safety setting "single enqueue at most", read at every new enqueue.
     enqueueItemLimit: () => getSettings().queueMaxItemsPerEnqueue,
     historyById: id => repository.get('history', id)?.payload as unknown as import('../src/types').HistoryItem ?? null,
@@ -691,7 +700,7 @@ function registerIpc() {
     resolveHistoryGroup: name => resolveQueueHistoryGroup(name, getHistoryGroups(), ensureHistoryGroup),
     validateImage: data => { const image = nativeImage.createFromBuffer(data); if (image.isEmpty()) throw withReason(new GenerationError('invalid_image', 'The source image cannot be decoded.'), 'generation.image_undecodable'); return image.getSize(); },
     // Recipe sources stored by history reference are reread here; a separate reader keeps its own two-read budget apart from the asset UI.
-    readHistoryOriginal: createHistoryImageReader(repository),
+    readHistoryOriginal: readOriginal,
     // Queue retention (Settings › Queue, read at every run): after start, daily, and when the setting changes.
     retention: { auto: true, days: () => getSettings().queueRetentionDays, onRun: run => { if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send("novelai:queue:retention", { ...queue.retentionStatus(), lastRun: run }); } },
     // The cleaned records' second anchor lives outside runtime/ (queue-tombstones.ts), so losing that folder is noticed.
@@ -770,9 +779,7 @@ function registerIpc() {
       details: async args => loadTagDetails().queryTagDetails(args),
     }, gallery: danbooru,
   });
-  const studies = createImageStudyService({ directory: dataPaths.studies, repository });
-  app.once('before-quit', () => studies.dispose());
-  const materialMethods: Record<string, (args: Record<string, unknown>, caller?: BridgeCaller) => Promise<any>> = { ...materials.methods, material_studies: args => studies.material_studies(args) };
+  const materialMethods: Record<string, (args: Record<string, unknown>, caller?: BridgeCaller) => Promise<any>> = { ...materials.methods, stage_recipe_input: stageRecipeInput };
   Object.assign(legacyMaterialHandlers, materialMethods);
   // A deletion through the bridge is the agent's; through this window (novelai:materials, novelai:assets) the user's.
   materialMethods.asset_library = (args, caller) => assetService.asset_library(args, { deletedBy: caller ? agentOf(caller) : { kind: 'user' } });
@@ -1088,13 +1095,11 @@ app.whenReady().then(async () => {
 });
 
 /** Without NOVELAI_PROJECT_ROOT the MCP server reads inbox files from <data root>/workspace;
- * create its two inbox folders so they are ready to receive files. Best effort. */
+ * create its inbox so it is ready to receive files. Best effort. */
 function ensureDefaultInboxes() {
   const folders = projectDirectories(dataPaths.workspace);
-  for (const folder of [folders.materialInbox, folders.studyInbox]) {
-    try { fs.mkdirSync(folder, { recursive: true, mode: 0o700 }); }
-    catch (error) { console.warn("[workspace] inbox folder unavailable", error); }
-  }
+  try { fs.mkdirSync(folders.materialInbox, { recursive: true, mode: 0o700 }); }
+  catch (error) { console.warn("[workspace] inbox folder unavailable", error); }
 }
 
 /** Settings → MCP access, computed for this run: a packaged app runs resources/mcp/novelai-mcp.mjs with its own
@@ -1106,7 +1111,7 @@ function mcpAccessInfo() {
   return buildMcpAccess({
     platform: process.platform, packaged: app.isPackaged, executable: process.execPath, bundle, bundleExists: fs.existsSync(bundle),
     sourceEntry: source && fs.existsSync(source) ? source : null, dataRoot: dataPaths.root, customDataRoot: isCustomDataRoot(),
-    workspaceRoot: dataPaths.workspace, materialInbox: inboxes.materialInbox, studyInbox: inboxes.studyInbox,
+    workspaceRoot: dataPaths.workspace, materialInbox: inboxes.materialInbox,
     temporaryLocation: app.isPackaged && temporaryExecutableLocation(process.platform, process.execPath, process.env),
     bridgeReady: Boolean(workspaceBridge),
   });

@@ -104,7 +104,7 @@ test('help names every command, option and exit code; every command with a tool 
 test('skill: the guide of this version, with the file workflow, keys, waiting, images, folders and exit codes', () => {
   const guide = skillGuide();
   assert.match(guide, new RegExp(`^# nai ${VERSION.replace(/\./g, '\\.')} `));
-  for (const needle of ['nai asset recipe', 'nai prepare -f', '-o prepared.json', 'nai enqueue -f', '--key', '--wait done', 'savedImages', '.tmp/nai-cli', 'novelai/library-inbox', 'novelai/study-inbox', 'pathBase', 'NOVELAI_PROJECT_ROOT', 'nai call', 'nai tools', 'nai env', 'details.autostart'])
+  for (const needle of ['nai asset recipe', 'nai prepare -f', '-o prepared.json', 'nai enqueue -f', '--key', '--wait done', 'savedImages', '.tmp/nai-cli', 'novelai/library-inbox', 'nai ref add', '--replay', 'nai asset input-image', 'pathBase', 'NOVELAI_PROJECT_ROOT', 'nai call', 'nai tools', 'nai env', 'details.autostart'])
     assert.ok(guide.includes(needle), needle);
   // A public guide: no machine-specific paths.
   assert.doesNotMatch(guide, /\/Users\/|\/home\/|[A-Z]:\\\\/);
@@ -124,7 +124,9 @@ test('folders: --data-dir / --project beat the environment, the project root is 
   await mkdir(deep, { recursive: true });
   assert.equal(detectProjectRoot(deep), null);
   await mkdir(join(base, 'p', 'novelai', 'study-inbox'), { recursive: true });
-  assert.deepEqual(detectProjectRoot(deep), { root: join(base, 'p'), marker: 'novelai/study-inbox', markerPath: join(base, 'p', 'novelai', 'study-inbox') });
+  assert.equal(detectProjectRoot(deep), null, 'the retired inbox is not a project marker');
+  await mkdir(join(base, 'p', 'novelai', 'library-inbox'), { recursive: true });
+  assert.deepEqual(detectProjectRoot(deep), { root: join(base, 'p'), marker: 'novelai/library-inbox', markerPath: join(base, 'p', 'novelai', 'library-inbox') });
   // A configuration without that key is no marker, and nothing else of it is read (its data folder neither).
   await writeFile(join(base, 'p', 'a', '.mcp.json'), JSON.stringify({ mcpServers: { novelai: { command: 'x', env: { NOVELAI_DATA_DIR: '/elsewhere' } } } }));
   assert.deepEqual(detectProjectRoot(deep).root, join(base, 'p'));
@@ -171,7 +173,7 @@ test('nai env as a process: every layer sees the same data folder and project ro
   const flags = await run(['--data-dir', 'data', '--project', 'project', 'env'], { cwd: base, env: { NOVELAI_DATA_DIR: join(base, 'other'), NOVELAI_PROJECT_ROOT: join(base, 'other-project') } });
   assert.equal(flags.code, EXIT.ok, flags.stdout + flags.stderr);
   assert.equal(flags.json.dataRoot, data); assert.equal(flags.json.projectRoot, project);
-  assert.deepEqual(flags.json.folders, { materialInbox: join(project, 'novelai', 'library-inbox'), materialExports: join(project, 'novelai', 'library-exports'), studyInbox: join(project, 'novelai', 'study-inbox'), studyExports: join(project, 'novelai', 'study-exports') });
+  assert.deepEqual(flags.json.folders, { materialInbox: join(project, 'novelai', 'library-inbox'), materialExports: join(project, 'novelai', 'library-exports') });
   assert.equal(flags.json.imageDir, join(project, '.tmp', 'nai-cli'));
   assert.deepEqual([flags.json.runtime, flags.json.app], ['node', { startable: false, reason: 'not_electron' }]);
   // Detected from the working directory; without anything, the data folder's workspace.
@@ -209,7 +211,7 @@ test('--help, help, skill and --version read and start nothing: no business modu
     const result = await run(argv, { cwd: base, env: { NODE_TEST_CONTEXT: 'child' }, nodeArgs: ['--import', pathToFileURL(hook).href] });
     assert.equal(result.code, EXIT.ok, `${argv.join(' ')}: ${result.stdout}${result.stderr}`);
     const loaded = result.stderr.split('\n').filter(line => line.startsWith('LOAD ')).map(line => line.slice(5).split('/').pop());
-    assert.deepEqual(loaded.filter(name => !['cli.mjs', 'cli-spec.mjs', 'cli-style-spec.mjs', 'cli-env.mjs', 'cli-guide.mjs', 'version.mjs', 'data-paths.cjs', 'hook.mjs'].includes(name)), [], `${argv.join(' ')} loaded ${loaded.join(', ')}`);
+    assert.deepEqual(loaded.filter(name => !['cli.mjs', 'cli-spec.mjs', 'cli-ref-spec.mjs', 'cli-style-spec.mjs', 'cli-env.mjs', 'cli-guide.mjs', 'version.mjs', 'data-paths.cjs', 'hook.mjs'].includes(name)), [], `${argv.join(' ')} loaded ${loaded.join(', ')}`);
   }
   assert.equal((await run(['--version'], { cwd: base })).stdout, `${VERSION}\n`);
   assert.match((await run(['skill'], { cwd: base })).stdout, /^# nai /);
@@ -267,6 +269,17 @@ test('inputs: stdin with -, @file, size limit and invalid JSON are refused befor
   const array = await run(['--data-dir', data, 'prepare', '-f', '-'], { cwd: base, stdin: '[]' });
   assert.equal(array.code, EXIT.usage); assert.match(array.json.error.message, /one JSON object/);
   assert.equal(requests.length, 1, 'only the first call reached the bridge');
+});
+
+test('resolve from stdin uses the caller directory, not the output directory or inbox; it never opens or stages images', async t => {
+  const cwd = await temp(t), data = join(cwd, 'data');
+  const requests = await bridgeDouble(t, data, () => ({ ok: false }));
+  const stdin = JSON.stringify({ mode: 'upscale', source: { file: './no-such-file.png' } });
+  const resolved = await run(['--data-dir', data, '--project', cwd, 'resolve', '-f', '-', '-o', 'out/plan.json'], { cwd, stdin });
+  assert.equal(resolved.code, EXIT.ok, resolved.stdout);
+  const plan = JSON.parse(await readFile(join(cwd, 'out', 'plan.json'), 'utf8'));
+  assert.deepEqual(plan.items[0].source, { file: join(cwd, 'no-such-file.png') });
+  assert.deepEqual(requests, []);
 });
 
 // Windows has no SIGINT to send to another process (kill ends it at once), so this runs on macOS and Linux.

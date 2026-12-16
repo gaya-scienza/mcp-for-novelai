@@ -25,9 +25,9 @@ async function setup() {
   const repo = openLibraryRepository({ filePath: databasePath }); repos.push(repo);
   const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#9bba89' } }).png().toBuffer();
   const service = new ReferenceImportService(repo, directory, normalizePreset);
-  const archive = async (rows: Array<Record<string, unknown>>, filename = 'botanical.nairp', format = REFERENCE_PRESET_FORMAT) => {
+  const archive = async (rows: Array<Record<string, unknown>>, filename = 'botanical.nairp', format = REFERENCE_PRESET_FORMAT, images: Record<number, Buffer> = {}) => {
     const zip = new JSZip();
-    rows.forEach((row, index) => { zip.file(`images/${index}.png`, bytes); });
+    rows.forEach((row, index) => { zip.file(`images/${index}.png`, images[index] ?? bytes); });
     zip.file('manifest.json', JSON.stringify({ format, version: 1, groups: ['Unused package group'], presets: rows.map((row, index) => ({ asset: `images/${index}.png`, ...row })) }));
     const file = path.join(root, filename); await fs.writeFile(file, await zip.generateAsync({ type: 'nodebuffer' })); return file;
   };
@@ -84,11 +84,40 @@ describe('reference archive preview and confirmed import', () => {
     expect(f.repo.collections('reference').some(group => group.name === 'Unused package group')).toBe(false);
   });
 
-  it.each(['strength', 'informationExtracted', 'fidelity', 'infoExtracted', 'preciseType', 'sourceCategory', 'width', 'name'] as const)('does not collapse a different %s into a legacy duplicate', async field => {
+  it.each(['strength', 'informationExtracted', 'fidelity', 'infoExtracted', 'preciseType', 'sourceCategory', 'name'] as const)('does not collapse a different %s into a legacy duplicate', async field => {
     const f = await setup(); await f.local();
     const changed = { ...sourcePreset, [field]: field === 'preciseType' ? 'character' : field === 'sourceCategory' ? 'pencil' : field === 'name' ? 'Pencil fern' : field === 'width' ? 16 : 0.2 };
     const preview = await f.service.prepare(await f.archive([changed]));
     expect(preview.entries![0].status).toBe('new');
+  });
+
+  it('measures the image instead of trusting the manifest: SHA-256, type, byte length and size, stored under the real extension', async () => {
+    const f = await setup(), jpeg = await sharp({ create: { width: 12, height: 5, channels: 3, background: '#4a7a3c' } }).jpeg().toBuffer();
+    const file = await f.archive([{ ...sourcePreset, width: 999, height: 1, mimeType: 'image/png', sha256: 'f'.repeat(64), byteLength: 3 }], 'measured.nairp', REFERENCE_PRESET_FORMAT, { 0: jpeg });
+    const preview = await f.service.prepare(file);
+    expect(preview.entries![0]).toMatchObject({ status: 'new', parameters: { width: 12, height: 5 } });
+    const result = await f.service.commit(decision(preview)); expect(result).toMatchObject({ ok: true, imported: 1 });
+    const item = f.repo.get('reference_preset', result.entries[0].localId!)!;
+    expect(item.payload).toMatchObject({ width: 12, height: 5, mimeType: 'image/jpeg', sha256: sha(jpeg), byteLength: jpeg.length });
+    expect(path.extname(item.payload.filePath)).toBe('.jpg'); expect(await fs.readFile(item.payload.filePath)).toEqual(jpeg);
+    // The same image under another claimed size is the same content.
+    expect((await f.service.prepare(await f.archive([{ ...sourcePreset, width: 1, height: 1 }], 'again.nairp', REFERENCE_PRESET_FORMAT, { 0: jpeg }))).entries![0].status).toBe('identical');
+  });
+
+  it.each(['character', 'character_mainoutfit', 'style', 'costume', 'character&style', 'character&style_anyoutfit'] as const)('keeps V5 precise strength up to 5, type %s, notes and source through import and export', async preciseType => {
+    const f = await setup(), authored = { ...sourcePreset, preciseType, strength: 3.5, notes: '  Soft light.\nKeep the fern silhouette.  ', sourceUrl: 'https://example.com/fern', sourceAuthor: 'Botanical Studio' };
+    const preview = await f.service.prepare(await f.archive([authored]));
+    expect(preview.entries![0]).toMatchObject({ status: 'new', parameters: { preciseType, strength: 3.5 } });
+    const result = await f.service.commit(decision(preview)); expect(result).toMatchObject({ ok: true, imported: 1 });
+    const item = f.repo.get('reference_preset', result.entries[0].localId!)!;
+    expect(item.payload).toMatchObject({ preciseType, strength: 3.5, notes: authored.notes, sourceUrl: authored.sourceUrl, sourceAuthor: authored.sourceAuthor });
+    activateLibrary(f.repo, { userDataRoot: f.root, libraryDirectory: f.root });
+    const exportedPath = path.join(f.root, 'authored.nairp');
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: exportedPath });
+    expect(await exportReferencePresets({}, f.root)).toMatchObject({ ok: true, count: 1 });
+    const manifest = JSON.parse(await (await JSZip.loadAsync(await fs.readFile(exportedPath))).file('manifest.json')!.async('string'));
+    expect(manifest.presets[0]).toMatchObject({ preciseType, strength: 3.5, notes: authored.notes, sourceUrl: authored.sourceUrl, sourceAuthor: authored.sourceAuthor, filePath: '' });
+    expect((await f.service.prepare(exportedPath)).entries![0].status).toBe('identical');
   });
 
   it('keeps a conflicting source by default and requires an explicit copy that stays idempotent', async () => {
@@ -211,12 +240,16 @@ describe('reference archive preview and confirmed import', () => {
   });
 
   it('shows invalid entries individually and refuses malformed confirmation decisions', async () => {
-    const f = await setup(), file = await f.archive([{ ...sourcePreset, asset: '../fern.png' }, { ...sourcePreset, asset: 'images/missing.png' }, { ...sourcePreset, strength: '0.2' }, { ...sourcePreset, fidelity: 4 }]);
-    const preview = await f.service.prepare(file); expect(preview.entries!.every(entry => entry.status === 'invalid')).toBe(true);
+    const f = await setup(), gif = Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64');
+    const rows = [{ ...sourcePreset, asset: '../fern.png' }, { ...sourcePreset, asset: 'images/missing.png' }, { ...sourcePreset, strength: '0.2' }, { ...sourcePreset, fidelity: 4 },
+      { ...sourcePreset, strength: 5.5 }, { ...sourcePreset, kind: 'vibe', strength: 2 }, { ...sourcePreset, preciseType: 'outfit' }, { ...sourcePreset, notes: 7 }, { ...sourcePreset, sourceAuthor: 'x'.repeat(501) }, sourcePreset, { ...sourcePreset, name: 'Not an image' }];
+    const file = await f.archive(rows, 'invalid.nairp', REFERENCE_PRESET_FORMAT, { 9: gif, 10: Buffer.from('plain text, not an image') });
+    const preview = await f.service.prepare(file); expect(preview.entries!.map(entry => entry.status)).toEqual(rows.map(() => 'invalid'));
+    expect(preview.entries!.slice(9).map(entry => entry.reason)).toEqual(['reference_import.image_format_invalid', 'reference_import.image_format_invalid']);
     const request = decision(preview);
     expect((await f.service.commit({ ...request, decisions: [request.decisions[0], request.decisions[0]] })).ok).toBe(false);
     expect((await f.service.commit({ ...request, surprise: true } as any)).ok).toBe(false);
-    expect(await f.service.commit(request)).toMatchObject({ ok: true, imported: 0, skipped: 4 });
+    expect(await f.service.commit(request)).toMatchObject({ ok: true, imported: 0, skipped: rows.length });
     expect(f.repo.all('reference_preset')).toEqual([]);
   });
 

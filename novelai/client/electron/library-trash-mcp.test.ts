@@ -120,9 +120,9 @@ it('MCP asset_library deletes with CAS, lists every effect, restores and purges;
     { action: 'restore', trashIds: ['not-a-trash-id'] },
     { action: 'purge' },
     { action: 'purge', all: false },
-    { action: 'recently-deleted', limit: 50 },
+    { action: 'recently-deleted', limit: 101 },
   ]) await expect(h.call(args)).rejects.toMatchObject({ code: 'invalid_arguments' });
   expect(h.dispatch).toHaveBeenCalledTimes(before);
   const tool = (await h.client.listTools()).tools.find(value => value.name === 'asset_library')!;
-  expect(tool.description).toMatch(/Recently Deleted.*30 days.*restore \{trashIds\}.*cannot be undone/);
+  expect(tool.description).toMatch(/Recently Deleted.*30 days.*restore \{trashIds\}.*purge \{trashIds\}.*(?:permanently deletes|cannot be undone)/);
 });

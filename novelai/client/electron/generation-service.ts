@@ -13,6 +13,7 @@ import { validFileNamePrefix } from './queue-output';
 import { webpDimensions } from './ipc/image-codec';
 import { withReason } from './host-error';
 import { upstreamReason } from './upstream-reason';
+import { inputSnapshotShas, isInputSnapshot, syncInputSettings } from './input-snapshot';
 
 export type { GenerationJob, GenerationRequest, GenerationSnapshot, GenerationResult } from '../src/workspace/generation-types';
 const MAX_IMAGE = 20 * 1024 * 1024;
@@ -149,6 +150,8 @@ export function createGenerationService(deps: Dependencies) {
         provenance: { jobId: job.jobId, mode: job.mode, originWorkspaceId: job.originWorkspaceId, submittedRevision: job.submittedRevision, actualSeed: job.actualSeed },
         // Saved beside generationOrigin (history queueOrigin), never inside it: older renderers check its key set strictly.
         ...(entry.queue ? { queueOrigin: { ...entry.queue } } : {}),
+        // What the image is made from (inputSnapshot), saved on every record it makes.
+        ...(entry.snapshot.inputSnapshot ? { inputSnapshot: structuredClone(entry.snapshot.inputSnapshot) } : {}),
         onSubmitted() { job.providerOutcome = 'unknown'; emit(entry); },
       });
       if (result.ok && result.items.length) {
@@ -267,6 +270,11 @@ export function createGenerationService(deps: Dependencies) {
       catch (error: any) { return fail(error.code || 'invalid_configuration', error.message || 'Invalid post-processing parameters.', typeof error.reason === 'string' ? error.reason : undefined, error.params); }
       if (args.mode === 'i2i' && (!snapshot.i2i || !Number.isFinite(snapshot.i2i.strength) || snapshot.i2i.strength < 0 || snapshot.i2i.strength > 1)) return fail('invalid_arguments', 'Invalid img2img strength.', 'generation.i2i_strength');
       if (args.mode === 'i2i' || args.mode === 'enhance') snapshot.i2i = { ...snapshot.i2i!, noise: 0, extraNoiseSeed: snapshot.i2i!.extraNoiseSeed > 0 ? snapshot.i2i!.extraNoiseSeed : randomInt(1, 2_147_483_647) };
+      if (snapshot.inputSnapshot !== undefined) {
+        // The input record belongs to this mode and names the extra noise seed drawn just above.
+        if (!isInputSnapshot(snapshot.inputSnapshot) || snapshot.inputSnapshot.mode !== args.mode) return fail('invalid_arguments', 'The frozen input record is malformed or does not match this generation mode.');
+        syncInputSettings(snapshot);
+      }
       if (args.mode === 'inpaint' && manual) {
         // The manual request sizes source and mask itself (inpaintImage: alignment and the adaptive size), as it always did.
         if (!snapshot.inpaint || !NAI_INPAINT_MODELS.some(item => item.value === snapshot.inpaint!.model) || !Number.isFinite(snapshot.inpaint.strength) || snapshot.inpaint.strength < 0 || snapshot.inpaint.strength > 1) return fail('invalid_arguments', 'Invalid inpaint model or strength.', 'generation.inpaint_settings');
@@ -297,6 +305,12 @@ export function createGenerationService(deps: Dependencies) {
       entries.set(jobId, entry); requests.set(JSON.stringify([args.workspaceId, args.requestKey]), jobId); activeId = jobId; emit(entry);
       queueMicrotask(() => { void run(entry); });
       return expose(entry);
+    },
+    /** Input store roots (input-media-store GC): the originals named by the input record of every job that has not ended. */
+    inputRoots(): Set<string> {
+      const roots = new Set<string>();
+      for (const entry of entries.values()) if (!terminal.has(entry.public.status)) for (const sha of inputSnapshotShas(entry.snapshot.inputSnapshot)) roots.add(sha);
+      return roots;
     },
     /** Bytes of frozen image input this job still holds: zero for every part once it ended. */
     heldInputs(raw: unknown) { return heldInputBytes(find(raw).entry); },

@@ -396,6 +396,13 @@
 .cv-lib-tile.is-busy { opacity: .5; }
 .cv-lib-tile .lib-thumb { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-text-3); }
 .cv-lib-tile .lib-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.cv-lib-tile.is-on { border-color: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-accent-soft); }
+.cv-lib-tile-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 4px 3px; font-size: 10.5px; color: #fff; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: linear-gradient(to top, rgba(0, 0, 0, .6), rgba(0, 0, 0, 0)); }
+.cv-lib-tile-check { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--ui-accent); color: #fff; }
+.cv-lib-pickrow { display: flex; gap: 6px; align-items: center; }
+.cv-lib-pickrow .cv-lib-search { flex: 1; min-width: 0; }
+.cv-lib-group { min-width: 120px; max-width: 160px; }
+.cv-ref-origin { font-size: 11px; color: var(--ui-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-lib-preview { position: sticky; bottom: -6px; margin: 6px -6px -6px; }
 /* A reference's add button with its own file input (paste target). */
 .cv-ref-add { display: flex; border-radius: var(--ui-r-m); }

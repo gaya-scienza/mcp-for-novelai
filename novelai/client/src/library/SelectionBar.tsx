@@ -12,6 +12,8 @@ export interface SelectionBarProps {
   collectEntries: MenuEntry[];
   /** Images only: 移到项目 and 导出. */
   projectEntries?: MenuEntry[];
+  /** 参考图 only: 移入分组. */
+  groupEntries?: MenuEntry[];
   onExport?(): void;
   /** Images only: censor and export as JPG. */
   onCensor?(): void;
@@ -22,7 +24,7 @@ export interface SelectionBarProps {
 }
 
 /** The floating bar of a multiple selection (prototype 05). */
-export function SelectionBar({ count, outside = 0, allSelected, loaded, onAll, collectEntries, projectEntries, onExport, onCensor, archived, onArchive, onDelete, onDone }: SelectionBarProps) {
+export function SelectionBar({ count, outside = 0, allSelected, loaded, onAll, collectEntries, projectEntries, groupEntries, onExport, onCensor, archived, onArchive, onDelete, onDone }: SelectionBarProps) {
   const { t } = useUiText();
   const none = count === 0;
   return <div className="lib-selbar" role="toolbar" aria-label={t('sel.label')} data-testid="selection-bar">
@@ -31,6 +33,7 @@ export function SelectionBar({ count, outside = 0, allSelected, loaded, onAll, c
     <span className="lib-selbar-sep" aria-hidden="true" />
     <MenuButton label={t('sel.collect')} entries={collectEntries} placement="top-start">{trigger => <Button {...trigger} size="sm" variant="ghost" icon="collection" disabled={none}>{t('sel.collect')}</Button>}</MenuButton>
     {projectEntries && <MenuButton label={t('sel.project')} entries={projectEntries} placement="top-start">{trigger => <Button {...trigger} size="sm" variant="ghost" icon="group" disabled={none}>{t('sel.project')}</Button>}</MenuButton>}
+    {groupEntries && <MenuButton label={t('sel.group')} entries={groupEntries} placement="top-start">{trigger => <Button {...trigger} size="sm" variant="ghost" icon="group" disabled={none} data-testid="selection-group">{t('sel.group')}</Button>}</MenuButton>}
     {onExport && <Button size="sm" variant="ghost" icon="download" disabled={none} onClick={onExport}>{t('sel.export')}</Button>}
     {onCensor && <Button size="sm" variant="ghost" icon="mosaic" disabled={none} onClick={onCensor} data-testid="selection-censor">{t('cz.openSelection')}</Button>}
     <Button size="sm" variant="ghost" icon="archive" disabled={none} onClick={onArchive}>{archived ? t('sel.unarchive') : t('sel.archive')}</Button>

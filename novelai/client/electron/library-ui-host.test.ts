@@ -1,6 +1,6 @@
 /**
  * Step 4b1: the new library page's reads and actions (src/library/api.ts, data model, receipts) against the real host
- * services — the asset library service, Recently Deleted, the image study service, the history-group store functions
+ * services — the asset library service, Recently Deleted, the history-group store functions
  * and the SQLite library — with real files in a throwaway data root. The window calls these through the same IPC
  * (main.ts novelai:assets passes deletedBy: user); here the IPC hop is the only thing left out.
  */
@@ -57,16 +57,11 @@ async function harness() {
   activateLibraryTrash(trash);
   const { createAssetLibraryService } = await import('./asset-library-service');
   const service = createAssetLibraryService({ repository: repo, trash, toFileUrl: file => `fixture:${file}` });
-  const { createImageStudyService } = await import('./image-studies');
-  const { parseImageStudy } = await import('./image-study-parser');
-  const studies = createImageStudyService({ directory: path.join(library, 'studies'), repository: repo, parse: parseImageStudy });
-  closers.push(() => studies.dispose());
   const storage = await import('./ipc/storage');
   const { selectionOf: _selection, ...actions } = await import('../src/library/api');
   const api = {
     // The window's IPC (main.ts novelai:assets): deletedBy user, and the window's own actions (oss/lib-1103).
     assetLibrary: (args: Record<string, unknown>) => service.asset_library(args, { deletedBy: { kind: 'user' }, window: true }),
-    materialStudies: (args: Record<string, unknown>) => studies.material_studies(args as never),
     renameHistoryGroup: async (id: string, name: string) => storage.renameGroup(id, name),
     deleteHistoryGroup: async (id: string) => storage.removeGroup(id),
     exportHistoryGroup: (id: string) => storage.exportGroup(id),
@@ -77,7 +72,7 @@ async function harness() {
     return repo.put('history', id, { id, filePath: file, fileUrl: `fixture:${file}`, date: '2026-11-03', createdAt: new Date().toISOString(), params: { ...DEFAULT_PARAMS, positivePrompt: `teacup ${id}` }, actualSeed: 7, model: DEFAULT_PARAMS.model, width: 832, height: 1216, ...extra });
   };
   const tag = (name: string) => { const id = randomUUID(), now = new Date().toISOString(); return repo.put('tag', id, { schemaVersion: 1, id, revision: 1, kind: 'tag', name, group: '', notes: '', archived: false, createdAt: now, updatedAt: now, tag: { text: name, source: 'english', target: 'base', category: null } }); };
-  return { repo, service, trash, studies, storage, api, actions, image, tag, output };
+  return { repo, service, trash, storage, api, actions, image, tag, output };
 }
 
 describe('the library page against the real host services', () => {
@@ -206,22 +201,18 @@ describe('the library page against the real host services', () => {
 
   it('imports an image after reading its settings first; the settings can be put on the canvas', async () => {
     const h = await harness();
-    const { readReport, reportHasSettings, applyReportToCanvas, fileBase64, checkImportFile } = await import('../src/library/image-meta');
+    const { readReport, reportHasSettings, applyReportToCanvas, fileBase64, checkImageFile } = await import('../src/library/image-meta');
     const bytes = await novelAiPng('1girl, solo, cherry blossoms, smile');
     const file = new File([bytes], 'pixiv_reference_01.png', { type: 'image/png' });
-    expect(checkImportFile(file)).toEqual({ ok: true });
-    expect(checkImportFile(new File(['x'], 'notes.txt', { type: 'text/plain' }))).toEqual({ ok: false, reason: 'type' });
+    expect(checkImageFile(file)).toEqual({ ok: true });
+    expect(checkImageFile(new File(['x'], 'notes.txt', { type: 'text/plain' }))).toEqual({ ok: false, reason: 'type' });
     const report = readReport(await file.arrayBuffer());
     expect(report.kind).toBe('novelai');
     expect(reportHasSettings(report)).toBe(true);
     expect(report.imported).toMatchObject({ positivePrompt: '1girl, solo, cherry blossoms, smile', steps: 23, seed: 4242 });
-    const result = await h.api.materialStudies({ action: 'import', name: file.name, data: await fileBase64(file) }) as { study: { id: string; metadataStatus: string }; duplicate: boolean };
-    expect(result.duplicate).toBe(false);
-    const model = await import('../src/library/model');
-    const imports = await h.api.assetLibrary({ ...model.listRequest({ type: 'category', category: 'imports' }, { query: '', includeArchived: false, presetFilter: 'all' }), limit: 10 });
-    expect(imports.items.map((item: any) => [item.id, item.payload.study.metadataStatus])).toEqual([[result.study.id, 'generation']]);
-    const again = await h.api.materialStudies({ action: 'import', name: file.name, data: await fileBase64(file) }) as { duplicate: boolean };
-    expect(again.duplicate).toBe(true);
+    const result = await h.api.assetLibrary({ action: 'create', kind: 'reference_preset', patch: { name: file.name }, image: { kind: 'inline', data: await fileBase64(file) } });
+    const imports = await h.api.assetLibrary({ action: 'list', kinds: ['reference_preset'], limit: 10 });
+    expect(imports.items.map((item: any) => [item.id, item.name])).toEqual([[result.item.id, file.name]]);
     // The canvas store saves the recipe through the window API; record those calls instead.
     const setSetting = vi.fn(async () => undefined);
     vi.stubGlobal('window', { naiDesktop: { setSetting } });

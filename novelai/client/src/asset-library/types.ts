@@ -7,5 +7,5 @@ export interface AssetCollection { id: string; name: string; revision?: number; 
 export interface AssetList { items: AssetItem[]; total: number; offset: number; limit: number; hasMore: boolean; revision: number }
 export interface AssetDetail { item: AssetItem; assets: Array<{ id?: string; role?: string; filePath?: string; fileUrl?: string; mimeType?: string; sha256?: string; byteLength?: number }>; links: unknown[]; tags?: HistoryTag[]; tagCoverage?: HistoryTagCoverage }
 export interface AssetLibraryApi { exportAssetImages?: (args: import('./image-export').ImageExportRequest) => Promise<import('./image-export').ImageExportResult>; assetLibrary(args: Record<string, unknown>): Promise<any>; onAssetLibraryChange?: (listener: (event: unknown) => void) => (() => void) }
-export const ASSET_KIND_NAMES: Record<AssetKind, string> = { tag: '标签', combo: '组合', note: '心得', study: '研读作品', history: '生成历史', artist_favorite: '画师收藏', style_preset: 'Style 预设', positive_preset: '正文预设', prompt_chunk: '提示词片段', reference_preset: '参考预设' };
+export const ASSET_KIND_NAMES: Record<AssetKind, string> = { tag: '标签', combo: '组合', note: '心得', history: '生成历史', artist_favorite: '画师收藏', style_preset: 'Style 预设', positive_preset: '正文预设', prompt_chunk: '提示词片段', reference_preset: '参考图' };
 export const assetIdentity = (item: Pick<AssetItem, 'kind'|'id'>) => `${item.kind}:${item.id}`;

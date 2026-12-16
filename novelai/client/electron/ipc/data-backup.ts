@@ -3,6 +3,8 @@ import { validateLibraryPayload } from "../library/validation";
 import { activeLibrary, activeLibraryPaths } from '../library-runtime';
 import { appendLibraryArchive, inspectLibraryArchive, libraryAssetBytes, restoreLibraryArchive } from '../library-archive';
 import { openBackupZip, type ReadableBackupZip } from '../data-backup-zip';
+import { inputExtensions as INPUT_EXTENSIONS } from '../input-image';
+import { pinInput, readInput, snapshotFacts, writeInput } from '../input-media-store';
 import { app, dialog, shell } from "electron";
 import crypto, { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -22,6 +24,8 @@ import type {
   DataBackupStatus,
   HistoryGroup,
   HistoryItem,
+  InputImageFact,
+  InputSnapshot,
   PositivePromptPreset,
   PromptChunk,
   ReferencePreset,
@@ -117,6 +121,8 @@ type PortableHistoryItem = Omit<HistoryItem, "filePath" | "fileUrl"> & {
   filePath?: string;
   fileUrl?: string;
   asset?: AssetReference;
+  /** The recipe inputs its inputSnapshot names (input-media-store blobs), one per distinct SHA-256 that was readable. */
+  inputAssets?: AssetReference[];
 };
 
 type PortableReferencePreset = Omit<ReferencePreset, "filePath" | "fileUrl"> & {
@@ -286,6 +292,45 @@ async function addAsset(
   return reference;
 }
 
+/** The distinct recipe inputs (by SHA-256) an input snapshot names; none for a value that is not one. */
+function inputFacts(snapshot: unknown): InputImageFact[] {
+  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return [];
+  let facts: InputImageFact[];
+  try { facts = snapshotFacts(snapshot as InputSnapshot); } catch { return []; }
+  const seen = new Set<string>();
+  return facts.filter(fact => fact && typeof fact === "object" && /^[a-f0-9]{64}$/.test(String(fact.sha256)) && Object.hasOwn(INPUT_EXTENSIONS, fact.mimeType) && !seen.has(fact.sha256) && !!seen.add(fact.sha256));
+}
+
+/** A recipe input's bytes from the content-addressed input store (pinned while read), carried like any other asset. */
+async function addInputAsset(
+  zip: JSZip,
+  fact: InputImageFact,
+  assetByHash: Map<string, AssetReference>,
+  includeAssets: boolean,
+  onMissing?: () => void,
+): Promise<AssetReference | undefined> {
+  if (!includeAssets) { onMissing?.(); return undefined; }
+  const existing = assetByHash.get(fact.sha256);
+  if (existing) return existing;
+  const extension = INPUT_EXTENSIONS[fact.mimeType], originalName = `input-${fact.sha256.slice(0, 16)}.${extension}`;
+  // A full archive already has this exact CAS entry. Partial category restore can read it directly too.
+  const unified = `library/blobs/${fact.sha256}`;
+  if (zip.file(unified)) {
+    const reference = { asset: unified, sha256: fact.sha256, bytes: fact.byteLength, originalName };
+    assetByHash.set(fact.sha256, reference);
+    return reference;
+  }
+  const release = pinInput(fact.sha256);
+  let bytes: Buffer;
+  try { bytes = readInput(fact); }
+  catch { onMissing?.(); return undefined; }
+  finally { release(); }
+  const reference: AssetReference = { asset: `assets/${fact.sha256}.${extension}`, sha256: fact.sha256, bytes: bytes.length, originalName };
+  zip.file(reference.asset, bytes, { binary: true, compression: "STORE" });
+  assetByHash.set(fact.sha256, reference);
+  return reference;
+}
+
 async function portableHistory(
   item: HistoryItem,
   zip: JSZip,
@@ -294,10 +339,16 @@ async function portableHistory(
   onMissing?: () => void,
 ): Promise<PortableHistoryItem> {
   const { fileUrl: _fileUrl, ...stored } = cloneJson(item);
+  const inputAssets: AssetReference[] = [];
+  for (const fact of inputFacts(item.inputSnapshot)) {
+    const reference = await addInputAsset(zip, fact, assetByHash, includeAssets, onMissing);
+    if (reference) inputAssets.push(reference);
+  }
   return {
     ...stored,
     filePath: "",
     asset: await addAsset(zip, item.filePath, assetByHash, includeAssets, onMissing),
+    ...(inputAssets.length ? { inputAssets } : {}),
   };
 }
 
@@ -487,7 +538,8 @@ async function buildArchive(
     const library = await listReferencePresets(app.getPath("userData"));
     const presets: PortableReferencePreset[] = [];
     for (const preset of library.presets) {
-      const { filePath: _filePath, fileUrl: _fileUrl, ...stored } = cloneJson(preset);
+      // Local file locations stay out of the portable carrier (a migrated study keeps its preview beside the original).
+      const { filePath: _filePath, fileUrl: _fileUrl, previewImages: _previews, ...stored } = cloneJson(preset);
       presets.push({
         ...stored,
         asset: await addAsset(zip, preset.filePath, assetByHash, includeAssets, noteMissing("referencePresets")),
@@ -795,7 +847,7 @@ function validAssetReference(value: unknown): value is AssetReference {
   if (!value || typeof value !== "object") return false;
   const ref = value as Partial<AssetReference>;
   return typeof ref.asset === "string"
-    && /^assets\/[a-f0-9]{64}\.[a-z0-9]{1,8}$/.test(ref.asset)
+    && (/^assets\/[a-f0-9]{64}\.[a-z0-9]{1,8}$/.test(ref.asset) || ref.asset === `library/blobs/${ref.sha256}`)
     && !ref.asset.includes("..")
     && typeof ref.sha256 === "string"
     && /^[a-f0-9]{64}$/.test(ref.sha256)
@@ -820,10 +872,12 @@ async function readAsset(zip: BackupZipReader, value: unknown) {
 async function inspectPortableAssets(zip:BackupZipReader,scope:Set<DataBackupCategory>){
   const missing=new Map<DataBackupCategory,number>(),object=(value:any)=>value&&typeof value==='object'&&!Array.isArray(value);
   const check=async(category:DataBackupCategory,expected:boolean,reference:unknown)=>{if(!expected||!scope.has(category))return;if(!await readAsset(zip,reference))missing.set(category,(missing.get(category)??0)+1);};
-  if(scope.has('imageHistory')){const payload=await readJsonEntry<any>(zip,'data/image-history.json',{});for(const item of Array.isArray(payload?.items)?payload.items:[])await check('imageHistory',object(item),item?.asset);}
+  // A history record's recipe inputs count like its image: each one the snapshot names must be carried and intact.
+  const checkInputs=async(category:DataBackupCategory,item:any)=>{if(!object(item))return;for(const fact of inputFacts(item.inputSnapshot))await check(category,true,(Array.isArray(item.inputAssets)?item.inputAssets:[]).find((reference:unknown)=>validAssetReference(reference)&&reference.sha256===fact.sha256&&reference.bytes===fact.byteLength));};
+  if(scope.has('imageHistory')){const payload=await readJsonEntry<any>(zip,'data/image-history.json',{});for(const item of Array.isArray(payload?.items)?payload.items:[]){await check('imageHistory',object(item),item?.asset);await checkInputs('imageHistory',item);}}
   if(scope.has('referencePresets')){const payload=await readJsonEntry<any>(zip,'data/reference-presets.json',{});for(const preset of Array.isArray(payload?.presets)?payload.presets:[])await check('referencePresets',object(preset),preset?.asset);}
   if(scope.has('promptPresets')){const payload=await readJsonEntry<any>(zip,'data/prompt-presets.json',{});for(const preset of [...(Array.isArray(payload?.stylePromptPresets)?payload.stylePromptPresets:[]),...(Array.isArray(payload?.positivePromptPresets)?payload.positivePromptPresets:[])])for(const preview of Array.isArray(preset?.previewImages)?preset.previewImages:[])await check('promptPresets',object(preview),preview?.asset);}
-  if(scope.has('artistLibrary')){const payload=await readJsonEntry<any>(zip,'data/artist-library.json',{});if(object(payload?.collections))for(const values of Object.values(payload.collections))for(const favorite of Array.isArray(values)?values:[])await check('artistLibrary',object((favorite as any)?.image),(favorite as any)?.image?.asset);}
+  if(scope.has('artistLibrary')){const payload=await readJsonEntry<any>(zip,'data/artist-library.json',{});if(object(payload?.collections))for(const values of Object.values(payload.collections))for(const favorite of Array.isArray(values)?values:[]){await check('artistLibrary',object((favorite as any)?.image),(favorite as any)?.image?.asset);await checkInputs('artistLibrary',(favorite as any)?.image);}}
   return missing;
 }
 
@@ -883,6 +937,8 @@ function safeHistoryShape(raw: PortableHistoryItem): Omit<HistoryItem, "id" | "f
     feature: typeof raw.feature === "string" ? raw.feature : undefined,
     ...(Object.hasOwn(raw, "characterSnapshot") ? { characterSnapshot: readCharacterSnapshot(raw.characterSnapshot) } : {}),
     ...(Array.isArray(raw.characterPrompts) ? { characterPrompts: [...raw.characterPrompts] } : {}),
+    // What the image was made from: kept as recorded and checked with the whole record (preflight and commit).
+    ...(Object.hasOwn(raw, "inputSnapshot") && raw.inputSnapshot !== undefined ? { inputSnapshot: cloneJson(raw.inputSnapshot) } : {}),
   };
 }
 
@@ -899,10 +955,12 @@ interface LegacyImportGuard {
   written: string[];
   /** Folders this import created ({ top: first new folder, leaf }), removed again on an abort if empty. */
   folders: Array<{ top: string; leaf: string }>;
+  /** Pins of the recipe inputs this import wrote, released once the records naming them are saved (or the import stops). */
+  inputPins: Array<() => void>;
 }
 function legacyImportGuard(library: ReturnType<typeof activeLibrary>): LegacyImportGuard {
   const ids = (kind: 'history' | 'artist_favorite' | 'style_preset' | 'positive_preset' | 'prompt_chunk') => library?.trashedIds(kind) ?? new Set<string>();
-  return { trashed: { history: ids('history'), artist_favorite: ids('artist_favorite'), style_preset: ids('style_preset'), positive_preset: ids('positive_preset'), prompt_chunk: ids('prompt_chunk') }, inTrash: 0, written: [], folders: [] };
+  return { trashed: { history: ids('history'), artist_favorite: ids('artist_favorite'), style_preset: ids('style_preset'), positive_preset: ids('positive_preset'), prompt_chunk: ids('prompt_chunk') }, inTrash: 0, written: [], folders: [], inputPins: [] };
 }
 /**
  * The first folder `fs.mkdir(folder, { recursive: true })` created, as a plain absolute path, or undefined. On Windows
@@ -1032,6 +1090,15 @@ async function restoreHistoryItem(
   await atomicWrite(destination.filePath, asset.bytes);
   state.guard.written.push(destination.filePath);
   if (destination.renamed) state.imported.renamed += 1;
+  // Its recipe inputs go to the content-addressed input store (an input already there is verified and kept). One the
+  // backup does not carry intact stays named by the record; the archive's integrity already reports it as missing.
+  for (const fact of inputFacts(raw.inputSnapshot)) {
+    const reference = (Array.isArray(raw.inputAssets) ? raw.inputAssets : []).find(value => validAssetReference(value) && value.sha256 === fact.sha256 && value.bytes === fact.byteLength);
+    const input = reference ? await readAsset(zip, reference) : null;
+    if (!input) continue;
+    state.guard.inputPins.push(pinInput(fact.sha256));
+    writeInput(fact, input.bytes);
+  }
   let id = typeof raw.id === "string" && raw.id && !state.importedIds.has(raw.id)
     ? raw.id
     : randomUUID();
@@ -1130,6 +1197,8 @@ async function restoreReferencePresets(
       sourceGameNames: raw.sourceGameNames,
       sourceGameId: raw.sourceGameId,
       sourceCategory: raw.sourceCategory,
+      // Authored text of a reference image (also of one migrated from an imported study); checked where it is saved.
+      ...{ notes: raw.notes, sourceUrl: raw.sourceUrl, sourceAuthor: raw.sourceAuthor, originalName: raw.originalName },
     }, app.getPath("userData"));
     if (result.ok) {
       hashes.add(asset.reference.sha256);
@@ -1662,6 +1731,8 @@ export async function importDataBackup(
       renamed: counters.renamed,
       rescueBackupPath: rescue.path,
     };
+  } finally {
+    for (const release of guard.inputPins.splice(0)) release();
   }
   }finally{await archive.zip.close();}
 }

@@ -3,6 +3,7 @@ import { supportsNAICharacterPrompts, supportsNAIPreciseReference, supportsNAIVi
 import { appendPromptChunk } from '../prompt-chunks';
 import type { AssetItem } from './types';
 import { applyStylePresetToCanvas, stylePresetApplyOptions } from '../canvas/style-preset-apply';
+import { referencePresetOrigin } from './reference-input';
 
 /** Which prompt field an item goes into when it is used on the canvas. */
 export type MaterialApplicationTarget = { field?: 'style' | 'positive' | 'negative' | 'character' | 'reference'; characterId?: string };
@@ -67,8 +68,10 @@ export async function applyLibraryItem(item: AssetItem, scope: Scope, store: Ret
     const current = live ? useAppStore.getState() : store;
     ensureSupported(current.params.model);
     const id = crypto.randomUUID(), previewUrl = result.preset.fileUrl;
-    if (payload.kind === 'vibe') current.addVibeImage({ id, previewUrl, base64: result.base64, infoExtracted: payload.infoExtracted, strength: payload.strength });
-    else current.addPreciseReference({ id, previewUrl, base64: result.base64, type: payload.preciseType, strength: payload.strength, fidelity: payload.fidelity, informationExtracted: 1, srcWidth: payload.width, srcHeight: payload.height });
+    // The origin names this 参考图 (and the version used) in the input snapshot of the images made with it.
+    const origin = referencePresetOrigin(item);
+    if (payload.kind === 'vibe') current.addVibeImage({ id, previewUrl, base64: result.base64, infoExtracted: payload.infoExtracted, strength: payload.strength, origin });
+    else current.addPreciseReference({ id, previewUrl, base64: result.base64, type: payload.preciseType, strength: payload.strength, fidelity: payload.fidelity, informationExtracted: 1, srcWidth: payload.width, srcHeight: payload.height, origin });
     return '已加入基础参考图，采用所选素材版本的参数，尚未生成。';
   }
   if (item.kind === 'artist_favorite') {

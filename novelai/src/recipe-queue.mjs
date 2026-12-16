@@ -4,13 +4,12 @@
  * Composes exactly six fixed host methods — put_queue_recipe, read_queue_recipe,
  * preview_queue_recipe, lookup_queue_request, enqueue_queue_recipes and (only to
  * check a stuck unknown receipt against the queue) list_queue — plus the source
- * reads of src/recipe-sources.mjs (asset_library {action:image}).
+ * reads and memory-only staging of src/recipe-sources.mjs.
  *
  * What this module adds on top of the host:
  * - six modes (t2i, i2i, inpaint, enhance, upscale, director). Image modes reference
- *   their source by history identity, or (issue #2) by study identity for an image
- *   imported with material_studies; the host stores that reference and rereads the
- *   original. Inpaint masks are built locally (src/recipe-masks.mjs) and
+ *   a library original, a staged upload or a history input. New inpaint masks
+ *   are built locally (src/recipe-masks.mjs) and
  *   stored inline with their spec as provenance. Every read asks the host to omit
  *   image bytes (assetData:"omit"); a host too old to know that answers host_outdated;
  * - visible corrections (0.2.0). put_queue_recipe accepts out-of-range values and
@@ -46,7 +45,7 @@ import { createHash } from 'node:crypto';
 import { BridgeError } from './bridge-client.mjs';
 import { MAX_QUEUE_ITEMS, cleanedBatchInstruction, compactQueuedBatch } from './queue-control.mjs';
 import { buildMask } from './recipe-masks.mjs';
-import { RECIPE_SOURCE_HOST_METHODS, maskProvenance, maskReadback, prepareMaskSpec, readAlphaImages, readSourceMetadata, sourceIdentity } from './recipe-sources.mjs';
+import { RECIPE_SOURCE_HOST_METHODS, historyInputIdentity, libraryIdentity, maskProvenance, maskReadback, prepareMaskSpec, readAlphaImages, readHistoryMask, readSourceMetadata, sourceIdentity } from './recipe-sources.mjs';
 import { STYLE_PRESET_TEXT_FIELDS, applyStylePreset, readStylePreset } from './style-preset.mjs';
 
 export { RECIPE_SOURCE_HOST_METHODS } from './recipe-sources.mjs';
@@ -243,7 +242,7 @@ const CHARACTER_KEYS = ['prompt', 'negativePrompt', 'useCoords', 'x', 'y'];
 const FIXED_PARAM_DEFAULTS = Object.freeze({ smea: false, smeaDyn: false, variety: false, fileNamePrefix: '' });
 // Host codes that are explicit refusals of a put: nothing usable was saved. queue_storage_failed is
 // the host's storage refusal (record/byte quota full, storage not owned), raised before publication.
-// recipe_source_* are the host's explicit answers about a referenced history or study source (busy: retry the same call later).
+// recipe_source_* are the host's explicit answers about a referenced history or preset source (busy: retry the same call later).
 const SOURCE_REJECTED = ['recipe_source_unavailable', 'recipe_source_changed', 'recipe_source_busy', 'unsupported_reference_source'];
 const PUT_REJECTED = new Set(['invalid_argument', 'invalid_arguments', 'recipe_conflict', 'unsupported_reference', 'unsupported_mode', 'queue_input_too_large', 'recipe_changed', 'queue_storage_failed', ...SOURCE_REJECTED]);
 // Host codes that are explicit refusals of an enqueue (the former enqueue core's rejectedCodes plus the host's own
@@ -563,7 +562,7 @@ export function resolveRecipe(given, { stylePreset = null } = {}) {
   }
   if (mode === 'inpaint') {
     plan.inpaint = { strength: clamped(args.strength, 0, 1, 'strength', warnings) };
-    plan.mask = prepareMaskSpec(args.mask);
+    plan.mask = args.mask?.kind === 'history_input' ? sourceIdentity(args.mask, 'mask') : prepareMaskSpec(args.mask);
   }
   if (mode === 'upscale' || mode === 'director') {
     // 0.2.0: a source over 1,048,576 pixels is downscaled by default (source_downscaled); only an explicit false refuses it.
@@ -746,29 +745,29 @@ function generationParams(plan, size) {
     ...(plan.effort === 'medium' ? { effort: 'medium' } : {}) };
 }
 
-/** The host reference of a source identity: history {kind, id, revision, assetId}; study {kind, id, revision} (no assetId). */
-const hostReference = source => source.kind === 'study' ? { kind: 'study', id: source.studyId, revision: source.studyRevision }
-  : { kind: 'history', id: source.historyId, revision: source.historyRevision, assetId: source.assetId };
+/** Every source is hash-bound, regardless of whether the host will reopen a library original or a blob. */
+function imageAsset(role, image) {
+  const facts = { role, mimeType: image.mimeType, sha256: image.sha256, byteLength: image.byteLength };
+  if (image.kind === 'inbox') return { ...facts, ticket: image.ticket, origin: { kind: 'file', ...(image.name && { name: image.name }) } };
+  if (image.kind === 'history_input') return { ...facts, historyInput: historyInputIdentity(image) };
+  return { ...facts, ref: libraryIdentity(image) };
+}
 
-/**
- * The exact {mode, authored, assets} sent to put_queue_recipe / preview_queue_recipe. The source is a history or
- * study reference bound to the registered original's sha256 and byteLength; the inpaint mask is inline with its
- * spec as provenance.
- */
+/** The exact {mode, authored, assets} sent to put_queue_recipe / preview_queue_recipe. */
 export function recipePreparation(plan, { source = null, size = null, mask = null, references = [] } = {}) {
   const { mode } = plan;
-  const assets = source ? [{ role: 'source', mimeType: source.mimeType, ref: hostReference(source), sha256: source.sha256, byteLength: source.byteLength }] : [];
-  // Precise references: the settings are authored, each image is a library reference under the role preciseReferences:N.
+  const assets = source ? [imageAsset('source', source)] : [];
+  // Precise references: the settings are authored, each image is bound under the role preciseReferences:N.
   // A recipe without references is sent exactly as before they existed (no field, no asset).
   const planned = plan.references ?? [];
   if (planned.length !== references.length) invalid('Every reference needs the metadata of its image.');
   const referenced = planned.length ? { preciseReferences: planned.map(({ type, strength, fidelity }) => ({ type, strength, fidelity })) } : {};
-  const referenceAssets = references.map((image, index) => ({ role: `preciseReferences:${index}`, mimeType: image.mimeType, ref: hostReference(image), sha256: image.sha256, byteLength: image.byteLength }));
+  const referenceAssets = references.map((image, index) => imageAsset(`preciseReferences:${index}`, image));
   if (mode === 't2i') return { mode, authored: { params: generationParams(plan, plan.size), charCaptions: plan.charCaptions, ...referenced }, assets: [...assets, ...referenceAssets] };
   if (mode === 'i2i') return { mode, authored: { params: generationParams(plan, size), charCaptions: plan.charCaptions, i2iParams: { strength: plan.i2i.strength, noise: 0, extraNoiseSeed: plan.i2i.extraNoiseSeed ?? 0 }, i2iSizeMode: 'manual', ...referenced }, assets: [...assets, ...referenceAssets] };
   if (mode === 'enhance') return { mode, authored: { params: generationParams(plan, size), charCaptions: plan.charCaptions, i2iParams: { extraNoiseSeed: plan.enhance.extraNoiseSeed ?? 0 }, enhanceMagnitude: plan.enhance.magnitude, enhanceScale: plan.enhance.scale, ...referenced }, assets: [...assets, ...referenceAssets] };
   if (mode === 'inpaint') return { mode, authored: { params: {}, inpaintModel: inpaintModelFor(plan.generation.model), inpaintStrength: plan.inpaint.strength, inpaintRecipe: generationParams(plan, size) },
-    assets: [...assets, { role: 'mask', mimeType: 'image/png', data: mask.png.toString('base64'), provenance: mask.provenance }] };
+    assets: [...assets, mask.kind === 'history_input' ? imageAsset('mask', mask) : { role: 'mask', mimeType: 'image/png', data: mask.png.toString('base64'), provenance: mask.provenance }] };
   if (mode === 'upscale') return { mode, authored: { params: {}, upscaleScale: 2 }, assets };
   return { mode, authored: { params: {}, directorTool: plan.director.tool, augmentOptions: { ...plan.director.options } }, assets };
 }
@@ -832,17 +831,27 @@ function validateSnapshotShape(snapshot, { preview = false } = {}) {
   }
 }
 
-/** A stored reference: history {kind, id, revision, assetId}; study {kind, id, revision} with no assetId (issue #2). */
+/** A stored reference: history {kind, id, revision, assetId}; preset {kind, id, revision} with no assetId. */
 const referenceShape = ref => record(ref) && typeof ref.id === 'string' && Number.isSafeInteger(ref.revision)
-  && (ref.kind === 'history' ? typeof ref.assetId === 'string' : ref.kind === 'study' && !Object.hasOwn(ref, 'assetId'));
+  && (ref.kind === 'history' ? typeof ref.assetId === 'string' : ref.kind === 'reference_preset' && !Object.hasOwn(ref, 'assetId'));
 
-/** assetRefs / assetBytes / assetProvenance (present only when there is something to report) must be well formed and agree with the snapshot. */
+/** assetRefs / assetBlobs / assetBytes / assetProvenance (present only when there is something to report) must be well formed and agree with the snapshot. */
 function validateAssetDetails(result) {
   const assets = result.snapshot.reviewInput.assets;
-  if (result.assetRefs !== undefined) {
-    if (!Array.isArray(result.assetRefs) || result.assetRefs.some(item => !record(item) || (item.role !== 'source' && !/^preciseReferences:\d+$/.test(item.role ?? '')) || !referenceShape(item.ref)
-      || !HASH.test(item.sha256 ?? '') || !Number.isSafeInteger(item.byteLength) || item.byteLength < 1 || assets.find(asset => asset.role === item.role)?.sha256 !== item.sha256))
-      invalidResponse('The host returned an inconsistent recipe source reference.');
+  const seen = new Set();
+  for (const key of ['assetRefs', 'assetBlobs']) {
+    if (result[key] === undefined) continue;
+    if (!Array.isArray(result[key])) invalidResponse(`The host returned invalid ${key}.`);
+    for (const item of result[key]) {
+      const blob = key === 'assetBlobs';
+      const stored = assets.find(asset => asset.role === item?.role);
+      if (!stored || seen.has(item.role) || !Number.isSafeInteger(item.byteLength) || item.byteLength < 1 || stored.sha256 !== item.sha256
+        || (blob ? Object.hasOwn(item, 'ref') || stored.mimeType !== item.mimeType || (item.origin !== undefined && !record(item.origin))
+            || (result.assetBytes?.[item.role] !== undefined && result.assetBytes[item.role] !== item.byteLength)
+          : !referenceShape(item.ref) || (item.role !== 'source' && !/^preciseReferences:\d+$/.test(item.role))))
+        invalidResponse(`The host returned an inconsistent recipe ${blob ? 'image blob' : 'source reference'}.`);
+      seen.add(item.role);
+    }
   }
   if (result.assetBytes !== undefined && (!record(result.assetBytes) || Object.values(result.assetBytes).some(value => !Number.isSafeInteger(value) || value < 0))) invalidResponse('The host returned invalid recipe asset sizes.');
   if (result.assetProvenance !== undefined && (!record(result.assetProvenance) || Object.values(result.assetProvenance).some(value => !record(value)))) invalidResponse('The host returned invalid recipe asset provenance.');
@@ -918,23 +927,24 @@ const oneSample = snapshot => {
  */
 function imageIdentityProblems(result, source, mask, references = []) {
   const problems = [], assets = result.snapshot.reviewInput.assets;
-  // Every reference image must be the registered original that was named, under its own role, and nothing more.
-  references.forEach((image, index) => {
-    const role = `preciseReferences:${index}`, stored = assets.find(asset => asset.role === role), ref = result.assetRefs?.find(item => item.role === role);
-    if (stored?.sha256 !== image.sha256) problems.push(`references.${index}.sha256`);
-    if (stored && (stored.width !== image.width || stored.height !== image.height)) problems.push(`references.${index}.size`);
-    if (!ref || !sameValue(ref.ref, hostReference(image)) || ref.sha256 !== image.sha256 || ref.byteLength !== image.byteLength) problems.push(`references.${index}.ref`);
-  });
-  if (assets.filter(asset => /^preciseReferences:\d+$/.test(asset.role)).length !== references.length) problems.push('references.length');
-  if (source) {
-    const stored = assets.find(asset => asset.role === 'source'), ref = result.assetRefs?.find(item => item.role === 'source');
-    if (stored?.sha256 !== source.sha256) problems.push('source.sha256');
-    // The size rules above were checked against the library's metadata; the host must have decoded the same size.
-    if (stored && (stored.width !== source.width || stored.height !== source.height)) problems.push('source.size');
-    // The stored reference must be the requested one, kind included (a study reference carries no assetId).
-    if (!ref || !sameValue(ref.ref, hostReference(source)) || ref.sha256 !== source.sha256 || ref.byteLength !== source.byteLength) problems.push('source.ref');
+  function check(role, label, image) {
+    const stored = assets.find(asset => asset.role === role);
+    if (stored?.sha256 !== image.sha256) problems.push(`${label}.sha256`);
+    if (stored && (stored.width !== image.width || stored.height !== image.height)) problems.push(`${label}.size`);
+    if (stored && stored.mimeType !== image.mimeType) problems.push(`${label}.mimeType`);
+    const expected = libraryIdentity(image), ref = result.assetRefs?.find(item => item.role === role);
+    if (expected) {
+      if (!ref || !sameValue(ref.ref, expected) || ref.sha256 !== image.sha256 || ref.byteLength !== image.byteLength) problems.push(`${label}.ref`);
+    } else {
+      const blob = result.assetBlobs?.find(item => item.role === role);
+      if (ref || (blob?.byteLength ?? result.assetBytes?.[role]) !== image.byteLength) problems.push(`${label}.blob`);
+    }
   }
-  if (mask && assets.find(asset => asset.role === 'mask')?.sha256 !== mask.sha256) problems.push('mask.sha256');
+  references.forEach((image, index) => check(`preciseReferences:${index}`, `references.${index}`, image));
+  if (assets.filter(asset => /^preciseReferences:\d+$/.test(asset.role)).length !== references.length) problems.push('references.length');
+  if (source) check('source', 'source', source);
+  if (mask?.kind === 'history_input') check('mask', 'mask', mask);
+  else if (mask && assets.find(asset => asset.role === 'mask')?.sha256 !== mask.sha256) problems.push('mask.sha256');
   return problems;
 }
 
@@ -1063,22 +1073,23 @@ function postprocessView(input) {
   return { effective, request, authored: mode === 'upscale' ? { scale: authored.upscaleScale ?? null } : { tool, ...used } };
 }
 
-/** The source by history or study identity (from assetRefs) with the stored original's facts; an embedded source has no identity. */
+/** The source by history or preset identity (from assetRefs) with the stored original's facts; an embedded source has no identity. */
 function sourceReadback(result) {
   const input = result.snapshot.reviewInput, asset = input.assets.find(item => item.role === 'source');
   if (!asset || input.mode === 't2i') return undefined;
   const ref = result.assetRefs?.find(item => item.role === 'source');
-  const identity = !ref ? { kind: 'embedded' } : ref.ref.kind === 'study' ? { kind: 'study', studyId: ref.ref.id, studyRevision: ref.ref.revision }
+  const blob = result.assetBlobs?.find(item => item.role === 'source');
+  const identity = !ref ? { kind: 'embedded', ...(blob?.origin && { origin: blob.origin }) } : ref.ref.kind === 'reference_preset' ? { kind: 'reference_preset', referenceId: ref.ref.id, referenceRevision: ref.ref.revision }
     : { kind: 'history', historyId: ref.ref.id, historyRevision: ref.ref.revision, assetId: ref.ref.assetId };
   return { ...identity,
-    sha256: asset.sha256, mimeType: asset.mimeType, width: asset.width ?? null, height: asset.height ?? null, byteLength: ref?.byteLength ?? result.assetBytes?.source ?? null };
+    sha256: asset.sha256, mimeType: asset.mimeType, width: asset.width ?? null, height: asset.height ?? null, byteLength: ref?.byteLength ?? blob?.byteLength ?? result.assetBytes?.source ?? null };
 }
 
 /**
  * Compact view of the effective input the host builder actually produced, plus
  * the full effective request. Automatic quality and UC preset text are read off
  * the builder's own output (the text appended after the authored prompt), not
- * recomputed from a local table. Image modes add the source (history or study
+ * recomputed from a local table. Image modes add the source (history or preset
  * identity, sha256, size) and, for inpaint, the mask (cells, layers and spec from its
  * stored provenance; `built` supplies the full spec at prepare/preview time).
  */
@@ -1429,7 +1440,7 @@ const boundedSignal = (signal, ms) => AbortSignal.any([...(signal ? [signal] : [
  * shorten or lengthen a settle. `monotonicNow`, `settleBudgetMs`, `pollMs` and `sleep`
  * exist only so tests can inject time; tool arguments never reach them.
  */
-export function createRecipeQueue({ bridge, monotonicNow = () => performance.now(), settleBudgetMs = SETTLE_BUDGET_MS, pollMs = SETTLE_POLL_MS, sleep = defaultSleep } = {}) {
+export function createRecipeQueue({ bridge, readInputFile, monotonicNow = () => performance.now(), settleBudgetMs = SETTLE_BUDGET_MS, pollMs = SETTLE_POLL_MS, sleep = defaultSleep } = {}) {
   if (!bridge || typeof bridge.call !== 'function') throw new TypeError('A bridge client is required.');
   if (typeof monotonicNow !== 'function' || typeof sleep !== 'function' || ![settleBudgetMs, pollMs].every(value => Number.isSafeInteger(value) && value >= 0)) throw new TypeError('Invalid settle clock.');
   // mismatched: revisions prepare_recipe reported as recipe_input_mismatch (enqueue warns, never blocks).
@@ -1502,9 +1513,10 @@ export function createRecipeQueue({ bridge, monotonicNow = () => performance.now
     // Image modes: source metadata (thumbnail read), the size rules, then for inpaint the alpha originals and the mask.
     let source = null, size = null, built = null, provenance = null;
     if (plan.source) {
-      source = await readSourceMetadata(bridge, plan.source, { signal });
+      source = await readSourceMetadata(bridge, plan.source, { signal, readInputFile });
       size = checkRecipeSource(plan, source);
-      if (mode === 'inpaint') {
+      if (plan.mask?.kind === 'history_input') built = await readHistoryMask(bridge, plan.mask, source, signal);
+      else if (mode === 'inpaint') {
         built = buildMask(plan.mask.spec, { width: source.width, height: source.height, alphaImages: await readAlphaImages(bridge, plan.mask.alphaRefs, { signal }) });
         provenance = maskProvenance(built);
       }
@@ -1515,11 +1527,11 @@ export function createRecipeQueue({ bridge, monotonicNow = () => performance.now
       const read = new Map();
       for (const [index, reference] of plan.references.entries()) {
         const key = JSON.stringify(reference.image);
-        if (!read.has(key)) read.set(key, await readSourceMetadata(bridge, reference.image, { signal, path: `references[${index}].image` }));
+        if (!read.has(key)) read.set(key, await readSourceMetadata(bridge, reference.image, { signal, readInputFile, path: `references[${index}].image` }));
         references.push(read.get(key));
       }
     }
-    const preparation = recipePreparation(plan, { source, size, mask: built && { png: built.png, provenance }, references });
+    const preparation = recipePreparation(plan, { source, size, mask: provenance ? { png: built.png, provenance } : built, references });
     const presetUsed = plan.stylePreset ? { stylePreset: plan.stylePreset } : {};
     if (plan.preview) return { ...await previewRecipe({ plan, preparation, source, built, provenance, references, signal }), ...presetUsed };
     const receipt = { putAttempted: true, generationSubmitted: false };

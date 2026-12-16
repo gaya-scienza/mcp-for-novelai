@@ -1,6 +1,7 @@
 import { normalizeGenerateParams, type WorkingImage } from "../types";
 import { imageBase64, imageMime, type CreativeState } from "./state";
 import type { GenerationMode } from "./generation-types";
+import { inputOriginsOf, type InputOrigins } from "./input-origins";
 
 export interface PromptReviewAsset {
   role: string;
@@ -15,6 +16,8 @@ export interface PromptReviewPreparation {
   mode: GenerationMode;
   authored: Record<string, any>;
   assets: Array<{ role: string; mimeType: string; data: string }>;
+  /** Where the source and each reference came from (input-origins.ts); beside the review input, never inside it. */
+  inputOrigins?: InputOrigins;
 }
 export interface PromptReviewInput {
   mode: GenerationMode;
@@ -74,5 +77,6 @@ export async function collectPromptReview(
     const data = imageBase64(item.base64, key);
     assets.push({ role: `${key}:${index}`, mimeType: imageMime(data), data });
   }
-  return { mode, authored, assets };
+  const inputOrigins = inputOriginsOf(state, source);
+  return { mode, authored, assets, ...(inputOrigins ? { inputOrigins } : {}) };
 }

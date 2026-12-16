@@ -82,7 +82,7 @@ export function createLibraryWindow(options: LibraryWindowOptions) {
   function list(args: Record<string, any>) {
     const selected = args.collectionId ? options.collection(args.collectionId) : null;
     const filters: ListFilters = {
-      kinds: args.kinds, query: args.query, sortBy: args.sortBy, sortDirection: args.sortDirection,
+      kinds: args.kinds, query: args.query, group: args.group, referenceKind: args.referenceKind, preciseType: args.preciseType, sortBy: args.sortBy, sortDirection: args.sortDirection,
       ...(args.archived === 'only' ? { archivedOnly: true } : { includeArchived: args.archived === 'include' }),
       ...(selected ? { collectionId: selected.id, collectionNamespace: selected.namespace } : {}),
       // Prompt tags of history images (step 4c1): the repository's history_tags index, all or any of them.
@@ -101,16 +101,16 @@ export function createLibraryWindow(options: LibraryWindowOptions) {
     const records = repo.getMany(page), previews = repo.previewAssets(records);
     const items = records.map(item => {
       const preview = previews.get(JSON.stringify([item.kind, item.id]));
-      const shown = item.kind === 'history' ? compactHistoryItem(item) : item.kind === 'study' ? { ...item, payload: { ...item.payload, sections: undefined } } : item;
+      const shown = item.kind === 'history' ? compactHistoryItem(item) : item;
       return { ...shown, ...(preview ? { preview: describeAssetPreview(item, preview) } : {}) };
     });
     const result: Record<string, unknown> = { items, total, offset, limit, hasMore: offset + items.length < total, revision: current.revision };
     if (args.summary) {
       // Days of the result (their order in the list), and the choices of the view before its own image filters.
       const days = new Map<string, number>(), models = new Map<string, number>(), agents = new Map<string, number>(), months = new Map<string, number>();
-      for (const index of order ?? current.facts.keys()) { const facts = current.facts[index]; if (facts.kind === 'history' || facts.kind === 'study') bump(days, localDayKey(facts.createdAt)); }
+      for (const index of order ?? current.facts.keys()) { const facts = current.facts[index]; if (facts.kind === 'history' || facts.kind === 'reference_preset') bump(days, localDayKey(facts.createdAt)); }
       for (const facts of current.facts) {
-        if (facts.kind !== 'history' && facts.kind !== 'study') continue;
+        if (facts.kind !== 'history' && facts.kind !== 'reference_preset') continue;
         const model = modelOfFacts(facts); if (model) bump(models, model);
         const source = sourceOfFacts(facts, batches); if (source.kind === 'agent' && source.label !== 'Agent') bump(agents, source.label);
         const day = localDayKey(facts.createdAt); if (day !== 'unknown') bump(months, day.slice(0, 7));

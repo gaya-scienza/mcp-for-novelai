@@ -9,13 +9,14 @@ import { showToast } from '../ui';
 import { uiLangOf, uiText } from '../ui/i18n';
 import { metadataSnapshotToFile } from '../metadata-snapshot';
 import { creativeMode } from './workbench-navigation';
+import type { InputOrigin } from '../types';
 
-export type ActionImage = { id?: string; name?: string; filePath?: string; fileUrl?: string; width?: number; height?: number };
+export type ActionImage = { id?: string; name?: string; filePath?: string; fileUrl?: string; width?: number; height?: number; /** The registered original asset (history: its origin's assetId). */ assetId?: string };
 export function imageFromAssetDetail(detail: AssetDetail): ActionImage | null {
   const payload = detail.item.payload;
   const asset = detail.assets.find(value => value.role === 'original') ?? detail.assets.find(value => value.fileUrl || value.filePath);
-  if (!asset) return null;
-  return { id: detail.item.id, name: detail.item.name, filePath: asset.filePath, fileUrl: asset.fileUrl, ...(detail.item.kind === 'history' ? { width: payload.width, height: payload.height } : {}) };
+  if (!asset) return detail.item.kind === 'reference_preset' && (payload?.filePath || payload?.fileUrl) ? { id: detail.item.id, name: detail.item.name, filePath: payload.filePath, fileUrl: payload.fileUrl, width: payload.width, height: payload.height } : null;
+  return { id: detail.item.id, name: detail.item.name, filePath: asset.filePath, fileUrl: asset.fileUrl, ...(asset.id ? { assetId: asset.id } : {}), ...(detail.item.kind === 'history' || detail.item.kind === 'reference_preset' ? { width: payload.width, height: payload.height } : {}) };
 }
 /** A refusal with the reason the window renders in its language (src/host-errors/library.ts; step 4c1). */
 const imageRefused = (reason: string, message: string) => Object.assign(new Error(message), { code: 'invalid_source', reason });
@@ -50,7 +51,7 @@ export function currentInputMode(): GenerationSourceMode {
  * choice; a toast offers to undo it (undo_edit). The old review dialog of this step is gone. A refusal is thrown as an
  * Error whose message is already in the interface language.
  */
-export async function stageImageInput(image: ActionImage | File, mode = currentInputMode()) {
+export async function stageImageInput(image: ActionImage | File, mode = currentInputMode(), origin?: InputOrigin) {
   const lang = uiLangOf(useAppStore.getState().settings?.language);
   const text = (key: Parameters<typeof uiText>[1], params?: Record<string, string | number>) => uiText(lang, key, params);
   const controller = getWorkspaceRuntime();
@@ -58,7 +59,7 @@ export async function stageImageInput(image: ActionImage | File, mode = currentI
   const name = image instanceof File ? image.name : image.name || image.filePath?.split(/[\\/]/).pop() || 'source';
   let draft: Awaited<ReturnType<typeof controller.stageClientSource>>;
   try {
-    draft = await controller.stageClientSource({ id: image instanceof File ? crypto.randomUUID() : image.id || crypto.randomUUID(), role: 'workbenchImage', mimeType: 'image/png' }, mode, () => actionImageBytes(image), name);
+    draft = await controller.stageClientSource({ id: image instanceof File ? crypto.randomUUID() : image.id || crypto.randomUUID(), role: 'workbenchImage', mimeType: 'image/png' }, mode, () => actionImageBytes(image), name, undefined, origin ?? (image instanceof File ? { kind: 'file', name: image.name } : undefined));
   } catch (error) { throw new Error(sourceErrorText(error, lang)); }
   if (!draft) return;
   try {

@@ -42,9 +42,8 @@ describe("motion without GSAP", () => {
   });
 
   // Step 4c2: the old select menu (components/ui.tsx) and its exit animation (animateOut) were removed.
-  it("drives the reference preset page, and the client no longer depends on GSAP", () => {
+  it("the client no longer depends on GSAP", () => {
     const presets = readFileSync(new URL("./library/ReferencePresets.tsx", import.meta.url), "utf8");
-    expect(presets).toContain('animateIn(section, "translateY(10px)", 240)');
     expect(presets).not.toMatch(/gsap/i);
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     expect(pkg.dependencies).not.toHaveProperty("gsap");

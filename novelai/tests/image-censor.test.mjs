@@ -18,13 +18,13 @@ const png = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG
 const pngBytes = Buffer.from(png, 'base64');
 const sha = value => createHash('sha256').update(value).digest('hex');
 const HISTORY = { kind: 'history', id: 'h1', revision: 2, assetId: 'a1' };
-const STUDY = { kind: 'study', id: '0f0e0d0c-0b0a-4908-8706-050403020100', revision: 1 };
+const PRESET = { kind: 'reference_preset', id: '0f0e0d0c-0b0a-4908-8706-050403020100', revision: 1 };
 const MASK = { units: 'px', layers: [{ op: 'add', shape: { type: 'rect', x: 2, y: 3, width: 4, height: 3 } }] };
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 1, 2, 3, 4, 5, 6, 7, 0xff, 0xd9]);
 const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([8, 0, 0, 0]), Buffer.from('WEBPVP8 ')]);
 
 /** The host's strict image reply (thumbnail read): an 8×8 PNG original. */
-const thumbnail = (args, overrides = {}) => ({ kind: args.kind, id: args.id, revision: args.revision, assetId: args.assetId ?? 'study-original', role: 'original', variant: args.variant ?? 'thumbnail',
+const thumbnail = (args, overrides = {}) => ({ kind: args.kind, id: args.id, revision: args.revision, assetId: args.assetId ?? 'preset-original', role: 'original', variant: args.variant ?? 'thumbnail',
   mimeType: 'image/png', width: 8, height: 8, byteLength: pngBytes.length, sha256: sha(pngBytes), sourceMimeType: 'image/png', sourceWidth: 8, sourceHeight: 8, sourceByteLength: pngBytes.length, sourceSha256: sha(pngBytes),
   contentBinding: 'recorded-sha256', data: png, ...overrides });
 /** The host's censor_image reply for the bytes it "rendered". */
@@ -85,13 +85,13 @@ test('censor preview returns the picture as an image and writes nothing', async 
   await assert.rejects(readdir(dirs.exports), { code: 'ENOENT' }, 'a preview does not even create the folder');
 });
 
-test('censor takes an imported image by its study identity', async t => {
+test('censor takes a reference image by its preset identity', async t => {
   const dirs = await project(t);
   const { call, calls } = await connect(t, dirs);
-  const result = await call({ action: 'censor', ...STUDY, mask: MASK, style: 'black' });
-  assert.deepEqual(calls[0].args, { action: 'image', ...STUDY, variant: 'thumbnail' });
-  assert.deepEqual({ kind: calls[1].args.kind, id: calls[1].args.id, revision: calls[1].args.revision, assetId: calls[1].args.assetId, style: calls[1].args.style }, { ...STUDY, assetId: undefined, style: 'black' });
-  assert.equal(result.file, `novelai/library-exports/censored-study-${STUDY.id}-r1.jpg`);
+  const result = await call({ action: 'censor', ...PRESET, mask: MASK, style: 'black' });
+  assert.deepEqual(calls[0].args, { action: 'image', ...PRESET, variant: 'thumbnail' });
+  assert.deepEqual({ kind: calls[1].args.kind, id: calls[1].args.id, revision: calls[1].args.revision, assetId: calls[1].args.assetId, style: calls[1].args.style }, { ...PRESET, assetId: undefined, style: 'black' });
+  assert.equal(result.file, `novelai/library-exports/censored-reference_preset-${PRESET.id}-r1.jpg`);
   assert.equal(result.sizePx, null);
 });
 
@@ -99,7 +99,7 @@ test('censor refuses bad arguments before any host call', async t => {
   const dirs = await project(t);
   const { call, calls } = await connect(t, dirs);
   for (const args of [
-    { action: 'censor', ...HISTORY }, { action: 'censor', kind: 'history', id: 'h1', revision: 2, mask: MASK }, { action: 'censor', ...STUDY, assetId: 'a1', mask: MASK },
+    { action: 'censor', ...HISTORY }, { action: 'censor', kind: 'history', id: 'h1', revision: 2, mask: MASK }, { action: 'censor', ...PRESET, assetId: 'a1', mask: MASK },
     { action: 'censor', kind: 'tag', id: 't', revision: 1, mask: MASK }, { action: 'censor', ...HISTORY, mask: MASK, style: 'sticker' }, { action: 'censor', ...HISTORY, mask: MASK, style: 'white', sizePx: 8 },
     { action: 'censor', ...HISTORY, mask: MASK, sizePx: 1 }, { action: 'censor', ...HISTORY, mask: MASK, quality: 101 }, { action: 'censor', ...HISTORY, mask: MASK, featherPx: 49 },
     { action: 'censor', ...HISTORY, mask: MASK, variant: 'original' }, { action: 'censor', ...HISTORY, mask: MASK, name: 'x.jpg' }, { action: 'censor', ...HISTORY, mask: MASK, revision: 0 },
@@ -117,7 +117,7 @@ test('censor refuses an empty mask, a rotated original and an outdated client wi
   assert.equal(outside.error.code, 'mask_empty');
   assert.deepEqual(calls.map(item => item.method), ['asset_library'], 'the render was never asked for');
   handler = (method, args) => method === 'censor_image' ? rendered(args) : thumbnail(args, { sourceOrientation: 6 });
-  const rotated = await call({ action: 'censor', ...STUDY, mask: MASK });
+  const rotated = await call({ action: 'censor', ...PRESET, mask: MASK });
   assert.equal(rotated.error.code, 'invalid_arguments'); assert.equal(rotated.error.details.reason, 'source_orientation_unsupported');
   handler = (method, args) => { if (method === 'censor_image') throw new BridgeError('unsupported_method', 'unknown'); return thumbnail(args); };
   const outdated = await call({ action: 'censor', ...HISTORY, mask: MASK });

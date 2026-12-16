@@ -1,5 +1,6 @@
-// The library version rule (LIBRARY_SCHEMA_VERSION in repository.ts): an open accepts only version 8, a writable
-// open of a new file creates it at 8, and every other version is refused without changing the file.
+// The library version rule (LIBRARY_SCHEMA_VERSION in repository.ts): an open accepts version 9, a writable open
+// upgrades 8 in place (migrate-v8.test.ts) and creates a new file at 9, and every other version is refused without
+// changing the file.
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCleanupsSync } from '../../src/test-support/temp-dirs';
 import fs from 'node:fs';
@@ -36,16 +37,16 @@ const versionOf = (file: string) => { const db = new DatabaseSync(file, { readOn
 const tablesOf = (file: string) => { const db = new DatabaseSync(file, { readOnly: true }); try { return (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'items_fts%' ORDER BY name").all() as Array<{ name: string }>).map(row => row.name); } finally { db.close(); } };
 
 describe('library schema version', () => {
-  it('is 8', () => expect(LIBRARY_SCHEMA_VERSION).toBe(8));
+  it('is 9', () => expect(LIBRARY_SCHEMA_VERSION).toBe(9));
 
-  it('creates a new library at version 8 with the core tables only, and opens it again read-only and writable', () => {
+  it('creates a new library at version 9 with the core tables only, and opens it again read-only and writable', () => {
     const root = folder(), file = path.join(root, 'library.sqlite');
     const created = open({ filePath: file }); created.put('tag', 'fresh', tag('fresh')); close(created);
-    expect(versionOf(file)).toBe(8);
+    expect(versionOf(file)).toBe(9);
     expect(tablesOf(file)).toEqual(['asset_links', 'assets', 'collections', 'covers', 'file_operations', 'history_tags', 'items', 'memberships', 'metadata', 'relations', 'versions']);
     const readOnly = open({ filePath: file, readOnly: true }); expect(readOnly.get('tag', 'fresh')?.payload.name).toBe('fresh'); close(readOnly);
     const writable = open({ filePath: file }); writable.put('tag', 'second', tag('second')); expect(writable.integrityCheck()).toBe('ok'); close(writable);
-    expect(versionOf(file)).toBe(8);
+    expect(versionOf(file)).toBe(9);
   });
 
   it('refuses a library of an older version (1–7), read-only or writable, without changing any file', () => {
@@ -61,6 +62,15 @@ describe('library schema version', () => {
     }
   });
 
+  it('refuses a version-8 file read-only, and leaves it at 8 when its upgrade cannot complete', () => {
+    // databaseOf's single table is not a version-8 library: the upgrade fails inside its transaction and rolls back.
+    const { root, file } = databaseOf(8), before = state(root);
+    expect(() => openLibraryRepository({ filePath: file, readOnly: true })).toThrow(/must first be upgraded by a writable open/);
+    expect(() => openLibraryRepository({ filePath: file })).toThrow();
+    expect(state(root)).toEqual(before);
+    expect(versionOf(file)).toBe(8);
+  });
+
   it('refuses a library of an older version at startup too, before the history tag index or anything else touches it', async () => {
     const { initializeAssetLibrary } = await import('../library-startup');
     const { root } = databaseOf(7), before = state(root);
@@ -69,7 +79,7 @@ describe('library schema version', () => {
   });
 
   it('refuses a library of a newer version without changing it', () => {
-    for (const version of [9, 10]) {
+    for (const version of [10, 11]) {
       const { root, file } = databaseOf(version), before = state(root);
       expect(() => openLibraryRepository({ filePath: file })).toThrow(/newer client/);
       expect(() => openLibraryRepository({ filePath: file, readOnly: true })).toThrow(/newer client/);

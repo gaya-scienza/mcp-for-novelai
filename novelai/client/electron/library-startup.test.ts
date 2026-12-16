@@ -1,5 +1,5 @@
 // Library startup (step 3e++): the library has one store, <data root>/library.sqlite. A data root without one gets a
-// new empty library of version 8; there is no older store to read and no snapshot to keep.
+// new empty library of version 9; there is no older store to read and no snapshot to keep.
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCleanups } from '../src/test-support/temp-dirs';
 import fs from 'node:fs/promises';
@@ -32,12 +32,12 @@ const chunk = (id: string) => ({ id, name: id, content: 'soft light', createdAt:
 afterEach(() => runCleanups([() => deactivateLibrary(), ...repositories.splice(0).map(repo => () => repo.close()), ...roots.splice(0).map(root => () => fs.rm(root, { recursive: true, force: true }))]));
 
 describe('library startup', () => {
-  it('creates a new empty library of version 8 in a fresh data root and nothing else, ready to read and write', async () => {
+  it('creates a new empty library of version 9 in a fresh data root and nothing else, ready to read and write', async () => {
     const root = await dataRoot(), file = path.join(root, 'library.sqlite');
     const repository = await start(root);
     expect(activeLibrary()).toBe(repository);
     expect(await fs.readdir(root)).toEqual(['library.sqlite']);
-    expect(versionOf(file)).toBe(8);
+    expect(versionOf(file)).toBe(9);
     expect(tablesOf(file)).toEqual(CORE_TABLES);
     // The history tag index is built (an empty one); there is no migration status of any kind.
     expect(metadataKeys(file)).toEqual(['history-tags-v1', 'revision']);
@@ -68,7 +68,7 @@ describe('library startup', () => {
     const root = await dataRoot(), file = path.join(root, 'library.sqlite');
     await fs.writeFile(file, '');
     const repository = await start(root);
-    expect(versionOf(file)).toBe(8);
+    expect(versionOf(file)).toBe(9);
     expect(tablesOf(file)).toEqual(CORE_TABLES);
     repository.put('prompt_chunk', 'after-crash', chunk('after-crash'));
     expect(repository.all()).toHaveLength(1);
@@ -84,7 +84,7 @@ describe('library startup', () => {
     try { execFileSync(process.execPath, ['-e', crash], { stdio: 'pipe' }); } catch { /* killed, as intended */ }
     expect(existsSync(`${file}-journal`)).toBe(true);
     const repository = await start(root);
-    expect(versionOf(file)).toBe(8);
+    expect(versionOf(file)).toBe(9);
     expect(tablesOf(file)).toEqual(CORE_TABLES);
     expect(existsSync(`${file}-journal`)).toBe(false);
     expect(repository.all()).toEqual([]);

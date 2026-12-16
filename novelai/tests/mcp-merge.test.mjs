@@ -58,16 +58,16 @@ const NO_ARGUMENT_TOOLS = ['list_queue'];
 // non-strict Anthropic messages conversion); every tool must still have its parameters after that projection.
 const minimalProjection = schema => ({ type: 'object', properties: schema.properties ?? {}, required: schema.required ?? [] });
 
-test('N1 surface: 10 tools, core layer first, flat closed schemas that survive a minimal client projection', async t => {
+test('N1 surface: 9 tools, core layer first, flat closed schemas that survive a minimal client projection', async t => {
   const { client } = await connect(t);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 10);
+  assert.equal(tools.length, 9);
   assert.deepEqual(tools, TOOL_DEFINITIONS);
   assert.deepEqual(tools.map(tool => tool.name), [...CORE_TOOL_NAMES, ...CANVAS_TOOL_NAMES]);
-  assert.equal(CORE_TOOL_NAMES.length, 9); assert.deepEqual(CANVAS_TOOL_NAMES, ['read_workspace'], 'the canvas generation tools were retired on 2026-11-02, the self-check and draft tools on 2026-11-12, list_workspaces on 2026-11-13');
+  assert.equal(CORE_TOOL_NAMES.length, 8); assert.deepEqual(CANVAS_TOOL_NAMES, ['read_workspace'], 'the canvas generation tools were retired on 2026-11-02, the self-check and draft tools on 2026-11-12, list_workspaces on 2026-11-13');
   assert.ok(!tools.some(tool => tool.name === 'style_sweep'), 'the style sweep tool was removed');
   assert.ok(!tools.some(tool => tool.name === 'search_tags'));
-  assert.deepEqual(new Set(tools.map(tool => tool.name)).size, 10, 'no duplicate names');
+  assert.deepEqual(new Set(tools.map(tool => tool.name)).size, 9, 'no duplicate names');
   for (const tool of TOOL_REGISTRY) assert.ok(['core', 'canvas'].includes(tool.layer), tool.name);
   assert.deepEqual(TOOL_REGISTRY.filter(tool => tool.layer === 'core').map(tool => tool.name), CORE_TOOL_NAMES);
   for (const tool of tools) {
@@ -101,12 +101,20 @@ const ASSET_VALID = [
   { action: 'mutate', command: 'add-to-collection', items: [{ kind: 'combo', id: 'combo:fixture', expectedRevision: 7 }], collectionId: 'user:fixture' },
   { action: 'mutate', command: 'remove-from-collection', items: [{ kind: 'combo', id: 'combo:fixture', expectedRevision: 7 }], collectionId: 'user:fixture' },
   // Recently Deleted (step 3c).
-  { action: 'mutate', command: 'delete', items: [{ kind: 'history', id: 'h1', expectedRevision: 2 }] }, { action: 'mutate', command: 'delete', items: [{ kind: 'study', id: 's1', expectedRevision: 1 }], preview: true },
+  { action: 'mutate', command: 'delete', items: [{ kind: 'history', id: 'h1', expectedRevision: 2 }] }, { action: 'mutate', command: 'delete', items: [{ kind: 'reference_preset', id: 's1', expectedRevision: 1 }], preview: true },
   { action: 'mutate', command: 'delete', collectionId: 'user:fixture' }, { action: 'mutate', command: 'delete-archived' }, { action: 'mutate', command: 'delete-archived', kinds: ['history', 'tag'], preview: true },
-  { action: 'recently-deleted' }, { action: 'recently-deleted', query: 'cup', offset: 20, limit: 20 },
+  { action: 'recently-deleted' }, { action: 'recently-deleted', query: 'cup', offset: 20, limit: 100 },
+  { action: 'find-references', selector: 'armor', group: 'g', referenceKind: 'precise', preciseType: 'costume', limit: 100 },
+  { action: 'uses', kind: 'reference_preset', id: 'armor', revision: 2, limit: 100 },
+  { action: 'input-image', kind: 'history', id: 'h1', revision: 2, slot: 'reference', index: 0, variant: 'original' },
+  { action: 'image', kind: 'reference_preset', id: 'p1', revision: 1 },
+  { action: 'create', kind: 'reference_preset', image: { kind: 'history_input', id: 'h', revision: 1, slot: 'source', sha256: 'a'.repeat(64) }, patch: { name: 'hero' } },
   { action: 'restore', trashIds: ['0f8fad5b-d9cb-469f-a165-70867728950e'] }, { action: 'purge', trashIds: ['0f8fad5b-d9cb-469f-a165-70867728950e'] },
 ];
 const ASSET_INVALID = [
+  { action: 'find-references', limit: 101 }, { action: 'uses', kind: 'reference_preset', id: 'p1', limit: 101 },
+  { action: 'input-image', kind: 'history', id: 'h', revision: 1, slot: 'source', index: 0 },
+  { action: 'create', kind: 'reference_preset', image: { kind: 'staged', ticket: 'private', sha256: 'a'.repeat(64), byteLength: 1 }, patch: { name: 'x' } },
   { action: 'list', category: 'all' }, { action: 'save' }, { action: 'migrate-renderer', collections: {} }, { action: 'create-collection', name: 'SFW', namespace: 'style' },
   { action: 'delete-collection', collectionId: 'user:fixture' }, { action: 'mutate', command: 'update', items: [{ kind: 'history', id: 'image-1', expectedRevision: 1 }], patch: { filePath: '/outside.png' } },
   { action: 'list', category: 'presets', kinds: ['history'] }, { action: 'list', category: 'presets', kinds: [] }, { action: 'list', category: 'tags', historyTags: ['rain'] },
@@ -121,7 +129,7 @@ const ASSET_INVALID = [
   { action: 'mutate', command: 'delete', items: [{ kind: 'history', id: 'h1', expectedRevision: 1 }], collectionId: 'user:fixture' },
   { action: 'mutate', command: 'delete', items: [{ kind: 'history', id: 'h1', expectedRevision: 1 }], patch: { archived: true } }, { action: 'mutate', command: 'delete-archived', kinds: [] },
   { action: 'mutate', command: 'delete-archived', items: [{ kind: 'history', id: 'h1', expectedRevision: 1 }] }, { action: 'mutate', command: 'archive', items: [{ kind: 'note', id: 'n', expectedRevision: 1 }], preview: true },
-  { action: 'recently-deleted', limit: 21 }, { action: 'recently-deleted', kinds: ['history'] }, { action: 'restore' }, { action: 'restore', trashIds: [] }, { action: 'restore', trashIds: ['trash-1'] },
+  { action: 'recently-deleted', limit: 101 }, { action: 'recently-deleted', kinds: ['history'] }, { action: 'restore' }, { action: 'restore', trashIds: [] }, { action: 'restore', trashIds: ['trash-1'] },
   { action: 'restore', trashIds: ['0f8fad5b-d9cb-469f-a165-70867728950e', '0f8fad5b-d9cb-469f-a165-70867728950e'] }, { action: 'purge' }, { action: 'purge', all: false },
   { action: 'purge', all: true, trashIds: ['0f8fad5b-d9cb-469f-a165-70867728950e'] }, { action: 'restore', all: true },
   // Emptying all of Recently Deleted is the desktop's action only (review rework): agents purge named trashIds.
@@ -148,8 +156,8 @@ test('N3 asset_library: every valid request passes the flat schema and the full 
   }
   assert.equal(calls.length, forwarded, 'no invalid request reached the host');
   // The flat schema is never stricter than the contract for the advertised fields.
-  assert.deepEqual(assetLibraryFlatSchema.properties.category.enum, ['history', 'imports', 'tags', 'presets', 'notes']);
-  assert.equal(assetLibraryFlatSchema.properties.limit.maximum, 20);
+  assert.deepEqual(assetLibraryFlatSchema.properties.category.enum, ['history', 'references', 'tags', 'presets', 'notes']);
+  assert.equal(assetLibraryFlatSchema.properties.limit.maximum, 100);
 });
 
 // --------------------------------------------------------------------------- N4
@@ -280,7 +288,7 @@ const w = { workspaceId: 'w' };
 /** One valid call per tool (several for multi-method tools), enough to reach every fixed host method. */
 const EXERCISE = {
   material_library: [{ action: 'list' }, { action: 'search_tags', query: 'garden', limit: 20 }, { action: 'cover', entryId: 'e' }, { action: 'set_cover_from_history', entryId: UUID, revision: 1, expectedCoverRevision: 0, historyId: 'h', historyRevision: 1, assetId: 'a' }],
-  tag_details: [{ name: 'garden' }], material_studies: [{ action: 'list' }], asset_library: [{ action: 'list' }, { action: 'image', ...STRICT_HISTORY }, { action: 'export', ...STRICT_HISTORY },
+  tag_details: [{ name: 'garden' }], asset_library: [{ action: 'list' }, { action: 'image', ...STRICT_HISTORY }, { action: 'export', ...STRICT_HISTORY },
     { action: 'censor', ...STRICT_HISTORY, mask: { units: 'px', layers: [{ op: 'add', shape: { type: 'rect', x: 0, y: 0, width: 1, height: 1 } }] }, preview: true }],
   prepare_recipe: [T2I, { ...T2I, recipeId: UUID, expectedRevision: 1 }, UPSCALE, { ...UPSCALE, preview: true }, { mode: 't2i', canvas: { workspaceId: 'w', expectedRevision: 1 } }],
   enqueue_recipes: [{ requestKey: 'n10', items: [{ recipeId: UUID, recipeRevision: 1, inputHash: 'a'.repeat(64) }] }],
@@ -315,8 +323,8 @@ function bridgeMethods() {
 test('N10 host methods: every declared method is a real bridge method, and every call made by a tool is on its own fixed list', async t => {
   const METHODS = await bridgeMethods();
   assert.deepEqual([...METHODS].sort(), ['apply_edit', 'asset_library', 'cancel_queue', 'capture_canvas_recipe', 'censor_image', 'draft_edit', 'enqueue_queue_recipes', 'get_asset', 'get_queue_result', 'list_queue',
-    'list_workspaces', 'lookup_queue_request', 'material_library', 'material_samples', 'material_studies', 'material_tags', 'pause_queue', 'preview_queue_recipe', 'put_queue_recipe', 'read_prompt_review',
-    'read_queue', 'read_queue_recipe', 'read_workspace', 'resume_queue', 'undo_edit'], `parsed ${METHODS.size} bridge methods`);
+    'list_workspaces', 'lookup_queue_request', 'material_library', 'material_samples', 'material_tags', 'pause_queue', 'preview_queue_recipe', 'put_queue_recipe', 'read_prompt_review',
+    'read_queue', 'read_queue_recipe', 'read_workspace', 'resume_queue', 'stage_recipe_input', 'undo_edit'], `parsed ${METHODS.size} bridge methods`);
   // The canvas generation methods left the bridge with their tools; the local-continuation methods in step 3e.
   for (const retired of ['submit_generation', 'list_generation_jobs', 'read_generation_job', 'cancel_generation_job', 'get_generation_result', 'submit_batch', 'list_batches', 'read_batch', 'pause_batch', 'resume_batch', 'cancel_batch', 'batch_checkpoint', 'collect_canvas_preparation',
     'derive_queue_recipe', 'lookup_derived_queue_recipe'])

@@ -15,17 +15,16 @@ import type { UiStringKey } from '../ui/strings';
 export interface VersionField { key: string; label: UiStringKey; value: string; mono?: boolean; /** A restore puts this field back. */ restores: boolean }
 
 /**
- * What restore-content puts back, per kind: payload keys ("study.name" is the study's name). The same lists as the
+ * What restore-content puts back, per kind: payload keys. The same lists as the
  * host's restoredContent (versions.test.ts checks them against it).
  */
 export const RESTORED_PAYLOAD_KEYS: Partial<Record<AssetKind, readonly string[]>> = {
   tag: ['name', 'notes', 'tag', 'links'], combo: ['name', 'notes', 'components', 'links'], note: ['name', 'notes', 'links'],
   style_preset: ['name', 'prompt'], positive_preset: ['name', 'prompt'], prompt_chunk: ['name', 'content'],
   reference_preset: ['name', 'kind', 'infoExtracted', 'strength', 'preciseType', 'fidelity', 'informationExtracted'],
-  study: ['notes', 'study.name'],
 };
 /** The payload key a shown field is read from. */
-const rootOf = (kind: AssetKind, key: string) => key === 'name' && kind === 'study' ? 'study.name' : key.startsWith('tag.') ? 'tag' : key;
+const rootOf = (_kind: AssetKind, key: string) => key.startsWith('tag.') ? 'tag' : key;
 const restores = (kind: AssetKind, key: string) => RESTORED_PAYLOAD_KEYS[kind]?.includes(rootOf(kind, key)) ?? false;
 
 const text = (value: unknown) => typeof value === 'string' ? value : value === undefined || value === null ? '' : typeof value === 'number' || typeof value === 'boolean' ? String(value) : JSON.stringify(value);
@@ -35,7 +34,7 @@ const list = (value: unknown) => Array.isArray(value) ? value.map(text).join(', 
 /** What a version of an item says, field by field (empty fields left out, except the name). */
 export function versionFields(item: Pick<AssetItem, 'kind' | 'name' | 'payload'>, projects: ReadonlyMap<string, string> = new Map()): VersionField[] {
   const payload = item.payload ?? {};
-  const fields: Array<VersionField | null> = [{ key: 'name', label: 'edit.name', value: item.kind === 'study' ? text(payload.study?.name ?? item.name) : text(item.name), restores: restores(item.kind, 'name') }];
+  const fields: Array<VersionField | null> = [{ key: 'name', label: 'edit.name', value: text(item.name), restores: restores(item.kind, 'name') }];
   const add = (key: string, label: UiStringKey, value: string, mono = false) => { fields.push(value ? { key, label, value, mono, restores: restores(item.kind, key) } : null); };
   switch (item.kind) {
     case 'tag':
@@ -54,8 +53,6 @@ export function versionFields(item: Pick<AssetItem, 'kind' | 'name' | 'payload'>
     case 'reference_preset':
       add('strength', 'ver.f.strength', text(payload.strength)); add(payload.kind === 'vibe' ? 'infoExtracted' : 'fidelity', payload.kind === 'vibe' ? 'ver.f.info' : 'ver.f.fidelity', text(payload.kind === 'vibe' ? payload.infoExtracted : payload.fidelity));
       add('preciseType', 'ver.f.preciseType', payload.kind === 'vibe' ? '' : text(payload.preciseType)); add('group', 'edit.group', text(payload.group)); break;
-    case 'study':
-      add('notes', 'edit.notes', text(payload.notes)); break;
     case 'history':
       add('groupId', 'ver.f.project', payload.groupId ? projects.get(`history:${payload.groupId}`) ?? text(payload.groupId) : ''); add('customTags', 'ver.f.customTags', list(payload.customTags)); break;
     case 'artist_favorite':
@@ -78,7 +75,7 @@ export function versionDifferences(version: Pick<AssetItem, 'kind' | 'name' | 'p
 }
 
 const stable = (value: unknown): string => value === undefined ? '' : JSON.stringify(value, (_key, inner) => inner && typeof inner === 'object' && !Array.isArray(inner) ? Object.fromEntries(Object.keys(inner).sort().map(name => [name, inner[name]])) : inner);
-const payloadValue = (payload: Record<string, any> | undefined, key: string) => key === 'study.name' ? payload?.study?.name : payload?.[key];
+const payloadValue = (payload: Record<string, any> | undefined, key: string) => payload?.[key];
 
 /**
  * What a restore of `version` would change in `current`: whether anything at all (the restorable payload keys compared

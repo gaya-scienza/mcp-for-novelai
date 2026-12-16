@@ -1,9 +1,9 @@
 /**
- * asset_library action censor: cover parts of one saved image (a history original or an imported image) with a
+ * asset_library action censor: cover parts of one saved image (a history original or an reference image) with a
  * mosaic, a blur, black or white and write the result as a JPEG without any metadata into the project's
  * novelai/library-exports folder — the agent's way to the window's "Censor and export" editor.
  *
- * - The image is named by its library identity: {kind:"history", id, revision, assetId} or {kind:"study", id,
+ * - The image is named by its library identity: {kind:"history", id, revision, assetId} or {kind:"reference_preset", id,
  *   revision}. Its size comes from the same strict thumbnail read recipes use (recipe-sources readSourceMetadata:
  *   GIF and rotated or mirrored originals are refused).
  * - `mask` is the mask grammar of prepare_recipe inpaint (recipe-masks.mjs: shapes and alpha layers, growPx,
@@ -39,11 +39,11 @@ export function validateCensor(args) {
   if (!args || typeof args !== 'object' || args.action !== 'censor') invalid('censor takes {action:"censor", kind, id, revision, assetId?, mask, style?, sizePx?, featherPx?, quality?, preview?}.');
   const extra = Object.keys(args).filter(key => !CENSOR_KEYS.includes(key));
   if (extra.length) invalid(`censor does not accept: ${extra.join(', ')}. It takes kind, id, revision, assetId (history), mask, style, sizePx, featherPx, quality and preview; no paths, file names or URLs.`);
-  if (args.kind !== 'history' && args.kind !== 'study') invalid('censor takes kind:"history" (a saved image) or kind:"study" (an imported image).');
-  if (!identifier(args.id)) invalid('id must be the exact id from asset_library (or material_studies for an imported image).');
+  if (args.kind !== 'history' && args.kind !== 'reference_preset') invalid('censor takes kind:"history" (a saved image) or kind:"reference_preset" (an reference image).');
+  if (!identifier(args.id)) invalid('id must be the exact id from asset_library.');
   if (!Number.isSafeInteger(args.revision) || args.revision < 1) invalid('revision must be the exact saved revision.');
   if (args.kind === 'history' && !identifier(args.assetId)) invalid('assetId must be the registered original assetId (asset_library image.preview.assetId).');
-  if (args.kind === 'study' && args.assetId !== undefined) invalid('An imported image (kind:"study") has one original; leave assetId out.');
+  if (args.kind === 'reference_preset' && args.assetId !== undefined) invalid('An reference image (kind:"reference_preset") has one original; leave assetId out.');
   if (args.mask === undefined) invalid('censor needs mask: what to cover, written like the inpaint mask of prepare_recipe ({units, layers}).');
   const style = args.style ?? 'mosaic';
   if (!CENSOR_STYLES.includes(style)) invalid(`style must be one of ${CENSOR_STYLES.join(', ')}.`);
@@ -53,8 +53,8 @@ export function validateCensor(args) {
   }
   if (args.preview !== undefined && typeof args.preview !== 'boolean') invalid('preview must be true or false.');
   return {
-    identity: args.kind === 'history' ? { kind: 'history', historyId: args.id, historyRevision: args.revision, assetId: args.assetId } : { kind: 'study', studyId: args.id, studyRevision: args.revision },
-    target: args.kind === 'history' ? { kind: 'history', id: args.id, revision: args.revision, assetId: args.assetId } : { kind: 'study', id: args.id, revision: args.revision },
+    identity: args.kind === 'history' ? { kind: 'history', historyId: args.id, historyRevision: args.revision, assetId: args.assetId } : { kind: 'reference_preset', referenceId: args.id, referenceRevision: args.revision },
+    target: args.kind === 'history' ? { kind: 'history', id: args.id, revision: args.revision, assetId: args.assetId } : { kind: 'reference_preset', id: args.id, revision: args.revision },
     style, sizePx: args.sizePx, featherPx: args.featherPx === undefined ? 0 : integer(args.featherPx, CENSOR_LIMITS.featherPx, 'featherPx'),
     quality: args.quality === undefined ? CENSOR_LIMITS.defaultQuality : integer(args.quality, CENSOR_LIMITS.quality, 'quality'), preview: args.preview === true,
   };
@@ -75,8 +75,8 @@ function renderedImage(reply, { preview, width, height }) {
   return { bytes, mimeType: type, width: image.width, height: image.height, byteLength: bytes.length, sha256: image.sha256, data: image.data };
 }
 
-/** censored-history-<id>-r<revision>.jpg (the export action's naming rule) or censored-study-<id>-r<revision>.jpg. */
-const exportName = target => `censored-${target.kind === 'history' ? historyCoverFileName(target.id, target.revision, 'image/jpeg') : `study-${target.id}-r${target.revision}.jpg`}`;
+/** censored-history-<id>-r<revision>.jpg (the export action's naming rule) or censored-reference_preset-<id>-r<revision>.jpg. */
+const exportName = target => `censored-${historyCoverFileName(target.id, target.revision, 'image/jpeg').replace(/^history-/, `${target.kind}-`)}`;
 
 /**
  * Censors one image. Returns the facts of the result; with preview the picture's base64 under previewImage.data (the

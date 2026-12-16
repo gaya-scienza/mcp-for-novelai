@@ -1,5 +1,5 @@
 import { beginLibraryFileOperation } from '../library-file-operations';
-import { createHash } from 'node:crypto';
+import { probeInput } from '../input-image';
 import { activeLibrary } from '../library-runtime';
 import { app, dialog } from "electron";
 import fs from "fs/promises";
@@ -30,6 +30,7 @@ const ARCHIVE_VERSION = 1;
 const MAX_PRESETS = 5000;
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 const SUPPORTED_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+const MIME_EXTENSIONS: Record<string, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" };
 
 /** The preset records are library items (reference_preset) and their groups the 'reference' collections; the
  * images are files in <data root>/reference-presets. */
@@ -72,9 +73,24 @@ function publicPreset(preset: Omit<ReferencePreset, "fileUrl">): ReferencePreset
   return { ...preset, fileUrl: toLocalMediaUrl(preset.filePath) };
 }
 
+/** A preset as a package carries it: no local file locations (fileUrl, preview images). */
 function serializablePreset(preset: ReferencePreset | Omit<ReferencePreset, "fileUrl">) {
-  const { fileUrl: _fileUrl, ...stored } = preset as ReferencePreset;
+  const { fileUrl: _fileUrl, previewImages: _previews, ...stored } = preset as ReferencePreset;
   return stored;
+}
+
+/** Optional authored text: kept as written (bounded), absent when empty. */
+function optionalText(value: unknown, max: number) {
+  return typeof value === "string" && value.trim() ? value.slice(0, max) : undefined;
+}
+
+/** Measured image facts pass through only in their exact shape; anything else is left for a fresh measurement. */
+function imageFacts(raw: Record<string, unknown>) {
+  return {
+    mimeType: typeof raw.mimeType === "string" && MIME_EXTENSIONS[raw.mimeType] ? raw.mimeType as ReferencePreset["mimeType"] : undefined,
+    sha256: typeof raw.sha256 === "string" && /^[a-f0-9]{64}$/.test(raw.sha256) ? raw.sha256 : undefined,
+    byteLength: Number.isSafeInteger(raw.byteLength) && (raw.byteLength as number) > 0 ? raw.byteLength as number : undefined,
+  };
 }
 
 export function normalizePreset(raw: Record<string, unknown>, filePath: string) {
@@ -101,6 +117,11 @@ export function normalizePreset(raw: Record<string, unknown>, filePath: string) 
     sourceGameNames: cleanLocalizedMap(raw.sourceGameNames),
     sourceGameId: cleanText(raw.sourceGameId, 120) || undefined,
     sourceCategory: cleanText(raw.sourceCategory, 80) || undefined,
+    notes: optionalText(raw.notes, 100_000),
+    sourceUrl: optionalText(raw.sourceUrl, 4000)?.trim(),
+    sourceAuthor: optionalText(raw.sourceAuthor, 500)?.trim(),
+    originalName: optionalText(raw.originalName, 255),
+    ...imageFacts(raw),
   } satisfies Omit<ReferencePreset, "fileUrl">);
 }
 
@@ -127,6 +148,11 @@ export async function saveReferencePreset(
   if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) {
     return refused("reference_preset_image_size", "The reference image is empty or larger than 50 MB.", { limitMb: 50 });
   }
+  // Type, size and hash are measured from the bytes; the request's extension and dimensions are not trusted.
+  let fact: Awaited<ReturnType<typeof probeInput>>;
+  try { fact = await probeInput(bytes, { maxBytes: MAX_IMAGE_BYTES, maxPixels: 64 * 1024 * 1024 }); } catch { return refused("reference_preset_image_invalid", "The reference image data is invalid."); }
+  const extension = MIME_EXTENSIONS[fact.mimeType];
+  if (!extension) return refused("reference_preset_image_invalid", "The reference image data is invalid.");
   const library = await listReferencePresets(userDataRoot);
   if (library.presets.length >= MAX_PRESETS) {
     return refused("reference_preset_limit_reached", "The number of presets has reached its limit.", { limit: MAX_PRESETS });
@@ -134,7 +160,7 @@ export async function saveReferencePreset(
   const id = randomUUID();
   const root = rootDirectory(userDataRoot);
   await fs.mkdir(root, { recursive: true });
-  const filePath = path.join(root, `${id}${cleanExtension(request.extension)}`);
+  const filePath = path.join(root, `${id}${extension}`);
   const preset = normalizePreset(
     {
       ...request,
@@ -142,6 +168,11 @@ export async function saveReferencePreset(
       name,
       group: cleanText(request.group),
       createdAt: new Date().toISOString(),
+      sha256: fact.sha256,
+      mimeType: fact.mimeType,
+      byteLength: fact.byteLength,
+      width: fact.width,
+      height: fact.height,
     },
     filePath,
   );
@@ -154,7 +185,7 @@ export async function saveReferencePreset(
   const next = { groups, presets: [...library.presets, preset] };
   try {
     const repo = requireLibrary(userDataRoot);
-    const operation = beginLibraryFileOperation(repo, 'create', { kind: 'reference_preset', id, item: preset, target: filePath, byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+    const operation = beginLibraryFileOperation(repo, 'create', { kind: 'reference_preset', id, item: preset, target: filePath, byteLength: fact.byteLength, sha256: fact.sha256 });
     await fs.writeFile(filePath, bytes, { flag: "wx" });
     repo.transaction(() => { repo.put('reference_preset', id, preset, { expectedRevision: 0 }); repo.completeFileOperation(operation); });
   } catch {
@@ -248,7 +279,7 @@ export async function exportReferencePresets(
   const manifestPresets: Record<string, unknown>[] = [];
   for (let index = 0; index < presets.length; index++) {
     const preset = presets[index];
-    const extension = cleanExtension(path.extname(preset.filePath));
+    const extension = (preset.mimeType && MIME_EXTENSIONS[preset.mimeType]) || cleanExtension(path.extname(preset.filePath));
     const asset = `images/${index + 1}${extension}`;
     const bytes = await fs.readFile(preset.filePath);
     zip.file(asset, bytes);

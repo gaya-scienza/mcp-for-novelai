@@ -25,15 +25,18 @@ async function setup() {
 }
 
 describe('shared material library persistence', () => {
-  it('preserves exact study excerpts and hash provenance across backup without declaring tag evidence', async () => {
+  it('preserves exact reference excerpts and hash provenance across backup without declaring tag evidence', async () => {
     const {service}=await setup();
-    const link={studyId:'study-fixture',sourceSha256:'a'.repeat(64),field:'png-text:Comment.prompt',excerpt:'  watercolor, soft lighting\n'};
+    const link={referencePresetId:'preset-fixture',sourceSha256:'a'.repeat(64),field:'png-text:Comment.prompt',excerpt:'  watercolor, soft lighting\n'};
     const {entry}=await service.library({action:'save',entry:{kind:'note',name:'社区研读',notes:'Agent 观察，待验证',links:[link]}});
     expect(entry.links).toEqual([link]);
     const {data}=await service.library({action:'export',ids:[entry.id]});
     const imported=await service.library({action:'import',data});
     expect((await service.library({action:'read',id:imported.items[0].id})).entry.links).toEqual([link]);
-    for(const bad of [{...link,sourceSha256:'bad'},{studyId:link.studyId},{...link,excerpt:'x'.repeat(16001)}]) {
+    // A link exported before library version 9 (studyId) reads as the reference preset the study became.
+    const {referencePresetId,...legacy}=link;
+    expect((await service.library({action:'save',entry:{kind:'note',name:'旧导出',links:[{...legacy,studyId:referencePresetId}]}})).entry.links).toEqual([link]);
+    for(const bad of [{...link,sourceSha256:'bad'},{referencePresetId:link.referencePresetId},{...link,studyId:'x'},{...link,excerpt:'x'.repeat(16001)}]) {
       await expect(service.library({action:'save',entry:{kind:'note',name:'bad',links:[bad]}})).rejects.toMatchObject({code:'invalid_argument'});
     }
   });

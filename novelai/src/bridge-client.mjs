@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { resolveDataPaths } from './data-paths.mjs';
+import { contractSchemas } from '../contracts/validate.mjs';
 
 /** Credential-like key names dropped from every host result and error detail. */
 export const SECRET_KEY = /^(?:.*(?:token|password|secret|credential|authorization|cookie)|api_?key|auth|settings)$/i;
@@ -22,12 +23,22 @@ export class BridgeError extends Error {
   constructor(code, message, details) { super(message); this.name = 'BridgeError'; this.code = code; this.details = details; }
 }
 
+// The history snapshot's settings are generation parameters, not app settings. Retain only the
+// fields of the recorded mode, and keep scrubbing any nested values (including Director options).
+const modeFields = new Map(contractSchemas.libraryPayloads.history.properties.inputSnapshot.properties.settings.anyOf
+  .map(({ properties }) => [properties.mode.const, new Set(Object.keys(properties))]));
+
 /** Drops credential-like keys at any depth and replaces the given secret strings. */
-export function sanitize(value, secrets = []) {
+export function sanitize(value, secrets = [], parentKey) {
   if (typeof value === 'string') return secrets.filter(Boolean).reduce((text, secret) => text.split(secret).join('[redacted]'), value);
   if (Array.isArray(value)) return value.map(item => sanitize(item, secrets));
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !SECRET_KEY.test(key)).map(([key, item]) => [key, sanitize(item, secrets)]));
+  const fields = parentKey === 'inputSnapshot' && value.version === 1 && value.settings?.mode === value.mode && modeFields.get(value.mode);
+  return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => {
+    if (key === 'settings' && fields) item = Object.fromEntries(Object.entries(item).filter(([field]) => fields.has(field)));
+    else if (SECRET_KEY.test(key)) return [];
+    return [[key, sanitize(item, secrets, key)]];
+  }));
 }
 
 /**

@@ -454,7 +454,7 @@ const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
  * Returns { width, height, alpha: Uint8Array, colorType, hasTransparency }. Errors: BridgeError invalid_arguments,
  * reason alpha_not_png | alpha_png_too_large | alpha_png_unsupported | alpha_png_corrupt | alpha_aspect_mismatch.
  */
-export function decodePngAlpha(bytes, { path = 'mask.alpha', target } = {}) {
+export function decodePngAlpha(bytes, { path = 'mask.alpha', target, mask = false } = {}) {
   if (target !== undefined && (!Number.isSafeInteger(target?.width) || !Number.isSafeInteger(target?.height) || target.width < 1 || target.height < 1)) throw new TypeError('decodePngAlpha target must be {width, height} of the source.');
   if (!(bytes instanceof Uint8Array)) throw new TypeError('decodePngAlpha needs the PNG bytes as a Buffer or Uint8Array.');
   const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -515,6 +515,7 @@ export function decodePngAlpha(bytes, { path = 'mask.alpha', target } = {}) {
   try { raw = zlib.inflateSync(Buffer.concat(idat), { maxOutputLength: expected }); }
   catch (error) { corrupt(error?.code === 'ERR_BUFFER_TOO_LARGE' || error instanceof RangeError ? 'more image data than the header declares' : 'invalid compressed data'); }
   if (raw.length !== expected) corrupt('image data length does not match the header');
+  const selection = mask ? new Uint8Array(width * height) : null;
   const alpha = new Uint8Array(width * height), entries = palette ? palette.length / 3 : 0;
   const key = transparency && colorType === 0 ? transparency.readUInt16BE(0) : -1;
   const [kr, kg, kb] = transparency && colorType === 2 ? [transparency.readUInt16BE(0), transparency.readUInt16BE(2), transparency.readUInt16BE(4)] : [-1, -1, -1];
@@ -540,10 +541,15 @@ export function decodePngAlpha(bytes, { path = 'mask.alpha', target } = {}) {
     }
     else if (colorType === 0) for (let x = 0; x < width; x++) alpha[row + x] = cur[x] === key ? 0 : 255;
     else for (let x = 0; x < width; x++) alpha[row + x] = cur[x * 3] === kr && cur[x * 3 + 1] === kg && cur[x * 3 + 2] === kb ? 0 : 255;
+    // Captured masks are black/white (opaque greyscale or canvas RGB). Sample the stored raster, not its alpha.
+    if (mask) for (let x = 0; x < width; x++) {
+      const brightness = colorType === 3 ? palette[cur[x] * 3] : cur[x * bpp];
+      selection[row + x] = brightness > 155 && alpha[row + x] > 0 ? 1 : 0;
+    }
     [prev, cur] = [cur, prev];
   }
   for (let i = 0; i < alpha.length && !transparent; i++) if (alpha[i] !== 255) transparent = true;
-  return { width, height, alpha, colorType, hasTransparency: transparent };
+  return { width, height, alpha, colorType, hasTransparency: transparent, ...(mask && { selection }) };
 }
 
 // ---------------------------------------------------------------------------------------------- one call for prepare_recipe

@@ -1,12 +1,16 @@
 // Builds a sample library in a NEW, EMPTY test data root with the client's own compiled repository
 // (dist-electron/electron/library/repository.js), the way the migration notes recommend:
 //   - the library is built in place at its final data root (records name their files by absolute path);
-//   - repository opened with userDataRoot + libraryDirectory (study and cover files are projected as assets);
+//   - repository opened with userDataRoot + libraryDirectory (cover files are projected as assets);
 //   - every record is checked by validateLibraryPayload (history also by validateGeneratedHistoryPayload);
 //   - revisions are continuous (a record with two revisions gets revision 1 and then 2);
 //   - history groups (projects), style/reference groups and favourite collections are putCollection-ed with their
 //     names before items join them (otherwise the repository names an implicit collection by its id);
-//   - integrityCheck() at the end; Recently Deleted entries go through the client's own trash module.
+//   - integrityCheck() at the end; Recently Deleted entries go through the client's own trash module;
+//   - reference images (reference_preset, library v9) in named groups with every reference kind and precise type, their
+//     files in <data>/reference-presets; some image-to-image history records carry an inputSnapshot whose inputs are
+//     in the content-addressed input store (<library>/input-blobs/sha256/<2>/<sha256>.<ext>), one of them taken from a
+//     reference image (origin reference_preset), so the window's input view and the reference "uses" have data.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,6 +45,23 @@ const STYLES = ['', 'watercolor', 'oil painting, impasto', 'flat color, lineart'
 const NEGATIVE = 'lowres, bad anatomy, bad hands, text, error, missing fingers, worst quality';
 const GROUP_NAMES = ['Cafe Series', 'Night Scenes', 'Portraits', '风景练习', 'Agent Trials', 'Character Sheet'];
 const AGENTS = [{ name: 'claude-code', version: '2.1.0' }, { name: 'codex', version: '0.9.1' }, { name: 'pi', version: '1.5.0' }];
+/**
+ * Reference image sets: the group, how its images are named (as imported files are, which the v9 migration groups
+ * by), the reference kind and the precise types it cycles through. '' is the ungrouped set.
+ */
+const REFERENCE_SETS = [
+  { group: 'Veil', name: n => `Veil-${60 + n}.png`, kind: 'precise', types: ['character', 'character_mainoutfit'] },
+  { group: 'AH', name: n => `AH-${30 + n}.png`, kind: 'precise', types: ['character&style', 'character'] },
+  { group: 'anchor', name: n => `anchor_char_${String.fromCharCode(97 + (n % 26))}.png`, kind: 'precise', types: ['character'] },
+  { group: 'Outfits', name: n => `outfit-${pad(n + 1)}.webp`, kind: 'precise', types: ['costume', 'character_mainoutfit'] },
+  { group: 'Styles', name: n => `style-board-${pad(n + 1)}.png`, kind: 'precise', types: ['style', 'character&style_anyoutfit'] },
+  { group: 'Moods', name: n => `mood-${pad(n + 1)}.jpg`, kind: 'vibe', types: ['character'] },
+  { group: '导入迁移', name: n => `reference-${pad(n + 1)}.png`, kind: 'precise', types: ['character'] },
+  { group: '', name: n => `loose-${pad(n + 1)}.png`, kind: 'vibe', types: ['character'] },
+];
+const REFERENCE_MIME = { png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg' };
+/** The input snapshot's reference type of a precise reference type (src/types.ts preciseReferenceBaseType). */
+const INPUT_REFERENCE_TYPE = { character: 'character', character_mainoutfit: 'character', style: 'style', costume: 'outfit', 'character&style': 'character_style', 'character&style_anyoutfit': 'character_style' };
 const TAG_TEXTS = ['blue sky', 'smile', 'cherry blossoms', 'night sky', 'school uniform', 'sunlight', 'rain', 'reflection', 'watercolor', 'from above', 'looking at viewer', 'wind', 'stars', 'ocean', 'city lights', 'flower', 'red scarf', 'glasses', 'ponytail', 'twintails', 'hood up', 'backlighting', 'depth of field', 'soft lighting', 'cinematic lighting', 'close-up', 'wide shot', 'dutch angle', 'sitting', 'standing', 'holding umbrella', 'cat ears', 'hair ribbon', 'white dress', 'black jacket', 'autumn leaves', 'snow', 'sunset', 'neon lights', 'bokeh'];
 
 /**
@@ -61,11 +82,11 @@ export function parseSizeList(value, name = 'sizes') {
 }
 
 /** Every option with its default. */
-export const SEED_DEFAULTS = Object.freeze({ history: 200, tags: 40, combos: 12, notes: 8, stylePresets: 8, positivePresets: 5, chunks: 6, referencePresets: 4, favorites: 12, collections: 3, imports: 12, trash: 0, archivedRatio: 0.05, agentRatio: 0.3, imageScale: 8, seed: 20261104, days: 120, chunkSize: 1000 });
+export const SEED_DEFAULTS = Object.freeze({ history: 200, tags: 40, combos: 12, notes: 8, stylePresets: 8, positivePresets: 5, chunks: 6, referencePresets: 24, favorites: 12, collections: 3, trash: 0, archivedRatio: 0.05, agentRatio: 0.3, imageScale: 8, seed: 20261104, days: 120, chunkSize: 1000 });
 
 export async function seedLibrary(input) {
   const options = { ...SEED_DEFAULTS, ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) };
-  for (const key of ['history', 'tags', 'combos', 'notes', 'stylePresets', 'positivePresets', 'chunks', 'referencePresets', 'favorites', 'collections', 'imports', 'trash', 'imageScale', 'days', 'chunkSize']) {
+  for (const key of ['history', 'tags', 'combos', 'notes', 'stylePresets', 'positivePresets', 'chunks', 'referencePresets', 'favorites', 'collections', 'trash', 'imageScale', 'days', 'chunkSize']) {
     if (!Number.isInteger(options[key]) || options[key] < 0) throw new ToolError('usage', `--${key} must be a non-negative integer.`);
   }
   if (options.history > 100_000) throw new ToolError('usage', '--history is at most 100000.');
@@ -92,6 +113,39 @@ export async function seedLibrary(input) {
   const iso = date => new Date(date).toISOString();
   const counts = {};
   const count = (key, n = 1) => { counts[key] = (counts[key] ?? 0) + n; };
+
+  // ── Reference images (files first: records name them by absolute path) ───────────────────────────────────
+  const references = await phase('referenceFiles', async () => {
+    const list = [];
+    for (let index = 0; index < options.referencePresets; index++) {
+      const set = REFERENCE_SETS[index % REFERENCE_SETS.length], round = Math.floor(index / REFERENCE_SETS.length);
+      const name = set.name(round), extension = path.extname(name).slice(1), mimeType = REFERENCE_MIME[extension];
+      const id = rng.uuid(), [w, h] = rng.pick(SIZES), width = Math.max(8, Math.round(w / options.imageScale)), height = Math.max(8, Math.round(h / options.imageScale));
+      const png = placeholderPng(width, height, { seed: hashString(`reference-${id}`) });
+      const bytes = extension === 'png' ? png : extension === 'webp' ? await sharp(png).webp({ quality: 85 }).toBuffer() : await sharp(png).jpeg({ quality: 88 }).toBuffer();
+      const filePath = write(path.join(paths.referencePresets, `${id}.${extension}`), bytes);
+      const created = iso(now.getTime() - (60 + index) * 3600_000);
+      const preciseType = set.types[round % set.types.length];
+      const payload = {
+        id, name, group: set.group, kind: set.kind, filePath, fileUrl: `nai-local://file/${encodeURIComponent(pathToFileURL(filePath).toString())}`, createdAt: created,
+        infoExtracted: set.kind === 'vibe' ? rng.pick([0.7, 0.85, 1]) : 1, strength: set.kind === 'vibe' ? rng.pick([0.4, 0.6, 0.8]) : rng.pick([1, 1, 1.5, 2, 3]),
+        preciseType, fidelity: 1, informationExtracted: 1, width, height, mimeType, sha256: sha256(bytes), byteLength: bytes.length, originalName: name,
+        notes: index % 3 === 0 ? `Sample reference note ${index + 1}: keep the face and hair, not the pose.` : '',
+        ...(index % 4 === 1 ? { sourceUrl: `https://example.invalid/post/${2000 + index}`, sourceAuthor: 'sample author' } : {}),
+      };
+      list.push({ id, name, payload, bytes, created, archived: index % 11 === 10, twoRevisions: index % 9 === 4 });
+    }
+    return list;
+  });
+
+  // ── Recipe inputs (content-addressed, as the host writes them) ───────────────────────────────────────────
+  const inputs = new Map();
+  /** An input's fact; its bytes are written once to <library>/input-blobs/sha256/<2>/<sha256>.<ext>. */
+  const storeInput = (bytes, mimeType, width, height) => {
+    const fact = { sha256: sha256(bytes), mimeType, byteLength: bytes.length, width, height };
+    if (!inputs.has(fact.sha256)) inputs.set(fact.sha256, write(path.join(paths.inputBlobs, 'sha256', fact.sha256.slice(0, 2), `${fact.sha256}.${{ 'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg' }[mimeType]}`), bytes));
+    return fact;
+  };
 
   // ── History (files first: records name them by absolute path) ─────────────────────────────────────────────
   const groups = GROUP_NAMES.map((name, index) => ({ id: rng.uuid(), name, createdAt: iso(now.getTime() - (options.days + 5 - index) * 86400_000), folder: name.replace(/[^\p{L}\p{N}._-]+/gu, '_') }));
@@ -135,29 +189,27 @@ export async function seedLibrary(input) {
         ...(agent ? { generationOrigin: { jobId: `job-${batchId}-${index % 4}`, mode, originWorkspaceId: 'dev-tools-seed', submittedRevision: 1, actualSeed: postprocess ? null : actualSeed }, queueOrigin: { batchId, requestKey: `mcp-${agentInfo.name}-seed-${Math.floor(index / 4)}`, itemIndex: index % 4 } } : {}),
         ...(rng.chance(0.08) ? { annotation: { customTags: [rng.pick(['favorite pick', 'v2', 'needs fix', 'cover candidate']), rng.pick(['cafe', 'night', 'portrait', 'wip'])] } } : {}),
       };
+      // Image to image: what the image was made from. The source is a sketch file; every other one also sent a
+      // precise character reference taken from a reference image (its original bytes, origin reference_preset).
+      if (mode === 'i2i') {
+        const sketchWidth = Math.max(8, Math.round(width / options.imageScale)), sketchHeight = Math.max(8, Math.round(height / options.imageScale));
+        const source = storeInput(placeholderPng(sketchWidth, sketchHeight, { seed: hashString(`sketch-${id}`) }), 'image/png', sketchWidth, sketchHeight);
+        const reference = seq % 2 ? references.find(value => value.payload.kind === 'precise' && !value.archived) : undefined;
+        payload.inputSnapshot = {
+          version: 1, mode: 'i2i', source: { ...source, origin: { kind: 'file', name: `sketch-${pad(seq, 3)}.png` } },
+          references: reference ? [{ ...storeInput(reference.bytes, reference.payload.mimeType, reference.payload.width, reference.payload.height), origin: { kind: 'reference_preset', id: reference.id, revision: reference.twoRevisions ? 2 : 1, name: reference.name, group: reference.payload.group }, kind: 'precise', type: INPUT_REFERENCE_TYPE[reference.payload.preciseType], strength: reference.payload.strength, fidelity: 1 }] : [],
+          settings: { mode: 'i2i', strength: rng.pick([0.5, 0.6, 0.7]), extraNoiseSeed: rng.int(0, 2 ** 32 - 1) },
+        };
+      }
       records.push({ id, payload, archived: rng.chance(options.archivedRatio), twoRevisions: rng.chance(0.05), group, bytes: bytes.length, mode, agent: agentInfo?.name ?? null });
     }
     return records;
   });
   count('history', history.length);
 
-  // ── Imported images (studies), tag covers, reference preset files ─────────────────────────────────────────
-  const studies = await phase('studyFiles', async () => {
-    const list = [];
-    for (let index = 0; index < options.imports; index++) {
-      const id = rng.uuid(), [w, h] = rng.pick(SIZES), width = Math.round(w / 4), height = Math.round(h / 4);
-      const original = placeholderPng(width, height, { seed: hashString(`study-${id}`), text: index % 2 ? { Comment: JSON.stringify({ prompt: rng.pick(SUBJECTS), steps: 28, scale: 5, seed: rng.int(1, 1e9), sampler: 'k_euler_ancestral', width: w, height: h }), Software: 'NovelAI' } : {} });
-      const preview = await sharp(original).webp({ quality: 80 }).toBuffer();
-      write(path.join(paths.studies, id, 'original.png'), original);
-      write(path.join(paths.studies, id, 'preview.webp'), preview);
-      const created = iso(now.getTime() - (index + 1) * 26 * 3600_000);
-      const name = `reference-${pad(index + 1)}.png`;
-      list.push({ id, created, name, payload: { schemaVersion: 1, parserVersion: 1, study: { id, revision: 1, name, sha256: sha256(original), mimeType: 'image/png', width, height, byteLength: original.length, sourceUrl: index % 3 === 0 ? `https://example.invalid/post/${1000 + index}` : '', sourceAuthor: index % 3 === 0 ? 'sample author' : '', createdAt: created, updatedAt: created, archived: false, metadataStatus: 'missing', metadataKind: 'unknown', sources: [], warnings: [], promptFieldCount: 0, parameterFieldCount: 0 }, notes: index === 0 ? 'Imported by dev-tools seed-library.' : '', originalName: name, previewSha256: sha256(preview), previewByteLength: preview.length, sections: { prompts: [], parameters: [], raw: {} } } });
-    }
-    return list;
-  });
-  count('imports', studies.length);
+  count('recipeInputs', inputs.size);
 
+  // ── Tag covers ─────────────────────────────────────────────────────────────────────────────────────────────
   const tags = await phase('tagFiles', async () => {
     const list = [];
     for (let index = 0; index < options.tags; index++) {
@@ -191,11 +243,6 @@ export async function seedLibrary(input) {
   });
   if (presetImageSizes) count('presetImages', presetImages.style.length + presetImages.positive.length);
 
-  const referenceFiles = await phase('referenceFiles', () => Array.from({ length: options.referencePresets }, (_, index) => {
-    const id = `rp-${pad(index + 1)}`, bytes = placeholderPng(128, 128, { seed: hashString(id) });
-    return { id, file: write(path.join(dataRoot, 'reference-presets', `${id}.png`), bytes) };
-  }));
-
   // ── The library ────────────────────────────────────────────────────────────────────────────────────────────
   const repo = openLibraryRepository({ filePath: paths.libraryDatabase, userDataRoot: dataRoot, libraryDirectory });
   const put = (kind, id, payload, meta) => { validateLibraryPayload(kind, payload); return repo.put(kind, id, payload, meta); };
@@ -205,7 +252,7 @@ export async function seedLibrary(input) {
     await phase('collections', () => repo.transaction(() => {
       for (const group of groups) repo.putCollection({ namespace: 'history', id: group.id, name: group.name, payload: { id: group.id, name: group.name, createdAt: group.createdAt } });
       for (const name of ['Default', 'Painterly', 'Lineart']) repo.putCollection({ namespace: 'style', id: name, name, payload: {} });
-      for (const name of ['Characters', 'Scenes']) repo.putCollection({ namespace: 'reference', id: name, name, payload: {} });
+      for (const name of new Set(references.map(reference => reference.payload.group).filter(Boolean))) repo.putCollection({ namespace: 'reference', id: name, name, payload: { id: name, name } });
       for (const name of ['random', 'v5-repair', 'artist-string-draw']) repo.putCollection({ namespace: 'artist-favorites', id: name, name, payload: {} });
       for (let index = 0; index < options.collections; index++) {
         const id = rng.uuid(), name = ['Favourites', 'For the cover', 'Client picks', 'Mood board', 'Later'][index % 5] + (index >= 5 ? ` ${index}` : '');
@@ -252,7 +299,6 @@ export async function seedLibrary(input) {
         put('note', id, { kind: 'note', name, group: index % 2 ? 'Prompting' : '', notes: `Sample prompt-writing note ${index + 1}: keep the subject first, then the setting, then lighting.`, schemaVersion: 1, id, revision: 1, archived: false, createdAt: created, updatedAt: created }, { revision: 1, name, archived: false, createdAt: created, updatedAt: created, source: { namespace: 'note', legacyId: id } });
       }
       count('notes', options.notes);
-      for (const study of studies) put('study', study.id, study.payload, { revision: 1, name: study.name, archived: false, createdAt: study.created, updatedAt: study.created, source: { namespace: 'study', legacyId: study.id } });
       for (let index = 0; index < options.stylePresets; index++) {
         const id = `sp-${pad(index + 1)}`, created = iso(now.getTime() - (30 + index) * 3600_000), group = ['Default', 'Painterly', 'Lineart'][index % 3];
         const payload = { id, name: `Style ${pad(index + 1)}`, prompt: rng.pick(STYLES.filter(Boolean)), group, createdAt: created, ...(index === 0 && presetImages.style.length ? { previewImages: presetImages.style } : {}) };
@@ -271,12 +317,15 @@ export async function seedLibrary(input) {
         put('prompt_chunk', id, payload, { revision: 1, name: payload.name, archived: false, createdAt: created, updatedAt: created, source: { namespace: 'prompt_chunk', legacyId: id, position: index } });
       }
       count('promptChunks', options.chunks);
-      referenceFiles.forEach(({ id, file }, index) => {
-        const created = iso(now.getTime() - (60 + index) * 3600_000);
-        const payload = { id, name: `Reference ${pad(index + 1)}`, group: index % 2 ? 'Scenes' : 'Characters', kind: 'precise', filePath: file, createdAt: created, infoExtracted: 1, strength: 1, preciseType: index % 2 ? 'style' : 'character', fidelity: 1, informationExtracted: 1, width: 128, height: 128 };
-        put('reference_preset', id, payload, { revision: 1, name: payload.name, archived: false, createdAt: created, updatedAt: created, source: { namespace: 'reference_preset', legacyId: id, position: index } });
+      references.forEach(({ id, name, payload, created, archived, twoRevisions }, index) => {
+        const meta = { name, createdAt: created, updatedAt: created, source: { namespace: 'reference_preset', legacyId: id, position: index } };
+        if (twoRevisions) {
+          put('reference_preset', id, { ...payload, strength: payload.kind === 'vibe' ? 0.5 : 1 }, { ...meta, revision: 1, archived: false });
+          put('reference_preset', id, payload, { ...meta, revision: 2, archived, updatedAt: iso(Date.parse(created) + 1800_000) });
+        } else put('reference_preset', id, payload, { ...meta, revision: 1, archived });
       });
-      count('referencePresets', referenceFiles.length);
+      count('referencePresets', references.length);
+      count('referenceGroups', new Set(references.map(reference => reference.payload.group).filter(Boolean)).size);
       // Seeded text-to-image records (not post tools, not agent images) that a pick can carry as its recipe.
       const recipeImages = history.filter(record => record.mode === 't2i' && !record.agent).slice(0, 4);
       for (let index = 0; index < options.favorites; index++) {
@@ -290,9 +339,9 @@ export async function seedLibrary(input) {
         put('artist_favorite', `${collection}:${id}`, payload, { revision: 1, name: id, archived: false, createdAt: created, updatedAt: created, source: { namespace: `artist-favorites:${collection}`, legacyId: id, position: index } });
       }
       count('artistFavorites', options.favorites);
-      // User collections (收藏夹): a few history images, tags and imports each.
+      // User collections (收藏夹): a few history images, tags and reference images each.
       userCollections.forEach((collection, index) => {
-        const members = [...history.filter((_, i) => i % (7 + index) === index).slice(0, 12).map(record => ['history', record.id]), ...tags.slice(index, index + 3).map(tag => ['tag', tag.id]), ...studies.slice(index, index + 2).map(study => ['study', study.id])];
+        const members = [...history.filter((_, i) => i % (7 + index) === index).slice(0, 12).map(record => ['history', record.id]), ...tags.slice(index, index + 3).map(tag => ['tag', tag.id]), ...references.slice(index, index + 2).map(reference => ['reference_preset', reference.id])];
         for (const [kind, id] of members) repo.setMembership({ namespace: 'user', collectionId: collection.id, kind, id });
         collection.members = members.length;
       });

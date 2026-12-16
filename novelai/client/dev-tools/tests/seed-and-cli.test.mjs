@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dataRootRefusal } from '../lib/guard.mjs';
 import { buildOutputs, clientRequire, dataPaths } from '../lib/paths.mjs';
@@ -17,7 +18,7 @@ const built = fs.existsSync(buildOutputs.repository);
 test('seed-library builds a consistent library through the client repository', async t => {
   if (!built) return t.skip('client not built');
   const data = path.join(tempDir(t), 'data');
-  const result = await seedLibrary({ data, history: 60, tags: 10, combos: 3, notes: 2, imports: 3, favorites: 3, collections: 2, trash: 4 });
+  const result = await seedLibrary({ data, history: 60, tags: 10, combos: 3, notes: 2, referencePresets: 10, favorites: 3, collections: 2, trash: 4 });
   assert.equal(result.ok, true);
   assert.equal(result.history.strictValidationRefusals, 0, 'every history record passes the generated-history schema');
   const { openLibraryRepository } = clientRequire(buildOutputs.repository);
@@ -32,7 +33,28 @@ test('seed-library builds a consistent library through the client repository', a
     assert.equal(projects.length, 6);
     assert.ok(projects.every(group => group.name !== group.id));
     assert.equal(repo.collections('user').length, 2);
-    assert.equal(repo.all('study').length, 3);
+    const references = repo.all('reference_preset');
+    assert.equal(references.length, 10);
+    // Named groups (as their collections, by name), every reference kind, and image facts measured from the files.
+    assert.deepEqual(repo.collections('reference').map(group => group.name).sort(), ['AH', 'Moods', 'Outfits', 'Styles', 'Veil', 'anchor', '导入迁移'].sort());
+    assert.deepEqual([...new Set(references.map(item => item.payload.kind))].sort(), ['precise', 'vibe']);
+    assert.ok(references.some(item => item.payload.group === ''), 'one set is ungrouped');
+    for (const item of references) {
+      const bytes = fs.readFileSync(item.payload.filePath);
+      assert.equal(item.payload.byteLength, bytes.length); assert.equal(item.payload.sha256, createHash('sha256').update(bytes).digest('hex'));
+      if (item.payload.group) assert.deepEqual(repo.memberships('reference_preset', item.id).filter(value => value.namespace === 'reference').map(value => value.collectionId), [item.payload.group]);
+    }
+    // Image-to-image records name their inputs, which are in the content-addressed input store.
+    const snapshots = history.map(item => item.payload.inputSnapshot).filter(Boolean);
+    assert.ok(snapshots.length > 0, 'some history records carry an inputSnapshot');
+    for (const snapshot of snapshots) for (const fact of [snapshot.source, ...snapshot.references]) {
+      const file = path.join(data, 'library', 'input-blobs', 'sha256', fact.sha256.slice(0, 2), `${fact.sha256}.${{ 'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg' }[fact.mimeType]}`);
+      assert.equal(createHash('sha256').update(fs.readFileSync(file)).digest('hex'), fact.sha256);
+    }
+    assert.ok(snapshots.some(snapshot => snapshot.references.some(reference => reference.origin.kind === 'reference_preset' && references.some(item => item.id === reference.origin.id))), 'an input taken from a reference image');
+    const origin = snapshots.flatMap(snapshot => snapshot.references).find(value => value.origin.kind === 'reference_preset').origin;
+    const uses = repo.referenceUses({ id: origin.id, revision: origin.revision, includeArchived: true });
+    assert.ok(uses.total > 0 && uses.items.every(item => item.roles.some(use => use.role === 'reference' && use.index === 0)));
     assert.equal(repo.all('tag').length, 10 - 1);
   } finally { repo.close(); }
   // Revisions are continuous: every item at revision n has versions 1…n.
@@ -48,7 +70,7 @@ test('seed-library builds a consistent library through the client repository', a
 test('seed-library --sizes, --preset-images and --marks: history and preset images of the given sizes', async t => {
   if (!built) return t.skip('client not built');
   const data = path.join(tempDir(t), 'sized');
-  const minimal = { tags: 0, combos: 0, notes: 0, imports: 0, favorites: 0, collections: 0, stylePresets: 2, positivePresets: 1, chunks: 0, referencePresets: 0 };
+  const minimal = { tags: 0, combos: 0, notes: 0, favorites: 0, collections: 0, stylePresets: 2, positivePresets: 1, chunks: 0, referencePresets: 0 };
   const result = await seedLibrary({ data, history: 3, sizes: '832x1216,64x64', presetImages: [[1216, 832], [24, 24]], marks: true, imageScale: 8, ...minimal });
   assert.equal(result.counts.presetImages, 4);
   const { openLibraryRepository } = clientRequire(buildOutputs.repository);
@@ -140,7 +162,7 @@ test('test-client status lists only clients of this checkout', () => {
 test('--quiet: seed-library prints only the counts and the time', async t => {
   if (!built) return t.skip('client not built');
   const data = path.join(tempDir(t), 'quiet');
-  const run = runCli('seed-library.mjs', ['--data', data, '--history', '6', '--tags', '2', '--combos', '1', '--notes', '1', '--imports', '1', '--favorites', '1', '--collections', '1', '--quiet']);
+  const run = runCli('seed-library.mjs', ['--data', data, '--history', '6', '--tags', '2', '--combos', '1', '--notes', '1', '--reference-presets', '1', '--favorites', '1', '--collections', '1', '--quiet']);
   assert.equal(run.status, 0, run.stdout);
   assert.deepEqual(Object.keys(run.json), ['ok', 'dataRoot', 'counts', 'totalMs']);
   assert.equal(run.json.counts.history, 6);

@@ -47,7 +47,7 @@ test('MCP initializes and advertises one server: core tools first, then canvas t
   for (const phrase of ['MCP for NovelAI tools in two layers', 'settles an unknown outcome itself', 'never a new key while an outcome is still settling', 'Credentials are local']) assert.ok(instructions.includes(phrase), phrase);
   assert.doesNotMatch(instructions, /novelai-business/, 'one server; the removed alias is not advertised');
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name), ['material_library', 'tag_details', 'material_studies', 'asset_library', 'prepare_recipe', 'enqueue_recipes', 'list_queue', 'read_queue', 'get_queue_result',
+  assert.deepEqual(tools.map(tool => tool.name), ['material_library', 'tag_details', 'asset_library', 'prepare_recipe', 'enqueue_recipes', 'list_queue', 'read_queue', 'get_queue_result',
     'read_workspace']);
   assert.deepEqual(tools, TOOL_DEFINITIONS);
   // Every schema is a flat closed object: no top-level union (a client keeping only properties must still see every parameter).

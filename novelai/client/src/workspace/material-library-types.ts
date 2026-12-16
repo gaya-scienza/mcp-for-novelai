@@ -34,7 +34,7 @@ export interface MaterialComponent {
   entryId?: string;
   entryRevision?: number;
 }
-export interface MaterialLink { batchId?: string; itemIndex?: number; feedback?: string; studyId?: string; sourceSha256?: string; field?: string; excerpt?: string }
+export interface MaterialLink { batchId?: string; itemIndex?: number; feedback?: string; referencePresetId?: string; sourceSha256?: string; field?: string; excerpt?: string }
 export interface MaterialEntryInput {
   kind: MaterialKind;
   name: string;

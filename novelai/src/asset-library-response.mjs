@@ -76,8 +76,17 @@ function bounded(value, budget) {
 
 export function assetLibraryResponse(request, response, { budgetBytes = ASSET_SUMMARY_BYTES } = {}) {
   if (!integer(budgetBytes) || budgetBytes > ASSET_SUMMARY_BYTES) fail('invalid_arguments', 'Invalid summary byte budget.');
-  if (['list','read','image'].includes(request.action)) requireComplete(response);
-  if (request.action === 'image') return historyImageResponse(request, response);
+  if (['list','read','image','input-image','find-references','uses'].includes(request.action)) requireComplete(response);
+  if (request.action === 'image' || request.action === 'input-image') return historyImageResponse(request, response);
+  if (request.action === 'find-references' || request.action === 'uses') {
+    if (!Array.isArray(response?.items) || !integer(response.total) || !integer(response.revision)) fail('invalid_response', 'The library returned an incomplete reference page.');
+    const offset = request.offset ?? 0;
+    if ((response.offset !== undefined && response.offset !== offset) || response.items.length > (request.limit ?? 100)
+      || (response.hasMore && !response.items.length)) fail('invalid_response', 'The reference page cannot advance consistently.');
+    if (request.action === 'find-references' && response.items.some(item => item?.kind !== 'reference_preset' || !item.id || !integer(item.revision) || !item.revision))
+      fail('invalid_response', 'The library returned an invalid reference identity.');
+    return response;
+  }
   if (request.action === 'list') {
     if (!Array.isArray(response?.items) || !integer(response.total) || !integer(response.revision)) fail('invalid_response', 'The library returned an incomplete page.');
     const offset = request.offset ?? 0, limit = request.limit ?? 10;
@@ -140,18 +149,22 @@ function requireComplete(response) {
 // Both AI entrances consume this allowlist, not a generic image-shaped host
 // object. Bytes occur only in `data`, which their native-image wrappers remove
 // from text/details/structuredContent. HTTP itself remains a transport envelope.
-// kind history: the requested registered original (assetId must echo the request).
-// kind study (issue #2): the request has no assetId; the host names the study
-// revision's single registered original, which must be a plain identifier.
+// A captured input identifies its immutable blob, distinct from the history output.
 function historyImageResponse(request, value) {
-  const study = request.kind === 'study';
-  const bad = () => fail('invalid_response', `The ${study ? 'study' : 'history'} image does not match the selected target or a valid bounded native attachment.`);
+  const input = request.action === 'input-image';
+  const bad = () => fail('invalid_response', `The ${request.kind} image does not match the selected target or a valid bounded native attachment.`);
   const variant = request.variant ?? 'thumbnail';
   const mimeTypes = ['image/png','image/jpeg','image/webp','image/gif'];
   const positive = n => Number.isSafeInteger(n) && n > 0;
-  const assetIdentity = study ? typeof value?.assetId === 'string' && value.assetId.length > 0 && value.assetId.length <= 512 && /\S/.test(value.assetId) : value?.assetId === request.assetId;
-  if (!value || !['history','study'].includes(request.kind) || value.kind !== request.kind || value.id !== request.id || value.revision !== request.revision || !assetIdentity || value.role !== 'original' || value.variant !== variant || !mimeTypes.includes(value.mimeType) || !mimeTypes.includes(value.sourceMimeType)) bad();
-  // EXIF orientation of the original, when the host reports one (study reads): 1–8 only.
+  if (!value || !['history','reference_preset'].includes(request.kind) || value.kind !== request.kind || value.id !== request.id || value.revision !== request.revision || value.variant !== variant || !mimeTypes.includes(value.mimeType) || !mimeTypes.includes(value.sourceMimeType)) bad();
+  if (input) {
+    const index = request.slot === 'reference' ? request.index ?? 0 : undefined;
+    const role = index === undefined ? request.slot : `reference:${index}`;
+    if (value.slot !== request.slot || value.index !== index || value.role !== role || value.assetId !== `blob:${value.sourceSha256}` || value.contentBinding !== 'recorded-sha256') bad();
+  } else {
+    const matches = request.kind === 'history' ? value.assetId === request.assetId : typeof value.assetId === 'string' && value.assetId.length <= 512 && /\S/.test(value.assetId);
+    if (!matches || value.role !== 'original') bad();
+  }
   if (value.sourceOrientation !== undefined && !(Number.isSafeInteger(value.sourceOrientation) && value.sourceOrientation >= 1 && value.sourceOrientation <= 8)) bad();
   if (![value.width,value.height,value.sourceWidth,value.sourceHeight,value.byteLength,value.sourceByteLength].every(positive) || value.sourceWidth * value.sourceHeight > 32_000_000 || value.width * value.height > 32_000_000 || value.byteLength > 20*1024*1024 || value.sourceByteLength > 20*1024*1024) bad();
   if (variant === 'thumbnail' && (value.width > 384 || value.height > 384)) bad();
@@ -162,7 +175,8 @@ function historyImageResponse(request, value) {
   const magic = binary.subarray(0,8);
   const actualMime = magic.equals(Buffer.from([137,80,78,71,13,10,26,10])) ? 'image/png' : binary[0]===255 && binary[1]===216 && binary[2]===255 ? 'image/jpeg' : binary.toString('ascii',0,4)==='RIFF' && binary.toString('ascii',8,12)==='WEBP' ? 'image/webp' : ['GIF87a','GIF89a'].includes(binary.toString('ascii',0,6)) ? 'image/gif' : null;
   if (actualMime !== value.mimeType) bad();
-  return { kind:request.kind, id:request.id, revision:request.revision, assetId:study ? value.assetId : request.assetId, role:'original', variant,
+  return { kind:request.kind, id:request.id, revision:request.revision, assetId:value.assetId, role:value.role, variant,
+    ...(input ? { slot: value.slot, ...(value.index !== undefined && { index: value.index }) } : {}),
     mimeType:value.mimeType, width:value.width, height:value.height, byteLength:value.byteLength, sha256:value.sha256,
     sourceMimeType:value.sourceMimeType, sourceWidth:value.sourceWidth, sourceHeight:value.sourceHeight, sourceByteLength:value.sourceByteLength, sourceSha256:value.sourceSha256,
     ...(value.sourceOrientation !== undefined ? { sourceOrientation:value.sourceOrientation } : {}),

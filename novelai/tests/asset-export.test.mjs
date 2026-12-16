@@ -112,7 +112,7 @@ test('export validates its arguments and the host reply before writing anything'
   let reply = args => original(args);
   const { call, calls } = await connect(t, dirs, (method, args) => reply(args));
   for (const args of [
-    { action: 'export', ...ORIGINAL, variant: 'original' }, { action: 'export', ...ORIGINAL, kind: 'study' }, { action: 'export', kind: 'history', id: 'h1', revision: 2 },
+    { action: 'export', ...ORIGINAL, variant: 'original' }, { action: 'export', ...ORIGINAL, kind: 'reference_preset' }, { action: 'export', kind: 'history', id: 'h1', revision: 2 },
     { action: 'export', ...ORIGINAL, revision: 0 }, { action: 'export', ...ORIGINAL, query: '/tmp/x' }, { action: 'export', ...ORIGINAL, name: 'x.png' },
   ]) assert.equal((await call(args)).error.code, 'invalid_arguments', JSON.stringify(args));
   assert.deepEqual(calls, [], 'no invalid export reached the host');

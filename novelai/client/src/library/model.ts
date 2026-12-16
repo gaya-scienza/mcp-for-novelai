@@ -7,14 +7,14 @@ import { batchFactOf, factsMatch, imageFacts, localDayKey, modelOfFacts, modeOfF
  * The library page's view model (step 4b1): which section is open and what to ask the host for; since oss/lib-1103 the
  * host list applies the mode / model / date / source / archived filters and counts the days. Pure functions only.
  */
-export type LibraryCategory = 'history' | 'imports' | 'tags' | 'combos' | 'notes' | 'presets' | 'artists';
-export const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ['history', 'imports', 'tags', 'combos', 'notes', 'presets', 'artists'];
+export type LibraryCategory = 'history' | 'references' | 'tags' | 'combos' | 'notes' | 'presets' | 'artists';
+export const LIBRARY_CATEGORIES: readonly LibraryCategory[] = ['history', 'references', 'tags', 'combos', 'notes', 'presets', 'artists'];
 export const CATEGORY_KINDS: Record<LibraryCategory, readonly AssetKind[]> = {
-  history: ['history'], imports: ['study'], tags: ['tag'], combos: ['combo'], notes: ['note'],
-  presets: ['style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'], artists: ['artist_favorite'],
+  history: ['history'], references: ['reference_preset'], tags: ['tag'], combos: ['combo'], notes: ['note'],
+  presets: ['style_preset', 'positive_preset', 'prompt_chunk'], artists: ['artist_favorite'],
 };
-export type PresetFilter = 'all' | 'style_preset' | 'positive_preset' | 'prompt_chunk' | 'reference_preset';
-export const PRESET_FILTERS: readonly PresetFilter[] = ['all', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'];
+export type PresetFilter = 'all' | 'style_preset' | 'positive_preset' | 'prompt_chunk';
+export const PRESET_FILTERS: readonly PresetFilter[] = ['all', 'style_preset', 'positive_preset', 'prompt_chunk'];
 
 /** A user collection id is "user:<id>", a project (history group) id "history:<groupId>" (asset_library collections). */
 export type LibraryView =
@@ -26,9 +26,11 @@ export const DEFAULT_VIEW: LibraryView = { type: 'category', category: 'history'
 export const viewKey = (view: LibraryView) => view.type === 'category' ? `category:${view.category}` : view.type === 'trash' ? 'trash' : `${view.type}:${view.id}`;
 export const sameView = (a: LibraryView, b: LibraryView) => viewKey(a) === viewKey(b);
 
-export const isImageKind = (kind: AssetKind) => kind === 'history' || kind === 'study';
+export const isImageKind = (kind: AssetKind) => kind === 'history' || kind === 'reference_preset';
 /** Views whose items are images first (grid, image filters, day groups). */
-export const isImageView = (view: LibraryView) => view.type === 'collection' || view.type === 'project' || (view.type === 'category' && (view.category === 'history' || view.category === 'imports'));
+export const isImageView = (view: LibraryView) => view.type === 'collection' || view.type === 'project' || (view.type === 'category' && (view.category === 'history' || view.category === 'references'));
+/** The 参考图 view: reference images in one big grid, with their group and reference-mode filters. */
+export const isReferenceView = (view: LibraryView) => view.type === 'category' && view.category === 'references';
 /** Views with the mode/model/date/source filters (generation history). */
 export const hasImageFilters = (view: LibraryView) => view.type === 'project' || view.type === 'collection' || (view.type === 'category' && view.category === 'history');
 export const isTrayView = (view: LibraryView) => view.type === 'category' && (view.category === 'tags' || view.category === 'combos');
@@ -43,7 +45,22 @@ export const projectGroupId = (collectionId: string) => collectionId.startsWith(
 export const LIST_PAGE = 100;
 /** Items per page of the window's own list (ui-list allows up to 500; history items come compact). */
 export const UI_LIST_PAGE = 200;
-export interface ListOptions { query: string; archived: ArchivedFilter; presetFilter: PresetFilter; filters?: ImageFilterArgs }
+export interface ListOptions { query: string; archived: ArchivedFilter; presetFilter: PresetFilter; filters?: ImageFilterArgs; reference?: ReferenceFilter }
+
+// ── 参考图 filters (ui-list group / referenceKind / preciseType) ─────────────────────────────────────────
+/** The reference modes the 参考图 view filters by: a Precise base type (its outfit variants included) or Vibe. */
+export type ReferenceMode = 'all' | 'costume' | 'character' | 'style' | 'character&style' | 'vibe';
+export const REFERENCE_MODES: readonly ReferenceMode[] = ['all', 'costume', 'character', 'style', 'character&style', 'vibe'];
+/** group: null every group, '' Ungrouped, else one group's name (the host matches the name exactly). */
+export interface ReferenceFilter { group: string | null; mode: ReferenceMode }
+export const NO_REFERENCE_FILTER: ReferenceFilter = { group: null, mode: 'all' };
+export function referenceFilterArgs(filter: ReferenceFilter | undefined): Record<string, string> {
+  if (!filter) return {};
+  return {
+    ...(filter.group !== null ? { group: filter.group } : {}),
+    ...(filter.mode === 'vibe' ? { referenceKind: 'vibe' } : filter.mode !== 'all' ? { referenceKind: 'precise', preciseType: filter.mode } : {}),
+  };
+}
 /**
  * The host list request of one view (the window's ui-list: oss/lib-1103), without offset/limit. The image filters
  * (mode, model, date range, source) apply in the history, project and collection views only.
@@ -54,8 +71,8 @@ export function listRequest(view: LibraryView, options: ListOptions): Record<str
   if (view.type === 'project') return { ...base, collectionId: view.id, kinds: ['history'], sortBy: 'createdAt', sortDirection: 'desc' };
   if (view.type === 'trash') throw new Error('Recently deleted is not a library list.');
   const kinds = view.category === 'presets' && options.presetFilter !== 'all' ? [options.presetFilter] : [...CATEGORY_KINDS[view.category]];
-  const images = view.category === 'history' || view.category === 'imports';
-  return { ...base, kinds, sortBy: images ? 'createdAt' : 'updatedAt', sortDirection: 'desc' };
+  const images = view.category === 'history' || view.category === 'references';
+  return { ...base, kinds, ...(view.category === 'references' ? referenceFilterArgs(options.reference) : {}), sortBy: images ? 'createdAt' : 'updatedAt', sortDirection: 'desc' };
 }
 
 // ── Image facts (image-facts.ts: the same functions the host's list filters use) ─────────────────────────

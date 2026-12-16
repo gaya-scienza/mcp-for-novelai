@@ -35,7 +35,7 @@ test('defense: explicit incomplete/error/warning host markers cannot become a su
 });
 
 test('image response rejects wrong identity, version, asset, variant, MIME, size, hash, role or binary envelope',async t=>{
- for(const changed of [{id:'other'},{revision:2},{kind:'study'},{assetId:'other'},{variant:'original'},{mimeType:'image/jpeg'},{sourceWidth:32_000_001},{width:385},{byteLength:png.length+1},{sha256:'0'.repeat(64)},{role:'cover'},{data:'bad='},{data:'data:image/png;base64,'+png.toString('base64')},{contentBinding:'verified_by_vision'}]) {
+ for(const changed of [{id:'other'},{revision:2},{kind:'reference_preset'},{assetId:'other'},{variant:'original'},{mimeType:'image/jpeg'},{sourceWidth:32_000_001},{width:385},{byteLength:png.length+1},{sha256:'0'.repeat(64)},{role:'cover'},{data:'bad='},{data:'data:image/png;base64,'+png.toString('base64')},{contentBinding:'verified_by_vision'}]) {
   const raw={...image(),...changed};
   const result=await (await mcp(t,raw))(target);assert.equal(result.isError,true);assert.equal(result.structuredContent.error.code,'invalid_response');
   assert.equal(result.content.length,1);assert.ok(!result.content[0].text.includes(png.toString('base64')));
@@ -46,7 +46,7 @@ test('image response rejects wrong identity, version, asset, variant, MIME, size
 
 test('image request schema requires exact history selection, one asset and no arbitrary locator or private action',async t=>{
  let calls=0;const call=await mcp(t,()=>{calls++;return image();});
- for(const invalid of [{...target,revision:undefined},{...target,assetId:undefined},{...target,kind:'study'},{...target,filePath:'/outside'},{...target,url:'https://outside'},{...target,data:'bytes'},{...target,assetIds:[target.assetId]},{...target,variant:'sample'},{...target,action:'thumbnail'},{...target,action:'export',variant:'original'},{...target,action:'export',kind:'study'},{...target,action:'export',filePath:'/outside'}])
+ for(const invalid of [{...target,revision:undefined},{...target,assetId:undefined},{...target,kind:'reference_preset'},{...target,filePath:'/outside'},{...target,url:'https://outside'},{...target,data:'bytes'},{...target,assetIds:[target.assetId]},{...target,variant:'sample'},{...target,action:'thumbnail'},{...target,action:'export',variant:'original'},{...target,action:'export',kind:'reference_preset'},{...target,action:'export',filePath:'/outside'}])
   assert.equal((await call(invalid)).structuredContent.error.code,'invalid_arguments',JSON.stringify(invalid));
  assert.equal(calls,0);
 });
@@ -63,32 +63,26 @@ test('full retains valid typed unknown payload while explicit failure markers on
  }
 });
 
-// Issue #2: asset_library image of a study (imported image) original. The request has no assetId; the reply names the
-// study revision's single registered original and may carry its EXIF orientation.
-const studyTarget={action:'image',kind:'study',id:'0f0e0d0c-0b0a-4908-8706-050403020100',revision:2};
-const studyImage=()=>({...image(),kind:'study',id:studyTarget.id,revision:2,assetId:'path:'+'b'.repeat(64),contentBinding:'recorded-sha256'});
-test('study image: native block with the registered original assetId and orientation; wrong identity, kind, blank assetId or orientation are refused',async t=>{
- const result=await (await mcp(t,{...studyImage(),sourceOrientation:6}))(studyTarget);assert.ok(!result.isError,JSON.stringify(result.structuredContent));
+// Issue #2: asset_library image of a preset (reference image) original. The request has no assetId; the reply names the
+// preset revision's single registered original and may carry its EXIF orientation.
+const presetTarget={action:'image',kind:'reference_preset',id:'0f0e0d0c-0b0a-4908-8706-050403020100',revision:2};
+const presetImage=()=>({...image(),kind:'reference_preset',id:presetTarget.id,revision:2,assetId:'path:'+'b'.repeat(64),contentBinding:'recorded-sha256'});
+test('preset image: native block with the registered original assetId and orientation; wrong identity, kind, blank assetId or orientation are refused',async t=>{
+ const result=await (await mcp(t,{...presetImage(),sourceOrientation:6}))(presetTarget);assert.ok(!result.isError,JSON.stringify(result.structuredContent));
  assert.equal(result.content[1].type,'image');
- assert.deepEqual([result.structuredContent.kind,result.structuredContent.id,result.structuredContent.revision,result.structuredContent.assetId,result.structuredContent.sourceOrientation],['study',studyTarget.id,2,'path:'+'b'.repeat(64),6]);
+ assert.deepEqual([result.structuredContent.kind,result.structuredContent.id,result.structuredContent.revision,result.structuredContent.assetId,result.structuredContent.sourceOrientation],['reference_preset',presetTarget.id,2,'path:'+'b'.repeat(64),6]);
  assert.ok(!('data' in result.structuredContent));
- assert.ok(!('sourceOrientation' in (await (await mcp(t,studyImage()))(studyTarget)).structuredContent),'no orientation reported: none returned');
+ assert.ok(!('sourceOrientation' in (await (await mcp(t,presetImage()))(presetTarget)).structuredContent),'no orientation reported: none returned');
  for(const changed of [{kind:'history'},{id:'0f0e0d0c-0b0a-4908-8706-050403020101'},{revision:1},{assetId:''},{assetId:' '},{assetId:undefined},{assetId:7},{sourceOrientation:0},{sourceOrientation:9},{sourceOrientation:'6'}]) {
-  const result=await (await mcp(t,{...studyImage(),...changed}))(studyTarget);assert.equal(result.structuredContent.error.code,'invalid_response',JSON.stringify(changed));
+  const result=await (await mcp(t,{...presetImage(),...changed}))(presetTarget);assert.equal(result.structuredContent.error.code,'invalid_response',JSON.stringify(changed));
  }
- let calls=0;const call=await mcp(t,()=>{calls++;return studyImage();});
- for(const invalid of [{...studyTarget,assetId:'path:'+'b'.repeat(64)},{...studyTarget,id:'not-a-uuid'},{...studyTarget,id:studyTarget.id.toUpperCase()},{...studyTarget,revision:0},{...studyTarget,revision:undefined},{...studyTarget,variant:'preview'}])
+ let calls=0;const call=await mcp(t,()=>{calls++;return presetImage();});
+ for(const invalid of [{...presetTarget,assetId:'path:'+'b'.repeat(64)},{...presetTarget,id:''},{...presetTarget,id:' '.repeat(3)},{...presetTarget,revision:0},{...presetTarget,revision:undefined},{...presetTarget,variant:'preview'}])
   assert.equal((await call(invalid)).structuredContent.error.code,'invalid_arguments',JSON.stringify(invalid));
  assert.equal(calls,0);
 });
 
-test('study image on a client without the study branch: host_outdated pointing at material_studies; history reads and other study refusals keep their codes',async t=>{
- const refusal=new BridgeError('invalid_argument',"素材请求无效：data must have required property 'assetId', data/kind must be equal to constant");
- const old=await mcp(t,()=>{throw refusal;});
- const error=(await old(studyTarget)).structuredContent.error;
- assert.equal(error.code,'host_outdated');assert.match(error.message,/Fully rebuild and restart the client/);assert.match(error.message,/material_studies \{action:"image", id\}/);
- assert.deepEqual(error.details,{hostCode:'invalid_argument'});assert.ok(!error.message.includes('assetId'),'the raw contract text is not passed on');
- assert.equal((await old(target)).structuredContent.error.code,'invalid_argument','a history read keeps the host answer');
- const missing=await mcp(t,()=>{throw new BridgeError('library_not_found','研读条目不存在');});
- assert.equal((await missing(studyTarget)).structuredContent.error.code,'library_not_found');
+test('reference image keeps a host refusal code',async t=>{
+ const missing=await mcp(t,()=>{throw new BridgeError('library_not_found','Reference missing');});
+ assert.equal((await missing(presetTarget)).structuredContent.error.code,'library_not_found');
 });

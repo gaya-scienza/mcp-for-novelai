@@ -167,7 +167,8 @@ const PARAM_DEFAULTS = { smea: false, smeaDyn: false, variety: false, transparen
 export function historyRecipeView(whole) {
   const item = whole?.item, payload = record(item?.payload) ? item.payload : {};
   if (!record(item)) return whole;
-  const { params, characterSnapshot, characterPrompts, filePath, fileUrl: _url, queueOrigin, generationOrigin, actualSeed, model, width, height, id: _id, createdAt: _created, date: _date, groupId, ...other } = payload;
+  const { params, inputSnapshot, characterSnapshot, characterPrompts, filePath, fileUrl: _url, queueOrigin, generationOrigin, actualSeed, model, width, height, id: _id, createdAt: _created, date: _date, groupId, ...other } = payload;
+  const originals = list(whole.assets).filter(asset => asset?.role === 'original' && asset.assetId);
   const userTags = list(whole.tags).filter(tag => tag?.source === 'user' && typeof tag.tag === 'string').map(tag => tag.tag);
   // The history group is groupId; any other membership is a collection, named by the id list and mutate take ("user:<id>").
   const collections = list(whole.memberships).filter(membership => record(membership) && typeof membership.namespace === 'string' && typeof membership.collectionId === 'string' && !(membership.namespace === 'history' && membership.collectionId === groupId))
@@ -178,14 +179,13 @@ export function historyRecipeView(whole) {
     // qualityPreset says what the older on/off switch said.
     && !(key === 'qualityToggle' && params.qualityPreset !== undefined))) : undefined;
   return present({
-    kind: item.kind, id: item.id, revision: item.revision, name: item.name, createdAt: item.createdAt, ...(item.archived ? { archived: true } : {}),
-    assetId: item.preview?.assetId, model, width, height, mode: generationOrigin?.mode, actualSeed,
+    ...other, kind: item.kind, id: item.id, revision: item.revision, name: item.name, createdAt: item.createdAt, ...(item.archived ? { archived: true } : {}),
+    assetId: originals.length === 1 ? originals[0].assetId : item.preview?.assetId, model, width, height, mode: generationOrigin?.mode, actualSeed, inputSnapshot,
     params: recipe,
     ...(captions.length ? { characters: captions.map(caption => present({ prompt: caption.prompt, ...(caption.negativePrompt ? { negativePrompt: caption.negativePrompt } : {}), ...(caption.useCoords ? { x: caption.x, y: caption.y } : {}) })) } : {}),
     filePath,
     ...(record(queueOrigin) ? { queue: present({ batchId: queueOrigin.batchId, itemIndex: queueOrigin.itemIndex }) } : {}),
     groupId, ...(userTags.length ? { userTags } : {}), ...(collections.length ? { collections } : {}),
-    ...other,
   });
 }
 

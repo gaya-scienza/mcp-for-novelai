@@ -7,21 +7,34 @@ import { createHash } from 'node:crypto';
 import { LIBRARY_KINDS, LIBRARY_CHANGE_ID_LIMIT, LIBRARY_COLLECTION_NAMESPACE_KINDS, type LibraryChange, type LibraryChangeListener, type LibraryKind, type LibraryPayload, type LibraryItem, type PutOptions, type ListFilters, type LibraryList, type LibraryListFact, type LibraryCollection, type LibraryMembership, type LibraryRelation, type LibraryAsset, type LibraryAssetLink, type LibraryItemAsset, type LibraryCover, type PendingFileOperation, type LibrarySnapshot, type TrashEntry, type TrashEntryKind, type TrashFile, type TrashFileState } from './types';
 import { bytesKey, createHistoryViewIndex, HISTORY_DATE_TYPE_SQL, HISTORY_DATE_VALUE_SQL, HISTORY_GROUP_TYPE_SQL, HISTORY_GROUP_VALUE_SQL, HISTORY_UNGROUPED_SQL, type HistoryViewIndex, type HistoryViewQuery } from './history-view-index';
 import { withReason, type HostErrorParams } from '../host-error';
+import { assetIdFor, assetPayloadFor, imagesForItem as projectedImages, searchable } from './projection';
+import { MIGRATED_STUDY_ID_KEY, migrateV8ToV9, type MigrationV8Result } from './migrate-v8';
+import contracts from '../../src/generated/library-contracts.json';
 export * from './types';
 
 /**
- * Library schema version rule. The schema version is 8: the core tables created below (idempotently, on every
- * writable open). An open accepts only a library of version 8. A new library (version 0 and no tables at all) is
- * created at 8 by a writable open. Every other version is refused without changing the file: 1–7 were written by
- * unsupported older versions, anything above 8 by a newer client, and a version-0 file that already holds tables is
- * not a library of this app. A future migration must use a version of 9 or higher and must run for every lower
- * supported version.
+ * Library schema version rule. The schema version is 9: the core tables created below (idempotently, on every
+ * writable open). A writable open accepts version 9, upgrades version 8 in place (migrate-v8.ts: the image studies
+ * become reference presets, no file moves) inside the same BEGIN IMMEDIATE that checks the version, and creates a new
+ * library (version 0 and no tables at all) at 9. A read-only open accepts only 9 (the startup opens writable first, so
+ * an 8 is upgraded before any reader). Every other version is refused without changing the file: 1–7 were written by
+ * unsupported older versions, anything above 9 by a newer client, and a version-0 file that already holds tables is
+ * not a library of this app. A failed upgrade rolls back and leaves the file at 8. A future migration must use a
+ * version of 10 or higher and must run for every lower supported version.
  *
  * The Recently Deleted tables (trash_entries, trash_versions, trash_files; 2026-11-02) are not part of an open: the
  * first deletion creates them (CREATE … IF NOT EXISTS in its own write transaction), so opening a library changes
  * nothing, and every reader treats their absence as an empty Recently Deleted. They need no version of their own.
  */
-export const LIBRARY_SCHEMA_VERSION = 8;
+export const LIBRARY_SCHEMA_VERSION = 9;
+/** The one older version a writable open upgrades in place. */
+export const LIBRARY_UPGRADABLE_VERSION = 8;
+/** The precise reference types a reference preset records (the storage contract's enum). */
+export const REFERENCE_PRECISE_TYPES: readonly string[] = Object.freeze([...(contracts.schemas.libraryPayloads.reference_preset.properties.preciseType as { enum: string[] }).enum]);
+const SHA256 = /^[a-f0-9]{64}$/;
+/** One role a history image's input snapshot gives a reference preset (relations payload; repository.referenceUses). */
+export interface ReferenceUseRole { role: 'source' | 'mask' | 'reference'; index?: number; targetRevision: number }
+export type ReferenceUseList = Omit<LibraryList, 'items'> & { items: Array<LibraryItem & { roles: ReferenceUseRole[] }> };
 
 /**
  * Comparison key of a file path: resolved, Unicode-normalized (NFC; macOS file systems treat NFC and NFD names alike)
@@ -73,23 +86,57 @@ const json = (value: unknown): string => {
 };
 const object = (value: unknown): LibraryPayload => value && typeof value === 'object' && !Array.isArray(value) ? value as LibraryPayload : fail('invalid_argument', 'Library payload must be an object.');
 const date = (value: unknown, fallback: string): string => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : fallback;
-function searchable(payload: LibraryPayload, name: string): string {
-  const values = [name];
-  const visit = (value: unknown, key = '', depth = 0) => {
-    if (depth > 12 || /^(?:data|base64|raw|filePath|fileUrl|preview|thumbnail|imageBase64|maskBase64)$/i.test(key)) return;
-    if (typeof value === 'string') { if (value.length < 100_000 && !value.startsWith('data:image/')) values.push(value); }
-    else if (Array.isArray(value)) value.forEach(item => visit(item, key, depth + 1));
-    else if (value && typeof value === 'object') Object.entries(value).forEach(([childKey, item]) => visit(item, childKey, depth + 1));
-  };
-  visit(payload);
-  return values.join('\n').normalize('NFC').toLowerCase();
-}
-
 /** Refuses a library file whose version this build does not open (see LIBRARY_SCHEMA_VERSION); the file is left as it is. */
 function refuseVersion(version: number, holdsTables: boolean): never {
   if (version > LIBRARY_SCHEMA_VERSION) return fail('library_schema_unsupported', 'This library requires a newer client.');
-  if (version >= 1) return fail('library_schema_unsupported', `This library was created by an unsupported older version (library version ${version}); this version opens only library version ${LIBRARY_SCHEMA_VERSION}. The file was not changed.`);
+  if (version >= 1) return fail('library_schema_unsupported', `This library was created by an unsupported older version (library version ${version}); this version opens only library version ${LIBRARY_SCHEMA_VERSION} (and upgrades ${LIBRARY_UPGRADABLE_VERSION}). The file was not changed.`);
   return fail('library_schema_unsupported', holdsTables ? 'This file is not a library this app can recognize: it holds tables but no library version. The file was not changed.' : 'Library has not been initialized.');
+}
+
+/** The reference-preset inputs of a history image's input snapshot (malformed or other origins are skipped). */
+export function inputSnapshotPresetUses(snapshot: unknown): Array<{ id: string; revision: number; role: 'source' | 'mask' | 'reference'; index?: number }> {
+  if (!snapshot || typeof snapshot !== 'object') return [];
+  const value = snapshot as Record<string, any>, uses: Array<{ id: string; revision: number; role: 'source' | 'mask' | 'reference'; index?: number }> = [];
+  const add = (slot: any, role: 'source' | 'mask' | 'reference', index?: number) => {
+    const origin = slot && typeof slot === 'object' ? slot.origin : undefined;
+    if (origin?.kind !== 'reference_preset' || typeof origin.id !== 'string' || !origin.id || origin.id.length > 500 || /[\x00-\x1f]/.test(origin.id) || !Number.isSafeInteger(origin.revision) || origin.revision < 1) return;
+    uses.push({ id: origin.id, revision: origin.revision, role, ...(index === undefined ? {} : { index }) });
+  };
+  add(value.source, 'source'); add(value.mask, 'mask');
+  if (Array.isArray(value.references)) value.references.forEach((slot: unknown, index: number) => add(slot, 'reference', index));
+  return uses;
+}
+/**
+ * Adds the original blob digest (top-level sha256) of every slot of every `inputSnapshot` found in a decoded record
+ * (any depth up to 64) to roots; `request` facts are metadata and are not roots. A snapshot that is present but lacks a
+ * slot digest throws library_corrupt (`where` names the record).
+ */
+export function collectInputBlobs(value: unknown, roots: Set<string>, where = 'a record'): void {
+  const bad = (detail: string): never => fail('library_corrupt', `The input snapshot of ${where} ${detail}; input blobs cannot be collected.`);
+  const slot = (raw: unknown, label: string) => {
+    if (raw === undefined) return;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad(`has an invalid ${label}`);
+    const image = raw as Record<string, any>;
+    if (typeof image.sha256 !== 'string' || !SHA256.test(image.sha256)) return bad(`has no digest for its ${label}`);
+    roots.add(image.sha256);
+  };
+  const visit = (node: unknown, depth: number) => {
+    if (depth > 64) return bad('is nested too deeply');
+    if (Array.isArray(node)) { for (const child of node) visit(child, depth + 1); return; }
+    if (!node || typeof node !== 'object') return;
+    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
+      if (key !== 'inputSnapshot') { visit(child, depth + 1); continue; }
+      if (child === undefined || child === null) continue;
+      if (typeof child !== 'object' || Array.isArray(child)) bad('is not an object');
+      const snapshot = child as Record<string, any>;
+      slot(snapshot.source, 'source'); slot(snapshot.mask, 'mask');
+      if (snapshot.references !== undefined) {
+        if (!Array.isArray(snapshot.references)) bad('has invalid references');
+        snapshot.references.forEach((reference: unknown, index: number) => slot(reference, `reference ${index}`));
+      }
+    }
+  };
+  visit(value, 0);
 }
 
 /** The main process owns this connection. No renderer, accounts, files, or provider calls are involved. */
@@ -103,6 +150,11 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
       catch (error: any) { if (error.code !== 'ENOENT') throw error; }
     }
   }
+  /** The library folder (covers, migrated studies, input blobs) and the data root, resolved once for controlled reads. */
+  const libraryDirectory = options.libraryDirectory ? path.resolve(options.libraryDirectory) : path.join(path.dirname(path.resolve(options.filePath)), 'library');
+  const userDataRoot = path.resolve(options.userDataRoot ?? path.dirname(options.filePath));
+  /** What this open's in-place upgrade from version 8 did (null when none ran). */
+  let upgrade: MigrationV8Result | null = null;
   const db = new DatabaseSync(filePath, { readOnly: options.readOnly ?? false, timeout: 200 });
   let closed = false, transactionDepth = 0, readTransactionDepth = 0;
   // Whether the Recently Deleted tables exist (created by the first deletion); re-read after a rolled-back write.
@@ -141,6 +193,7 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
   const userVersion = Number(db.prepare('PRAGMA user_version').get()?.user_version);
   if (options.readOnly) {
     if (userVersion !== LIBRARY_SCHEMA_VERSION) {
+      if (userVersion === LIBRARY_UPGRADABLE_VERSION) { db.close(); fail('library_schema_unsupported', `This library (version ${LIBRARY_UPGRADABLE_VERSION}) must first be upgraded by a writable open; the file was not changed.`); }
       // The same answer as a writable open: a version-0 file with tables is not a library of this app.
       const holdsTables = userVersion === 0 && !!db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
       db.close(); refuseVersion(userVersion, holdsTables);
@@ -149,7 +202,7 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
     try {
       db.exec('BEGIN IMMEDIATE');
       const lockedUserVersion=Number(db.prepare('PRAGMA user_version').get()?.user_version);
-      if(lockedUserVersion!==LIBRARY_SCHEMA_VERSION&&(lockedUserVersion!==0||db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()))refuseVersion(lockedUserVersion,lockedUserVersion===0);
+      if(lockedUserVersion!==LIBRARY_SCHEMA_VERSION&&lockedUserVersion!==LIBRARY_UPGRADABLE_VERSION&&(lockedUserVersion!==0||db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()))refuseVersion(lockedUserVersion,lockedUserVersion===0);
       db.exec(`CREATE TABLE IF NOT EXISTS items(kind TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,name TEXT NOT NULL,archived INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,source_namespace TEXT NOT NULL,record_json TEXT NOT NULL,search_text TEXT NOT NULL,PRIMARY KEY(kind,id));
         CREATE TABLE IF NOT EXISTS versions(kind TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,record_json TEXT NOT NULL,PRIMARY KEY(kind,id,revision));
         CREATE TABLE IF NOT EXISTS history_tags(history_id TEXT NOT NULL,tag TEXT NOT NULL,source TEXT NOT NULL,character_index INTEGER NOT NULL,PRIMARY KEY(history_id,source,character_index,tag));
@@ -172,6 +225,13 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
       `);
       // A new library: the core tables above, then its version.
       if(lockedUserVersion===0)db.exec(`PRAGMA user_version = ${LIBRARY_SCHEMA_VERSION}`);
+      // Version 8: upgraded in place in this same transaction; its revision advances so every cached read re-reads.
+      if(lockedUserVersion===LIBRARY_UPGRADABLE_VERSION){
+        upgrade=migrateV8ToV9(db,{libraryDirectory});
+        const row:any=db.prepare('SELECT value_json FROM metadata WHERE key=?').get('revision');
+        db.prepare('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json').run('revision',JSON.stringify((row?Number(JSON.parse(row.value_json)):0)+1));
+        db.exec(`PRAGMA user_version = ${LIBRARY_SCHEMA_VERSION}`);
+      }
       db.exec('COMMIT');
     } catch (error) { try { db.exec('ROLLBACK'); } catch {} db.close(); throw error; }
     if (!memory) fs.chmodSync(filePath, 0o600);
@@ -243,7 +303,7 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
       if (options.expectedRevision !== undefined && version(options.expectedRevision, 0) !== current) fail('library_conflict', 'The library item changed; read its current revision.', 'library.item_revision_changed');
       const nextRevision = options.revision === undefined ? current + 1 : version(options.revision);
       if (nextRevision <= current) fail('library_conflict', 'Library revisions are immutable and must increase.');
-      const metadata = kind === 'study' && payload.study && typeof payload.study === 'object' ? payload.study : payload;
+      const metadata = payload;
       const now = new Date().toISOString(), source = options.source ?? previous?.source ?? { namespace: kind === 'artist_favorite' && typeof payload.collection === 'string' ? `artist-favorites:${payload.collection}` : kind, ...(typeof metadata.id === 'string' ? { legacyId: metadata.id } : {}) };
       identity(source.namespace, 'source namespace'); if (source.legacyId !== undefined) identity(source.legacyId, 'legacy id');
       const name = options.name ?? (typeof metadata.name === 'string' ? metadata.name : typeof metadata.title === 'string' ? metadata.title : kind === 'history' && typeof payload.filePath === 'string' ? path.basename(payload.filePath) : kind === 'history' && typeof payload.params?.positivePrompt === 'string' ? payload.params.positivePrompt.slice(0, 120) : previous?.name ?? id);
@@ -275,6 +335,19 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
     if (kinds.length) { kinds.forEach(kindOf); clauses.push(`i.kind IN (${kinds.map(() => '?').join(',')})`); args.push(...kinds); }
     if (filters.sourceNamespace !== undefined) { clauses.push('i.source_namespace=?'); args.push(identity(filters.sourceNamespace)); }
     if (filters.group !== undefined) { clauses.push("coalesce(json_extract(i.record_json,'$.payload.group'),'')=?"); args.push(String(filters.group)); }
+    // Reference preset facets (asset_library find-references, the window's reference list): only reference presets match.
+    if (filters.referenceKind !== undefined) {
+      if (filters.referenceKind !== 'precise' && filters.referenceKind !== 'vibe') fail('invalid_argument', 'Invalid reference kind filter.');
+      clauses.push("i.kind='reference_preset'", "json_extract(i.record_json,'$.payload.kind')=?"); args.push(filters.referenceKind);
+    }
+    if (filters.preciseType !== undefined) {
+      if (!REFERENCE_PRECISE_TYPES.includes(filters.preciseType)) fail('invalid_argument', 'Invalid precise reference type filter.');
+      const variants = filters.preciseType === 'character' ? ['character', 'character_mainoutfit']
+        : filters.preciseType === 'character&style' ? ['character&style', 'character&style_anyoutfit']
+        : [filters.preciseType];
+      clauses.push("i.kind='reference_preset'", "json_extract(i.record_json,'$.payload.kind')='precise'", `json_extract(i.record_json,'$.payload.preciseType') IN (${variants.map(() => '?').join(',')})`);
+      args.push(...variants);
+    }
     if (filters.collectionId !== undefined) { clauses.push('EXISTS(SELECT 1 FROM memberships m WHERE m.kind=i.kind AND m.id=i.id AND m.namespace=? AND m.collection_id=?)'); args.push(identity(filters.collectionNamespace ?? 'library'),identity(filters.collectionId)); }
     // Queued images name their batch and namespaced request key in queueOrigin (2026-10-14); only history has them.
     for (const [value, field] of [[filters.queueRequestKey, 'requestKey'], [filters.queueBatchId, 'batchId']] as const) {
@@ -322,6 +395,95 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
     const order = listOrder(filters);
     const items = db.prepare(`SELECT i.record_json FROM items i${where}${order} LIMIT ? OFFSET ?`).all(...args,limit,offset).map(row => decode(row)!);
     return { items,total,offset,limit,hasMore:offset+items.length<total };
+  }
+  /**
+   * Reference presets for agents (asset_library find-references): the list() filters (kind is always reference_preset;
+   * default order name ascending; page limit 50, at most 100). A selector names one preset: an exact id wins (only the
+   * archive filters apply to it); otherwise every preset whose name equals it after NFC normalization, within the
+   * other filters (group, query, referenceKind, preciseType).
+   */
+  function findReferences(filters: ListFilters & { selector?: string } = {}): LibraryList {
+    active();
+    const { selector, kind: _kind, kinds: _kinds, ...rest } = filters;
+    const offset = version(rest.offset ?? 0, 0), limit = version(rest.limit ?? 50);
+    if (limit > 100) fail('invalid_argument', 'Reference pages are limited to 100 items.');
+    const base: ListFilters = { ...rest, kinds: ['reference_preset'], sortBy: rest.sortBy ?? 'name', sortDirection: rest.sortDirection ?? 'asc', offset, limit };
+    if (selector === undefined) return list(base);
+    if (typeof selector !== 'string' || !selector || selector.length > 4000 || /[\x00-\x1f]/.test(selector)) fail('invalid_argument', 'Invalid reference selector.');
+    const page = (items: LibraryItem[], total: number): LibraryList => ({ items, total, offset, limit, hasMore: offset + items.length < total });
+    const archive = listWhere({ kinds: ['reference_preset'], includeArchived: rest.includeArchived, archivedOnly: rest.archivedOnly });
+    const byId = decode(db.prepare(`SELECT i.record_json FROM items i${archive.where} AND i.id=?`).get(...archive.args, selector));
+    if (byId) return page(offset === 0 ? [byId] : [], 1);
+    const wanted = selector.normalize('NFC'), { where, args } = listWhere(base);
+    const ids = (db.prepare(`SELECT i.id,i.name FROM items i${where}${listOrder(base)}`).all(...args) as any[]).filter(row => String(row.name).normalize('NFC') === wanted).map(row => String(row.id));
+    return page(getMany(ids.slice(offset, offset + limit).map(id => ({ kind: 'reference_preset' as const, id }))), ids.length);
+  }
+  /**
+   * The live history images whose current revision took an input from a reference preset (relations projected from
+   * payload.inputSnapshot), newest first, one entry per image with every role it gave the preset (source, mask, or
+   * reference with its index, and the preset revision used). revision limits to uses of that preset revision;
+   * archived images only with includeArchived. Page limit 50, at most 100. Deleted images have no live relations.
+   */
+  function referenceUses(filters: { id: string; revision?: number; includeArchived?: boolean; offset?: number; limit?: number }): ReferenceUseList {
+    active(); identity(filters?.id);
+    const offset = version(filters.offset ?? 0, 0), limit = version(filters.limit ?? 50);
+    if (limit > 100) fail('invalid_argument', 'Reference use pages are limited to 100 items.');
+    if (filters.includeArchived !== undefined && typeof filters.includeArchived !== 'boolean') fail('invalid_argument', 'Invalid archive filter.');
+    const clauses = ["r.kind='history'", "r.target_kind='reference_preset'", 'r.target_id=?'], args: Array<string | number> = [filters.id];
+    if (filters.revision !== undefined) { clauses.push('r.target_revision=?'); args.push(version(filters.revision)); }
+    if (!filters.includeArchived) clauses.push('i.archived=0');
+    const from = ` FROM relations r JOIN items i ON i.kind=r.kind AND i.id=r.id AND i.revision=r.revision WHERE ${clauses.join(' AND ')}`;
+    return readTransaction(() => {
+      const total = Number((db.prepare(`SELECT count(DISTINCT i.id) AS count${from}`).get(...args) as any)?.count);
+      const ids = (db.prepare(`SELECT i.id${from} GROUP BY i.id ORDER BY max(i.created_at) DESC,i.id LIMIT ? OFFSET ?`).all(...args, limit, offset) as any[]).map(row => String(row.id));
+      const roles = new Map<string, ReferenceUseRole[]>(ids.map(id => [id, []]));
+      if (ids.length) for (const row of db.prepare(`SELECT r.id,r.target_revision,r.payload_json${from} AND r.id IN (${ids.map(() => '?').join(',')}) ORDER BY r.id,r.ordinal`).all(...args, ...ids) as any[]) {
+        const payload = JSON.parse(String(row.payload_json)), values = roles.get(String(row.id))!;
+        if (!['source', 'mask', 'reference'].includes(payload.role)) continue;
+        const role: ReferenceUseRole = { role: payload.role, ...(Number.isSafeInteger(payload.index) ? { index: payload.index } : {}), targetRevision: Number(row.target_revision) };
+        if (!values.some(value => value.role === role.role && value.index === role.index && value.targetRevision === role.targetRevision)) values.push(role);
+      }
+      const items = getMany(ids.map(id => ({ kind: 'history' as const, id }))).map(item => ({ ...item, roles: roles.get(item.id) ?? [] }));
+      return { items, total, offset, limit, hasMore: offset + items.length < total };
+    });
+  }
+  /**
+   * The reference preset id of a former image study id (library version 8 → 9): the same id, unless a reference preset
+   * already held it and the upgrade gave the study a new one (kept in metadata, so it answers after restarts).
+   */
+  function migratedStudyId(id: string): string {
+    active(); identity(id);
+    const row: any = db.prepare('SELECT value_json FROM metadata WHERE key=?').get(`${MIGRATED_STUDY_ID_KEY}${id}`);
+    const mapped = row ? JSON.parse(String(row.value_json)) : null;
+    return typeof mapped === 'string' && mapped ? mapped : id;
+  }
+  /**
+   * Every input blob digest a record names (the mark phase of the input-blob GC, input-media-store.ts): the top-level
+   * original digest of each payload.inputSnapshot slot (source, mask, references[]; a slot's `request` fact is metadata
+   * only and roots nothing) in all versions and live records, Recently Deleted versions and captured rows, and pending
+   * file operations, read in one snapshot. Throws (library_corrupt)
+   * on any record it cannot read completely, so a sweep never runs on a partial set.
+   */
+  function inputBlobRoots(): Set<string> {
+    return readTransaction(() => {
+      const roots = new Set<string>();
+      const scan = (rows: Iterable<unknown>, label: (row: any) => string, column: string) => {
+        for (const row of rows as Iterable<any>) {
+          let value: unknown;
+          try { value = JSON.parse(String(row[column])); } catch { fail('library_corrupt', `${label(row)} is not valid JSON; input blobs cannot be collected.`); }
+          collectInputBlobs(value, roots, label(row));
+        }
+      };
+      const has = (column: string) => `instr(${column},'"inputSnapshot"')>0`;
+      scan(db.prepare(`SELECT kind,id,revision,record_json FROM versions WHERE ${has('record_json')}`).iterate(), row => `${row.kind} ${row.id} revision ${row.revision}`, 'record_json');
+      scan(db.prepare(`SELECT kind,id,record_json FROM items WHERE ${has('record_json')}`).iterate(), row => `${row.kind} ${row.id}`, 'record_json');
+      if (trashReady) {
+        scan(db.prepare(`SELECT trash_id,revision,record_json FROM trash_versions WHERE ${has('record_json')}`).iterate(), row => `Recently Deleted ${row.trash_id} revision ${row.revision}`, 'record_json');
+        scan(db.prepare(`SELECT id,data_json FROM trash_entries WHERE ${has('data_json')}`).iterate(), row => `Recently Deleted ${row.id}`, 'data_json');
+      }
+      scan(db.prepare(`SELECT id,record_json FROM file_operations WHERE ${has('record_json')}`).iterate(), row => `file operation ${row.id}`, 'record_json');
+      return roots;
+    });
   }
   /**
    * The complete order of a list (the same filters and order as list(), no page) with, per item, the facts the window's
@@ -508,13 +670,15 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
     }
     for (const link of Array.isArray(payload.links) ? payload.links : []) if (link && typeof link === 'object') {
       const targets = [
-        ...(typeof link.studyId==='string'?[{targetKind:'study' as const,targetId:link.studyId}]:[]),
+        ...(typeof link.referencePresetId==='string'?[{targetKind:'reference_preset' as const,targetId:link.referencePresetId}]:[]),
         ...(typeof link.batchId==='string'?[{targetId:link.batchId}]:[]),
       ];
       for(const target of targets.length?targets:[{}])links.push({...target,payload:clone(link)});
     }
     if (kind==='history' && payload.generationOrigin && typeof payload.generationOrigin==='object') links.push({...(typeof payload.generationOrigin.jobId==='string'?{targetId:payload.generationOrigin.jobId}:{}),payload:{...payload.generationOrigin,role:'generation'}});
     if (kind==='artist_favorite' && typeof payload.image?.id==='string') links.push({targetKind:'history',targetId:payload.image.id,payload:{role:'favorite-image',historyId:payload.image.id}});
+    // A history image's inputs taken from reference presets (payload.inputSnapshot): what referenceUses reads.
+    if (kind==='history') for (const use of inputSnapshotPresetUses(payload.inputSnapshot)) links.push({targetKind:'reference_preset',targetId:use.id,targetRevision:use.revision,payload:{role:use.role,...(use.index===undefined?{}:{index:use.index})}});
     setRelations(kind,id,revision,links);
 
     const namespaces:Partial<Record<LibraryKind,string>>={tag:'material',combo:'material',note:'material',history:'history',style_preset:'style',positive_preset:'positive',prompt_chunk:'chunk',reference_preset:'reference',artist_favorite:'artist-favorites'};
@@ -531,33 +695,14 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
     const assetKey=`managed-assets:${kind}:${id}`,assetRow:any=db.prepare('SELECT value_json FROM metadata WHERE key=?').get(assetKey),previousRoles:string[]=assetRow?JSON.parse(assetRow.value_json):[];
     for(const role of previousRoles)if(!images.some(image=>image.role===role))db.prepare('DELETE FROM asset_links WHERE kind=? AND id=? AND role=?').run(kind,id,role);
     for(const {role,image}of images){
-      const assetId=`path:${createHash('sha256').update(image.filePath).digest('hex')}`;
-      putAsset({id:assetId,payload:{filePath:image.filePath,...(typeof image.fileUrl==='string'?{fileUrl:image.fileUrl}:{}),sha256:typeof image.sha256==='string'?image.sha256:null,...(Number.isFinite(image.width)?{width:image.width}:{}),...(Number.isFinite(image.height)?{height:image.height}:{}),...(Number.isFinite(image.byteLength)?{byteLength:image.byteLength}:{}),...(typeof image.mimeType==='string'?{mimeType:image.mimeType}:{}),availability:'unknown'}});
+      const assetId=assetIdFor(image.filePath);
+      putAsset({id:assetId,payload:assetPayloadFor(image)});
       linkAsset({kind,id,role,assetId});
     }
     db.prepare('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json').run(assetKey,json(images.map(image=>image.role)));
   }
-  /** Only file identities actually recorded in this version are projected. */
-  function imagesForItem(item: LibraryItem) {
-    const { kind, id, payload } = item;
-    const images:Array<{role:string;image:LibraryPayload}>=[];
-    if(typeof payload.filePath==='string')images.push({role:'original',image:payload});
-    if(kind==='artist_favorite'&&typeof payload.image?.filePath==='string')images.push({role:'favorite-image',image:payload.image});
-    for(const [index,image]of(Array.isArray(payload.images)?payload.images:[]).entries())if(image&&typeof image==='object'&&typeof image.filePath==='string')images.push({role:`image:${index}`,image});
-    for(const [index,image]of(Array.isArray(payload.previewImages)?payload.previewImages:[]).entries())if(image&&typeof image==='object'&&typeof image.filePath==='string')images.push({role:`preview:${index}`,image});
-    if(kind==='study'&&options.libraryDirectory&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)){
-      const study=payload.study,extension:Record<string,string>={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'};
-      if(study&&extension[study.mimeType]){
-        const folder=path.join(path.resolve(options.libraryDirectory),'studies',id);
-        images.push({role:'original',image:{...study,filePath:path.join(folder,`original.${extension[study.mimeType]}`)}});
-        images.push({role:'preview',image:{filePath:path.join(folder,'preview.webp'),sha256:payload.previewSha256,byteLength:payload.previewByteLength,mimeType:'image/webp'}});
-      }
-    }
-    // Covers have an independent revision. Old bodies without a recorded
-    // cover do not acquire today's cover merely because it is available.
-    if(payload.cover && options.libraryDirectory && /^[a-f0-9]{64}$/.test(payload.cover.sha256)) images.push({role:'cover',image:{...payload.cover,filePath:path.join(options.libraryDirectory,'covers',`${payload.cover.sha256}.webp`)}});
-    return images;
-  }
+  /** Only file identities actually recorded in this version are projected (projection.ts). */
+  const imagesForItem = (item: LibraryItem) => projectedImages(item, options.libraryDirectory);
   function versionAssets(item: LibraryItem): LibraryItemAsset[] {
     return imagesForItem(item).map(({role,image})=>({id:`path:${createHash('sha256').update(image.filePath).digest('hex')}`,role,payload:{
       filePath:image.filePath, ...(typeof image.fileUrl==='string'?{fileUrl:image.fileUrl}:{}),
@@ -851,7 +996,7 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
   }
   /**
    * Who uses each named file: `item:<kind>:<id>` for every live item any of whose versions names it (an image path of
-   * the record, a study's own folder or a tag cover digest), and `trash:<trashId>` for every Recently Deleted entry
+   * the record or a tag cover digest), and `trash:<trashId>` for every Recently Deleted entry
    * that still names it in place. Paths are compared by libraryPathKey (resolved, NFC, case-folded where the file
    * system is case-insensitive) whatever the number of files: a few files find their candidate versions through a
    * case- and normalization-proof text prefilter, many through one pass; every candidate is decoded and compared by key.
@@ -866,12 +1011,7 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
     const note = (file: unknown, owner: string) => { if (typeof file === 'string') for (const input of wanted.get(libraryPathKey(file)) ?? []) result.get(input)!.add(owner); };
     const inFolder = (file: string, folder: string) => libraryPathKey(path.dirname(path.resolve(file))) === libraryPathKey(folder);
     const noteVersions = (rows: Iterable<unknown>) => { for (const row of rows) { const item = decode(row)!; for (const { image } of imagesForItem(item)) note(image.filePath, `item:${item.kind}:${item.id}`); } };
-    // Study files follow from the study's identity (its own folder), never from text in a record.
-    if (library) for (const file of files) {
-      const folder = path.dirname(path.resolve(file)), id = path.basename(folder).toLowerCase();
-      if (inFolder(folder, path.join(library, 'studies')) && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) && get('study', id)) result.get(file)!.add(`item:study:${id}`);
-    }
-    const FILE_RECORDS = `kind<>'study' AND (instr(record_json,'"filePath"')>0 OR instr(record_json,'"cover":{')>0)`;
+    const FILE_RECORDS = `(instr(record_json,'"filePath"')>0 OR instr(record_json,'"cover":{')>0)`;
     if (files.length <= 8) {
       for (const file of files) {
         const resolved = path.resolve(file);
@@ -929,6 +1069,9 @@ export function openLibraryRepository(options: { filePath: string; readOnly?: bo
       for(const value of snapshot.fileOperations??[])putFileOperation(value);
     });
   }
-  return {get,put,list,listFacts,getMany,all,historyItems,historyOrder,historyDates,historyEntries,historyViewIndexStats:()=>historyIndex.stats(),readVersions,historyTagsReady,rebuildHistoryTags,historyTagMatches,historyTagSuggestions,remove,delete:remove,transaction,tx:transaction,readTransaction,getRevision,revision:getRevision,subscribe(listener:LibraryChangeListener){listeners.add(listener);return()=>{listeners.delete(listener);};},collections,putCollection,deleteCollection,setMembership,memberships,setRelations,relations,rebuildProjections,putAsset,assets,itemAssets,versionAssets,previewAssets,linkAsset,assetLinks,getCover,setCover,pendingFileOps,putFileOperation,completeFileOperation,exportSnapshot,importSnapshot,trashEntry,trashEntryFor,listTrash,trashFiles,trashVersions,expiredTrash,allTrashIds,trashedIds,trashItem,restoreTrashedItem,trashCollection,restoreTrashedCollection,updateTrashEntry,setTrashFile,deleteTrashEntries,adoptClearedCover,fileOwners,archivedItems,allCovers,trashClock,advanceTrashClock,integrityCheck:()=>String(db.prepare('PRAGMA integrity_check').get()?.integrity_check),close(){if(!closed){historyIndex.drop();db.close();closed=true;listeners.clear();}}};
+  return {get libraryDirectory(){return libraryDirectory;},get userDataRoot(){return userDataRoot;},
+    /** What this open's in-place upgrade from version 8 did; null when the library was already at 9 or new. */
+    get upgrade(){return upgrade;},
+    findReferences,referenceUses,inputBlobRoots,migratedStudyId,get,put,list,listFacts,getMany,all,historyItems,historyOrder,historyDates,historyEntries,historyViewIndexStats:()=>historyIndex.stats(),readVersions,historyTagsReady,rebuildHistoryTags,historyTagMatches,historyTagSuggestions,remove,delete:remove,transaction,tx:transaction,readTransaction,getRevision,revision:getRevision,subscribe(listener:LibraryChangeListener){listeners.add(listener);return()=>{listeners.delete(listener);};},collections,putCollection,deleteCollection,setMembership,memberships,setRelations,relations,rebuildProjections,putAsset,assets,itemAssets,versionAssets,previewAssets,linkAsset,assetLinks,getCover,setCover,pendingFileOps,putFileOperation,completeFileOperation,exportSnapshot,importSnapshot,trashEntry,trashEntryFor,listTrash,trashFiles,trashVersions,expiredTrash,allTrashIds,trashedIds,trashItem,restoreTrashedItem,trashCollection,restoreTrashedCollection,updateTrashEntry,setTrashFile,deleteTrashEntries,adoptClearedCover,fileOwners,archivedItems,allCovers,trashClock,advanceTrashClock,integrityCheck:()=>String(db.prepare('PRAGMA integrity_check').get()?.integrity_check),close(){if(!closed){historyIndex.drop();db.close();closed=true;listeners.clear();}}};
 }
 export type LibraryRepository = ReturnType<typeof openLibraryRepository>;

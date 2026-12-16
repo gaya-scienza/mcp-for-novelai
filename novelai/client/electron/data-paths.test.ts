@@ -37,6 +37,7 @@ describe("data root", () => {
     const paths = dataPathsFor("/data", { platform: "linux" });
     expect(paths).toEqual({
       root: "/data", library: "/data/library", libraryDatabase: "/data/library.sqlite", studies: "/data/library/studies",
+      inputBlobs: "/data/library/input-blobs", referencePresets: "/data/reference-presets",
       runtime: "/data/runtime", bridgeFile: "/data/runtime/bridge.json", tagDictionary: "/data/runtime/tag-dictionary",
       tagQueryCache: "/data/runtime/public-tag-query-cache-v1", backups: "/data/backups", logs: "/data/logs", imageInputs: "/data/image-inputs", workspace: "/data/workspace",
     });
@@ -104,9 +105,9 @@ describe("project root of the inbox and export folders", () => {
   });
 
   it("keeps the novelai/<folder> layout under either root", () => {
-    expect(PROJECT_FOLDERS).toEqual({ materialInbox: "novelai/library-inbox", materialExports: "novelai/library-exports", studyInbox: "novelai/study-inbox", studyExports: "novelai/study-exports" });
-    expect(projectDirectories("/work/p", { platform: "linux" })).toEqual({ materialInbox: "/work/p/novelai/library-inbox", materialExports: "/work/p/novelai/library-exports", studyInbox: "/work/p/novelai/study-inbox", studyExports: "/work/p/novelai/study-exports" });
-    expect(projectDirectories("C:\\data\\workspace", { platform: "win32" }).studyInbox).toBe("C:\\data\\workspace\\novelai\\study-inbox");
+    expect(PROJECT_FOLDERS).toEqual({ materialInbox: "novelai/library-inbox", materialExports: "novelai/library-exports" });
+    expect(projectDirectories("/work/p", { platform: "linux" })).toEqual({ materialInbox: "/work/p/novelai/library-inbox", materialExports: "/work/p/novelai/library-exports" });
+    expect(projectDirectories("C:\\data\\workspace", { platform: "win32" }).materialInbox).toBe("C:\\data\\workspace\\novelai\\library-inbox");
   });
 });
 

@@ -1,4 +1,4 @@
-export const LIBRARY_KINDS = ['tag', 'combo', 'note', 'study', 'history', 'artist_favorite', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'] as const;
+export const LIBRARY_KINDS = ['tag', 'combo', 'note', 'history', 'artist_favorite', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'] as const;
 export type LibraryKind = typeof LIBRARY_KINDS[number];
 export type LibraryPayload = Record<string, any>;
 export interface LibrarySource { namespace: string; legacyId?: string; position?: number }
@@ -17,6 +17,8 @@ export interface ListFilters {
   /** Only archived items (the window's list, oss/lib-1103); includeArchived is then irrelevant. */
   archivedOnly?: boolean;
   group?: string;
+  referenceKind?: 'precise' | 'vibe';
+  preciseType?: string;
   /** History images a queued batch saved: queueOrigin.requestKey / queueOrigin.batchId (2026-10-14). */
   queueRequestKey?: string; queueBatchId?: string;
   offset?: number; limit?: number; sortBy?: 'updatedAt' | 'createdAt' | 'name'; sortDirection?: 'asc' | 'desc';

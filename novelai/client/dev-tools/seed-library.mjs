@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Fills a NEW, EMPTY test data root with a sample library through the client's own repository (lib/seed.mjs).
 //   node dev-tools/seed-library.mjs --data <dir> [--history 200] [--tags 40] [--combos 12] [--notes 8]
-//        [--style-presets 8] [--positive-presets 5] [--chunks 6] [--reference-presets 4] [--favorites 12]
-//        [--collections 3] [--imports 12] [--trash 0] [--archived-ratio 0.05] [--agent-ratio 0.3]
+//        [--style-presets 8] [--positive-presets 5] [--chunks 6] [--reference-presets 24] [--favorites 12]
+//        [--collections 3] [--trash 0] [--archived-ratio 0.05] [--agent-ratio 0.3]
 //        [--image-scale 8] [--days 120] [--seed <n>] [--sizes 832x1216,1216x832,…] [--preset-images 832x1216,…]
 //        [--marks] [--quiet]
 //   node dev-tools/seed-library.mjs --help

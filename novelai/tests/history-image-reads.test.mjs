@@ -187,7 +187,7 @@ test('source-read failures say what to do next by code: busy retries, transport 
     assert.equal(error.details.saved, false); assert.equal(error.details.path, 'source');
     assert.deepEqual([error.details.historyId, error.details.historyRevision, error.details.assetId], ['h-1', 1, 'a-1']);
   }
-  // History reads keep their wording for content and storage codes (only study reads changed).
+  // History reads keep their wording for content and storage codes.
   for (const code of ['unsupported_image', 'invalid_image', 'image_changed']) assert.match(historyImageReadMessage('source', { code, message: 'x' }), /check the identity with asset_library\.$/, code);
   // #14: the host's own details travel along under hostDetails; this server's identity fields stay on top.
   const withDetails = await connect(t, { async call(method) { if (method === 'asset_library') throw new BridgeError('image_busy', 'busy', { active: 2, saved: true }); throw new BridgeError('stop', 'stop'); } });
@@ -198,31 +198,29 @@ test('source-read failures say what to do next by code: busy retries, transport 
   assert.equal(historyImageBusy('image_busy'), true); assert.equal(historyImageBusy('recipe_source_busy'), true); assert.equal(historyImageBusy('library_not_found'), false); assert.equal(historyImageBusy(undefined), false);
 });
 
-// Issue #2: a study (imported image) source is read through the same asset_library {action:"image"} method, so it
-// shares the in-process two-read gate; its failure text points at material_studies instead of asset_library.
-const STUDY = { kind: 'study', studyId: '0f0e0d0c-0b0a-4908-8706-050403020100', studyRevision: 2 };
-const STUDY_I2I = { ...I2I, source: STUDY };
-const STUDY_IMAGE = { action: 'image', kind: 'study', id: STUDY.studyId, revision: 2 };
+// Issue #2: a preset (reference image) source is read through the same asset_library {action:"image"} method, so it
+// shares the in-process two-read gate; its failure text points at asset_library.
+const PRESET = { kind: 'reference_preset', referenceId: '0f0e0d0c-0b0a-4908-8706-050403020100', referenceRevision: 2 };
+const PRESET_I2I = { ...I2I, source: PRESET };
+const PRESET_IMAGE = { action: 'image', kind: 'reference_preset', id: PRESET.referenceId, revision: 2 };
 
-test('study reads share the two-read gate with history reads and never meet image_busy in one process', async t => {
+test('preset reads share the two-read gate with history reads and never meet image_busy in one process', async t => {
   const host = busyHost();
   const { call } = await connect(t, host.bridgeClient);
   const results = await Promise.all([
-    ...Array.from({ length: 3 }, () => call('prepare_recipe', STUDY_I2I)), call('prepare_recipe', I2I),
-    call('asset_library', STUDY_IMAGE), call('asset_library', IMAGE),
+    ...Array.from({ length: 3 }, () => call('prepare_recipe', PRESET_I2I)), call('prepare_recipe', I2I),
+    call('asset_library', PRESET_IMAGE), call('asset_library', IMAGE),
   ]);
   assert.deepEqual(results.map(result => errorOf(result).code), Array(6).fill('stop'));
   assert.equal(host.state.busy, 0); assert.equal(host.state.peak, 2); assert.equal(host.state.images.length, 6);
 });
 
-test('study source-read failures: busy and transport retry, identity codes point at material_studies; details name the study', async t => {
-  for (const [code, expected] of [['image_busy', /^The study image at source could not be read now: the client is busy with other library-image reads[\s\S]*Retry the same call in a moment\.$/], ['timeout', /the read did not complete/], ['library_not_found', /check the identity with material_studies/], ['library_conflict', /check the identity with material_studies/],
-    // Review P3-3: content the reader refuses (APNG, animation, over 32 MP) or a broken stored original is never "import again".
-    ['unsupported_image', /cannot be used as a recipe source[\s\S]*Importing the same file again returns the same study[\s\S]*static \(non-animated\) PNG of at most 32 million pixels and 20 MiB[\s\S]*use its new id\.$/], ['invalid_image', /convert it locally first/], ['image_too_large', /convert it locally first/],
-    ['image_changed', /stored original of the study[\s\S]*returns this same study; tell the user[\s\S]*re-saved copy/], ['image_unavailable', /stored original of the study/]]) {
+test('preset source-read failures: busy and transport retry, identity codes point at asset_library; details name the preset', async t => {
+  for (const [code, expected] of [['image_busy', /^The reference_preset image at source could not be read now: the client is busy with other history-image reads[\s\S]*Retry the same call in a moment\.$/], ['timeout', /the read did not complete/], ['library_not_found', /check the identity with asset_library/], ['library_conflict', /check the identity with asset_library/],
+    ['unsupported_image', /asset_library/], ['image_changed', /asset_library/], ['image_unavailable', /asset_library/]]) {
     const { call } = await connect(t, { async call(method) { if (method === 'asset_library') throw new BridgeError(code, 'host text'); throw new BridgeError('stop', 'stop'); } });
-    const error = errorOf(await call('prepare_recipe', STUDY_I2I));
+    const error = errorOf(await call('prepare_recipe', PRESET_I2I));
     assert.equal(error.code, code); assert.match(error.message, expected, `${code}: ${error.message}`);
-    assert.deepEqual(error.details, { path: 'source', studyId: STUDY.studyId, studyRevision: 2, saved: false });
+    assert.deepEqual(error.details, { path: 'source', referenceId: PRESET.referenceId, referenceRevision: 2, saved: false });
   }
 });

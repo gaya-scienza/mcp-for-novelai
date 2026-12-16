@@ -66,10 +66,10 @@ describe('unified library repository', () => {
 
   it('exports and imports complete versions, dangling provenance and pending file operations', () => {
     const { repository: first } = open(), { repository: second } = open();
-    first.put('study', 'study', { study: { id: 'study', revision: 8, name: 'General still life' }, notes: 'Original note' }, { revision: 8, name: 'General still life' });
-    first.setRelations('study', 'study', 8, [{ targetId: 'external-batch', payload: { batchId: 'external-batch' } }]);
+    first.put('note', 'note', { name: 'General still life', notes: 'Original note' }, { revision: 8, name: 'General still life' });
+    first.setRelations('note', 'note', 8, [{ targetId: 'external-batch', payload: { batchId: 'external-batch' } }]);
     first.putAsset({ id: 'image', payload: { path: '/fixture/original.png', sha256: 'example', mimeType: 'image/png' } });
-    first.linkAsset({ kind: 'study', id: 'study', role: 'original', assetId: 'image' });
+    first.linkAsset({ kind: 'note', id: 'note', role: 'original', assetId: 'image' });
     first.putFileOperation({ id: 'rename-1', action: 'rename', state: 'pending', payload: { from: '/fixture/a.png', to: '/fixture/b.png' }, createdAt: '2026-09-12T00:00:00.000Z' });
     second.importSnapshot(first.exportSnapshot());
     expect(second.exportSnapshot()).toEqual(first.exportSnapshot());

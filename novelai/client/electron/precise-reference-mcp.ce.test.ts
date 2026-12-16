@@ -1,8 +1,8 @@
 // Precise references end to end, through the public MCP tools only:
 //   the real MCP server (src/mcp.mjs) → the real HTTP bridge (contract checks included) → the host methods as main.ts
-//   wires them → the real SQLite library, the real study service and library image reader, the real recipe store.
+//   wires them → the real SQLite library, the real reference preset service and library image reader, the real recipe store.
 // Doubles: Electron nativeImage (pngjs), axios (no network), the account store (never read) and the batch backend,
-// which records what enqueue_recipes hands to the queue. The fixture follows issue2-study-source.ce.test.ts.
+// which records what enqueue_recipes hands to the queue.
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,11 +25,10 @@ vi.mock('electron', async () => {
   return { app: { getPath: forbidden, getVersion: forbidden }, dialog: {}, nativeImage: { createFromBuffer(buffer: Buffer) { try { return make(Png.sync.read(Buffer.from(buffer))); } catch { return { isEmpty: () => true }; } }, createFromPath: forbidden } };
 });
 
+import { stageRecipeInput } from './input-media-store';
 import { openLibraryRepository } from './library/repository';
 import { createAssetLibraryService } from './asset-library-service';
 import { createHistoryImageReader } from './asset-library-image';
-import { createImageStudyService } from './image-studies';
-import { parseImageStudy } from './image-study-parser';
 import { createQueueRecipeService, QUEUE_METHODS } from './queue-recipe-service';
 import { inflateReferenceImages } from './batch-service';
 import { queueBridgeError } from './queue-bridge-error';
@@ -46,13 +45,11 @@ async function fixture() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'precise-reference-ce-')));
   cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
   const runtimeDir = path.join(root, '.runtime'), libraryDirectory = path.resolve(runtimeDir, '..', 'library'), userData = path.join(root, 'user-data');
-  const studyInbox = path.join(root, 'study-inbox'), studyExports = path.join(root, 'study-exports');
-  for (const dir of [runtimeDir, libraryDirectory, userData, studyInbox, studyExports]) await fs.mkdir(dir, { recursive: true });
+  const materialInbox = path.join(root, 'library-inbox'), materialExports = path.join(root, 'library-exports');
+  for (const dir of [runtimeDir, libraryDirectory, userData, materialInbox, materialExports]) await fs.mkdir(dir, { recursive: true });
   const repository = openLibraryRepository({ filePath: path.join(userData, 'library.sqlite'), libraryDirectory, userDataRoot: userData });
   cleanups.push(() => repository.close());
-  const studies = createImageStudyService({ directory: path.resolve(runtimeDir, '..', 'library', 'studies'), repository, parse: parseImageStudy });
-  cleanups.push(() => studies.dispose());
-  const assetService = createAssetLibraryService({ repository, material: async () => { throw Object.assign(new Error('fixture: no material library'), { code: 'material_failed' }); }, study: args => studies.material_studies(args) });
+  const assetService = createAssetLibraryService({ repository, material: async () => { throw Object.assign(new Error('fixture: no material library'), { code: 'material_failed' }); } });
   const jobs = new Map<string, any>(), enqueued: any[] = [];
   const batch = { ready: Promise.resolve(), enqueue: vi.fn(async (args: any) => {
     enqueued.push({ snapshot: args.snapshot, snapshots: args.snapshots });
@@ -60,12 +57,12 @@ async function fixture() {
       items: args.seeds.map((seed: number, index: number) => ({ index, status: 'queued', jobId: null, seed, plannedSeed: seed, results: [] })) };
     jobs.set(args.requestKey, job); return structuredClone(job);
   }), lookup: vi.fn((args: any) => structuredClone(jobs.get(args.requestKey) ?? null)), list: vi.fn(() => ({ batches: [...jobs.values()].map(job => structuredClone(job)) })), read: vi.fn(), pause: vi.fn(), resume: vi.fn(), cancel: vi.fn() };
-  const queue = createQueueRecipeService({ runtimeDir, batch: batch as any, historyById: id => repository.get('history', id)?.payload as any ?? null,
+  const queue = createQueueRecipeService({ runtimeDir, repository, batch: batch as any, historyById: id => repository.get('history', id)?.payload as any ?? null,
     validateImage: data => { const png = PNG.sync.read(data); return { width: png.width, height: png.height }; }, readHistoryOriginal: createHistoryImageReader(repository) });
   const hostMethods: Record<string, (args: Record<string, unknown>) => Promise<any>> = Object.fromEntries(QUEUE_METHODS.map(method => [method, async (args: Record<string, unknown>) => {
     try { return await (queue as any)[method](args); } catch (error) { throw queueBridgeError(error); }
   }]));
-  const materialMethods: Record<string, (args: Record<string, unknown>) => Promise<any>> = { material_studies: args => studies.material_studies(args), asset_library: args => assetService.asset_library(args) };
+  const materialMethods: Record<string, (args: Record<string, unknown>) => Promise<any>> = { stage_recipe_input: stageRecipeInput, asset_library: args => assetService.asset_library(args) };
   Object.assign(hostMethods, Object.fromEntries(Object.entries(materialMethods).map(([method, call]) => [method, async (args: Record<string, unknown>) => {
     try { return await call(args); } catch (error: any) { throw new BridgeError(/^[a-z_]+$/.test(error?.code ?? '') ? error.code : 'material_failed', error instanceof Error ? error.message : 'failed'); }
   }])));
@@ -79,22 +76,23 @@ async function fixture() {
   const { Client } = await load('../../node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js');
   const { InMemoryTransport } = await load('../../node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js');
   // The server an agent gets: compact readbacks.
-  const server = createNovelAiMcpServer({ bridgeClient: createBridgeClient({ runtimeDir }), studyInbox, studyExports });
+  const server = createNovelAiMcpServer({ bridgeClient: createBridgeClient({ runtimeDir }), materialInbox, materialExports });
   const client = new Client({ name: 'precise-reference-ce', version: '1' });
   const [a, b] = InMemoryTransport.createLinkedPair(); await server.connect(b); await client.connect(a);
   cleanups.push(async () => { await client.close(); await server.close(); });
   const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args }) as Promise<any>;
-  return { studyInbox, call, enqueued, runtimeDir };
+  return { materialInbox, call, enqueued, runtimeDir, repository, libraryDirectory };
 }
 const ok = (result: any, step: string) => { expect(result.isError, `${step}: ${JSON.stringify(result.structuredContent ?? result).slice(0, 3000)}`).not.toBe(true); return result.structuredContent; };
 
 it('an agent imports a character sheet and an outfit, prepares a set of V5 recipes that reference them and enqueues the set: every image is queued with the prepared reference images', async () => {
   const f = await fixture();
   const sheet = gradient(1000, 1500), outfit = gradient(768, 768, 40);
-  await fs.writeFile(path.join(f.studyInbox, 'sheet.png'), sheet); await fs.writeFile(path.join(f.studyInbox, 'outfit.png'), outfit);
-  const imported = ok(await f.call('material_studies', { action: 'import', files: ['sheet.png', 'outfit.png'] }), 'import');
-  expect(imported.counts).toMatchObject({ saved: 2, failed: 0 });
-  const image = (file: string) => { const item = imported.items.find((entry: any) => entry.file === file); return { kind: 'study', studyId: item.id, studyRevision: item.revision }; };
+  await fs.writeFile(path.join(f.materialInbox, 'sheet.png'), sheet); await fs.writeFile(path.join(f.materialInbox, 'outfit.png'), outfit);
+  for (const file of ['sheet.png', 'outfit.png']) ok(await f.call('asset_library', { action: 'create', kind: 'reference_preset', patch: { name: file }, image: { kind: 'inbox', file } }), 'import');
+  const imported = ok(await f.call('asset_library', { action: 'find-references' }), 'find');
+  expect(imported.total).toBe(2);
+  const image = (file: string) => { const item = imported.items.find((entry: any) => entry.name === file); return { kind: 'reference_preset', referenceId: item.id, referenceRevision: item.revision }; };
   const references = [{ image: image('sheet.png'), type: 'character', sameOutfit: false, strength: 1.2 }, { image: image('outfit.png'), type: 'outfit' }];
 
   const recipes = [];
@@ -119,6 +117,10 @@ it('an agent imports a character sheet and an outfit, prepares a set of V5 recip
   expect(f.enqueued).toHaveLength(1);
   const snapshots = f.enqueued[0].snapshots;
   expect(snapshots).toHaveLength(3);
+  expect(snapshots[0].inputSnapshot.references).toMatchObject([
+    { type: 'character', sameOutfit: false, strength: 1.2, sha256: sha256(sheet), origin: { kind: 'reference_preset', name: 'sheet.png' } },
+    { type: 'outfit', sha256: sha256(outfit), origin: { kind: 'reference_preset', name: 'outfit.png' } },
+  ]);
   // The batch holds each request image once; every image gets both back when it is submitted.
   const table = snapshots[0].referenceImages;
   expect(Object.keys(table)).toHaveLength(2);
@@ -135,4 +137,30 @@ it('an agent imports a character sheet and an outfit, prepares a set of V5 recip
   // What cannot be sent is refused with its reason.
   const refused = await f.call('prepare_recipe', { mode: 't2i', ...GEN, model: 'nai-diffusion-4-5-full', positivePrompt: '1girl', references: [{ image: image('outfit.png'), type: 'outfit' }] });
   expect(refused.isError).toBe(true); expect(refused.structuredContent.error).toMatchObject({ code: 'invalid_arguments', message: expect.stringContaining('Outfit references exist on NovelAI V5 only') });
+}, 60_000);
+
+it('previews an inbox input without publishing, then freezes it, reuses a captured slot and reads its original after source deletion', async () => {
+  const f = await fixture(), bytes = gradient(384, 384), file = 'reference.png';
+  await fs.writeFile(path.join(f.materialInbox, file), bytes);
+  const recipe = (image: Record<string, unknown>) => ({ mode: 't2i', ...GEN, positivePrompt: 'garden', references: [{ image, type: 'style', strength: 0.8 }] });
+  const args = recipe({ kind: 'inbox', file, name: file });
+  const preview = ok(await f.call('prepare_recipe', { ...args, preview: true }), 'preview');
+  expect(preview.ready).toBe(true);
+  for (const dir of [path.join(f.libraryDirectory, 'input-blobs'), path.join(f.runtimeDir, 'queue-recipes')]) await expect(fs.stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
+  const saved = ok(await f.call('prepare_recipe', args), 'prepare');
+  expect(saved.ready).toBe(true);
+  await fs.unlink(path.join(f.materialInbox, file));
+  const { recipeId, recipeRevision, inputHash } = saved;
+  ok(await f.call('enqueue_recipes', { requestKey: 'from-file', items: [{ recipeId, recipeRevision, inputHash }] }), 'enqueue');
+  const inputSnapshot = f.enqueued[0].snapshots[0].inputSnapshot;
+  expect(inputSnapshot.references[0]).toMatchObject({ sha256: sha256(bytes), origin: { kind: 'file', name: file } });
+  f.repository.put('history', 'render', { id: 'render', params: { positivePrompt: 'garden' }, inputSnapshot });
+  const input = await f.call('asset_library', { action: 'input-image', kind: 'history', id: 'render', revision: 1, slot: 'reference', index: 0, variant: 'original' });
+  ok(input, 'read input');
+  expect(Buffer.from(input.content[1].data, 'base64')).toEqual(bytes);
+  const reused = ok(await f.call('prepare_recipe', recipe({ kind: 'history_input', historyId: 'render', historyRevision: 1, slot: 'reference', index: 0, sha256: sha256(bytes) })), 'reuse');
+  expect(reused.inputHash).toBe(inputHash);
+  f.repository.remove('history', 'render');
+  ok(await f.call('enqueue_recipes', { requestKey: 'from-history-input', items: [{ recipeId: reused.recipeId, recipeRevision: reused.recipeRevision, inputHash }] }), 'enqueue reused');
+  expect(f.enqueued[1].snapshots[0].inputSnapshot).toEqual(inputSnapshot);
 }, 60_000);

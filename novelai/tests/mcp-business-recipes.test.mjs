@@ -984,7 +984,12 @@ test('N-1 (single process): an enqueue the host is still handling when its reply
   // The settle sleeps advance fake time; after the second one the host's batch service is let go.
   const clock = { t: 5_000_000 }, seen = [];
   let sleeps = 0;
-  const { call } = await connect(t, h.bridge, { recipeQueue: { monotonicNow: () => clock.t, sleep: async ms => { clock.t += ms; if (++sleeps === 2) inFlight.release(); await new Promise(resolve => setTimeout(resolve, 2)); } } });
+  const { call } = await connect(t, h.bridge, { recipeQueue: { monotonicNow: () => clock.t, sleep: async ms => {
+    // The fake settle clock must not outrun the host's real filesystem under parallel CI load.
+    clock.t += ms;
+    if (++sleeps === 1) await inFlight.inside;
+    if (sleeps === 2) { inFlight.release(); await Promise.all(h.background); }
+  } } });
   const prepared = ok(await call('prepare_recipe', t2i()));
   h.faults.enqueue_queue_recipes = 'timeout-host-continues';
   const observe = h.bridge.call;
@@ -1071,7 +1076,12 @@ test('p3 R1: a lookup landing after the host published the receipt and before it
   const gate = receiptGate();
   const clock = { t: 2_000_000 };
   let sleeps = 0;
-  const { call } = await connect(t, h.bridge, { recipeQueue: { monotonicNow: () => clock.t, sleep: async ms => { clock.t += ms; if (++sleeps === 2) { gate.release(); } await new Promise(resolve => setTimeout(resolve, 2)); } } });
+  const { call } = await connect(t, h.bridge, { recipeQueue: { monotonicNow: () => clock.t, sleep: async ms => {
+    // The fake settle clock must not outrun the host's real filesystem under parallel CI load.
+    clock.t += ms;
+    if (++sleeps === 1) await gate.inside;
+    if (sleeps === 2) { gate.release(); await Promise.all(h.background); }
+  } } });
   try {
     const prepared = ok(await call('prepare_recipe', t2i()));
     h.faults.enqueue_queue_recipes = 'timeout-host-continues';

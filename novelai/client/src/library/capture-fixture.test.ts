@@ -7,7 +7,7 @@ import { summarizeDeleteReceipt, type DeleteReceipt, type TrashPage } from './im
 const NOW = new Date(2025, 10, 3, 18, 30, 0);
 const MIB = 1024 * 1024;
 const DAY = 86_400_000;
-const ALL_KINDS = ['history', 'study', 'tag', 'combo', 'note', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset', 'artist_favorite'];
+const ALL_KINDS = ['history', 'tag', 'combo', 'note', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset', 'artist_favorite'];
 
 describe('capture fixture', () => {
   const { api, batches, importFile } = createCaptureFixture('zh', NOW);
@@ -17,7 +17,7 @@ describe('capture fixture', () => {
     expect(history.items).toHaveLength(40);
     expect(history.total).toBe(1284);
     expect(history.hasMore).toBe(false);
-    const empty = await api.assetLibrary({ action: 'list', collectionId: 'user:c4', kinds: ['history', 'study'] });
+    const empty = await api.assetLibrary({ action: 'list', collectionId: 'user:c4', kinds: ['history', 'reference_preset'] });
     expect(empty.items).toHaveLength(0);
     const cafe = await api.assetLibrary({ action: 'list', collectionId: 'history:cafe', kinds: ['history'], limit: 100 });
     expect(cafe.items.length).toBeGreaterThan(0);

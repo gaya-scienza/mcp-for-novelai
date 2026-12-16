@@ -276,7 +276,7 @@ describe('keyboard shortcuts and copy', () => {
   it('uses 条目 rather than 项目 for items in Chinese, and plurals for the English preset filter', () => {
     expect(uiText('zh', 'tr.sub')).toContain('删除的条目');
     expect(uiText('zh', 'sel.label')).toBe('已选的条目');
-    expect(['style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'].map(kind => uiText('en', `pre.kind.${kind}` as never))).toEqual(['Styles', 'Prompts', 'Snippets', 'References']);
+    expect(['style_preset', 'positive_preset', 'prompt_chunk'].map(kind => uiText('en', `pre.kind.${kind}` as never))).toEqual(['Styles', 'Prompts', 'Snippets']);
   });
 });
 

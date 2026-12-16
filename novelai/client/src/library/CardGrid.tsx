@@ -6,7 +6,7 @@ import type { UiText } from '../ui/i18n';
 import type { LibraryApi } from './api';
 import { Thumb } from './Thumb';
 import { itemKey } from './model';
-import { cardExcerpt, fileName, itemTitle, KIND_ICONS, tagTarget } from './present';
+import { cardExcerpt, itemTitle, KIND_ICONS, tagTarget } from './present';
 
 export interface CardHandlers {
   onOpen(item: AssetItem): void;
@@ -15,14 +15,13 @@ export interface CardHandlers {
   onAddToTray?(item: AssetItem): void;
 }
 
-/** One card of tags, combos, notes, presets, artist picks and imported images (prototype 09–11); VirtualGrid.tsx renders the rows. */
+/** One card of tags, combos, notes, presets and artist picks (prototype 09–11); VirtualGrid.tsx renders the rows. */
 export type CardProps = { api: LibraryApi; item: AssetItem; index: number; t: UiText; selected: boolean; selecting: boolean; active: boolean } & CardHandlers;
 export const Card = memo(function Card({ api, item, index, t, selected, selecting, active, onOpen, onSelect, onAddToTray }: CardProps) {
-  const title = item.kind === 'study' ? fileName(item) : itemTitle(item);
+  const title = itemTitle(item);
   const { text, meta } = cardExcerpt(item, t);
-  const cover = item.kind === 'tag' || item.kind === 'study' || item.kind === 'artist_favorite' || !!item.preview;
-  const kindTag = item.kind === 'style_preset' || item.kind === 'positive_preset' || item.kind === 'prompt_chunk' || item.kind === 'reference_preset' ? t(`pre.kind.${item.kind}`) : item.kind === 'tag' ? tagTarget(item, t) : '';
-  const study = item.kind === 'study' ? item.payload?.study : null;
+  const cover = item.kind === 'tag' || item.kind === 'artist_favorite' || !!item.preview;
+  const kindTag = item.kind === 'style_preset' || item.kind === 'positive_preset' || item.kind === 'prompt_chunk' ? t(`pre.kind.${item.kind}`) : item.kind === 'reference_preset' ? t('side.references') : item.kind === 'tag' ? tagTarget(item, t) : '';
   const click = (event: MouseEvent) => {
     if (event.shiftKey) { event.preventDefault(); onSelect(item, 'range'); return; }
     if (selecting || event.metaKey || event.ctrlKey) { event.preventDefault(); onSelect(item, 'toggle'); return; }
@@ -30,11 +29,10 @@ export const Card = memo(function Card({ api, item, index, t, selected, selectin
   };
   return <div className={clsx('lib-card', `lib-card--${item.kind}`, selected && 'is-sel', active && 'is-active', !cover && 'is-text')} data-testid={`card-${item.id}`} data-key={itemKey(item)} data-index={index}>
     <button type="button" className="lib-card-open" aria-label={t('tile.open', { name: title })} aria-pressed={selecting ? selected : undefined} onClick={click}>
-      {cover && <span className={clsx('lib-card-cv', item.kind === 'study' && 'is-tall')}><Thumb api={api} item={item} icon={KIND_ICONS[item.kind]} /></span>}
+      {cover && <span className="lib-card-cv"><Thumb api={api} item={item} icon={KIND_ICONS[item.kind]} /></span>}
       <span className="lib-card-body">
-        <span className="lib-card-title"><b className={clsx(item.kind === 'tag' && 'ui-mono')}>{title}</b>{kindTag && (!cover || (item.kind !== 'tag' && item.kind !== 'study')) && <Tag>{kindTag}</Tag>}</span>
-        {item.kind === 'study' ? <span className="lib-card-meta"><span className="ui-num">{study?.width}×{study?.height}</span>{study?.metadataStatus === 'generation' && <Tag tone="accent">{t('imp.badge')}</Tag>}</span>
-          : item.kind === 'tag' ? <span className="lib-card-meta">{kindTag && <Tag>{kindTag}</Tag>}<span className="ui-num">{meta}</span></span>
+        <span className="lib-card-title"><b className={clsx(item.kind === 'tag' && 'ui-mono')}>{title}</b>{kindTag && (!cover || item.kind !== 'tag') && <Tag>{kindTag}</Tag>}</span>
+        {item.kind === 'tag' ? <span className="lib-card-meta">{kindTag && <Tag>{kindTag}</Tag>}<span className="ui-num">{meta}</span></span>
           : <>{text && <span className={clsx('lib-card-text', item.kind !== 'note' && 'ui-mono')}>{text}</span>}{meta && <span className="lib-card-meta"><span>{meta}</span></span>}</>}
         {item.archived && <span className="lib-card-meta"><Tag>{t('lib.archivedBadge')}</Tag></span>}
       </span>

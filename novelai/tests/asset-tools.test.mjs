@@ -62,7 +62,7 @@ test('asset_library writes style presets: create, the structured update fields a
     { action: 'create', kind: 'style_preset', patch: { name: 'Bare' } },
     { action: 'mutate', command: 'update', items, patch: { artists: [], params: { steps: 23 }, negativePrompt: '', textNegativePrompt: 'text', characterStylePrompt: '', textStylePrompt: 'no text', notes: 'n' } },
     { action: 'mutate', command: 'add-preview', items, image: { kind: 'history', id: 'h1', revision: 1, assetId: 'path:abc' }, label: 'one character' },
-    { action: 'mutate', command: 'add-preview', items, image: { kind: 'study', id: '00000000-0000-4000-8000-000000000001', revision: 2 } },
+    { action: 'mutate', command: 'add-preview', items, image: { kind: 'reference_preset', id: '00000000-0000-4000-8000-000000000001', revision: 2 } },
     { action: 'mutate', command: 'label-preview', items, previewId: 'sample-1', label: '' },
     { action: 'mutate', command: 'remove-preview', items, previewId: 'sample-1' },
   ];
@@ -105,7 +105,7 @@ test('asset_library style preset writes on an older client: its contract refuses
   const writes = [
     { action: 'create', kind: 'style_preset', patch: { name: 'Ink' } }, { action: 'mutate', command: 'update', items, patch: { artists: [] } }, { action: 'mutate', command: 'update', items, patch: { params: { steps: 28 } } },
     { action: 'mutate', command: 'update', items, patch: { characterStylePrompt: 'thick outlines' } }, { action: 'mutate', command: 'update', items, patch: { textStylePrompt: 'no text' } },
-    { action: 'mutate', command: 'add-preview', items, image: { kind: 'study', id: 's', revision: 1 } }, { action: 'mutate', command: 'label-preview', items, previewId: 'a', label: 'x' }, { action: 'mutate', command: 'remove-preview', items, previewId: 'a' },
+    { action: 'mutate', command: 'add-preview', items, image: { kind: 'reference_preset', id: 's', revision: 1 } }, { action: 'mutate', command: 'label-preview', items, previewId: 'a', label: 'x' }, { action: 'mutate', command: 'remove-preview', items, previewId: 'a' },
   ];
   reply = new BridgeError('invalid_argument', 'Invalid library request: data/action must be equal to constant, data must match a schema in anyOf');
   for (const args of writes) {

@@ -55,6 +55,8 @@ export function assetQueryNeedsRefresh(query: Pick<Query, 'queryKey' | 'state'>,
     case 'detail': { const [kind, id, revision] = parts; return !revision && libraryChangeAffects(batch, kind, id); }
     case 'versions': { const [kind, id] = parts; return libraryChangeAffects(batch, kind, id); }
     case 'reference-presets': return libraryChangeAffectsKinds(batch, ['reference_preset']);
+    // A recorded input of a history version never changes; only a failed read retries.
+    case 'input-image': return query.state.status === 'error';
     // Lists re-read on every batch, also an empty one; see the constraint above before adding a selective case.
     default: return true;
   }

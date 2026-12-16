@@ -6,19 +6,19 @@ import { useUiText, type UiText } from '../ui/i18n';
 import type { LibraryApi } from './api';
 import { libraryErrorText } from './errors';
 import { CATEGORY_KINDS, LIBRARY_CATEGORIES, isImageKind, type ArchivedFilter, type LibraryCategory } from './model';
-import { cardExcerpt, fileName, itemTitle } from './present';
+import { cardExcerpt, itemTitle } from './present';
 import { Thumb } from './Thumb';
 
 /** Items shown per category; the group header gives the whole count and opens the category. */
 export const SEARCH_ALL_PER_GROUP = 12;
-const TITLES: Record<LibraryCategory, 'side.history' | 'side.imports' | 'side.tags' | 'side.combos' | 'side.notes' | 'side.presets' | 'side.artists'> = {
-  history: 'side.history', imports: 'side.imports', tags: 'side.tags', combos: 'side.combos', notes: 'side.notes', presets: 'side.presets', artists: 'side.artists',
+const TITLES: Record<LibraryCategory, 'side.history' | 'side.references' | 'side.tags' | 'side.combos' | 'side.notes' | 'side.presets' | 'side.artists'> = {
+  history: 'side.history', references: 'side.references', tags: 'side.tags', combos: 'side.combos', notes: 'side.notes', presets: 'side.presets', artists: 'side.artists',
 };
 type Page = { items: AssetItem[]; total: number };
 
 /** The ui-list request of one category's group (the same request as the category's own view, one short page). */
 export function searchAllRequest(category: LibraryCategory, query: string, archived: ArchivedFilter) {
-  const images = category === 'history' || category === 'imports';
+  const images = category === 'history' || category === 'references';
   return { action: 'ui-list', kinds: [...CATEGORY_KINDS[category]], query: query.trim(), archived, sortBy: images ? 'createdAt' : 'updatedAt', sortDirection: 'desc', limit: SEARCH_ALL_PER_GROUP };
 }
 
@@ -71,7 +71,7 @@ export function SearchAll({ api, query, archived, onOpen, onShowAll }: SearchAll
 }
 
 function ResultItem({ api, item, t, onOpen }: { api: LibraryApi; item: AssetItem; t: UiText; onOpen(): void }) {
-  const title = item.kind === 'study' ? fileName(item) : itemTitle(item);
+  const title = itemTitle(item);
   if (isImageKind(item.kind)) return <button type="button" className="lib-all-img" onClick={onOpen} title={title} aria-label={t('tile.open', { name: title })} data-testid={`search-all-item-${item.id}`}>
     <Thumb api={api} item={item} alt="" />
   </button>;

@@ -1,9 +1,9 @@
 /**
  * Wrapper-layer guards for the NovelAI MCP server (src/mcp.mjs). The bridge guard
  * and the scrubbing apply to every tool; the inbox/export checks apply to the
- * material and study tools.
+ * material and image tools.
  *
- * The cores (src/material-tools.mjs, src/study-tools.mjs) stay authoritative
+ * The material core (src/material-tools.mjs) stays authoritative
  * and unchanged; these checks run before a request is handed to them:
  * - directories are normalized with resolve(), because the project defaults end
  *   with a separator and lstat('link/') follows the link, silently disabling the
@@ -14,7 +14,6 @@
  *   (also `message` fields inside host success payloads; identity fields such as
  *   requestKey are never rewritten), and unrecognized bridge failures are
  *   reduced to an opaque internal error;
- * - a study manifest listing more than 20 files is refused before any lstat;
  * - export/report paths inside the project are returned project-relative.
  * A race between this preflight and the core's own open remains possible for a
  * local process that can write the inbox concurrently; the cores keep their
@@ -27,7 +26,6 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { BridgeError } from './bridge-client.mjs';
 import { openNoFollow } from './platform-fs.mjs';
 import { MATERIAL_EXPORTS, MATERIAL_INBOX } from './material-tools.mjs';
-import { STUDY_EXPORTS, STUDY_INBOX } from './study-tools.mjs';
 import { resolveProjectRoot } from './data-paths.mjs';
 
 const projectRoot = resolveProjectRoot();
@@ -39,11 +37,10 @@ const projectRoot = resolveProjectRoot();
  */
 export const PROJECT_ROOT = projectRoot.root;
 export const PROJECT_ROOT_SOURCE = projectRoot.source;
-const MANIFEST_LIMIT = 1024 * 1024;
 
 /** resolve() drops the trailing separator carried by the default constants. */
-export function resolveBusinessDirectories({ materialInbox = MATERIAL_INBOX, materialExports = MATERIAL_EXPORTS, studyInbox = STUDY_INBOX, studyExports = STUDY_EXPORTS } = {}) {
-  return { materialInbox: resolve(materialInbox), materialExports: resolve(materialExports), studyInbox: resolve(studyInbox), studyExports: resolve(studyExports) };
+export function resolveBusinessDirectories({ materialInbox = MATERIAL_INBOX, materialExports = MATERIAL_EXPORTS } = {}) {
+  return { materialInbox: resolve(materialInbox), materialExports: resolve(materialExports) };
 }
 
 export class InboxInputError extends Error {
@@ -96,7 +93,7 @@ export const hostCallScope = new AsyncLocalStorage();
  * once, while the host may still be reading.
  */
 export const HISTORY_IMAGE_READ_SLOTS = 2;
-export const isHistoryImageRead = (method, args) => method === 'asset_library' && args !== null && typeof args === 'object' && args.action === 'image';
+export const isHistoryImageRead = (method, args) => method === 'asset_library' && args !== null && typeof args === 'object' && ['image', 'input-image'].includes(args.action);
 const cancelledBeforeSending = () => new BridgeError('aborted', 'The request was cancelled while it waited for a history-image read slot; nothing was sent to the host.');
 
 /**
@@ -191,33 +188,32 @@ export async function assertInboxFile(directory, name, label) {
   if (!stat.isFile() || stat.nlink !== 1) throw new InboxInputError(`Inbox file ${JSON.stringify(name)} must be one ordinary file directly in ${label}; symlinks, hard links, FIFOs, devices, sockets and directories are refused. Nothing was sent to the host.`);
 }
 
-/** Same 1–20 file limit as the study import core, applied before any per-file lstat. */
-export const STUDY_IMPORT_LIMIT = 20;
-
-/**
- * Bounded, non-blocking, no-follow read of a study manifest, used only to
- * preflight the image names it lists. A manifest listing more than
- * STUDY_IMPORT_LIMIT entries is refused here, before a single listed name is
- * lstat-ed. Unreadable or malformed manifests yield no names; the core re-reads
- * and validates them.
- */
-export async function manifestFileNames(directory, name) {
-  if (!directName(name)) return [];
-  let files;
-  let handle;
+/** Bounded read shared by the CLI's per-session file handles and the narrower stdio inbox. */
+export async function readImageFile(file, { singleLink = false } = {}) {
+  const handle = await openNoFollow(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    handle = await openNoFollow(join(directory, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > MANIFEST_LIMIT) return [];
-    const buffer = Buffer.alloc(MANIFEST_LIMIT + 1); let length = 0;
-    while (length < buffer.length) { const { bytesRead } = await handle.read(buffer, length, buffer.length - length, null); if (!bytesRead) break; length += bytesRead; }
-    if (length > MANIFEST_LIMIT) return [];
-    const value = JSON.parse(buffer.subarray(0, length).toString('utf8'));
-    files = Array.isArray(value?.files) ? value.files : [];
-  } catch { return []; }
-  finally { await handle?.close().catch(() => {}); }
-  if (files.length > STUDY_IMPORT_LIMIT) throw new InboxInputError(`The study manifest lists ${files.length} files; import takes 1–${STUDY_IMPORT_LIMIT}. Nothing was checked, read or sent to the host.`);
-  return files.map(item => typeof item === 'string' ? item : item && typeof item === 'object' ? item.file : undefined).filter(file => typeof file === 'string');
+    if (!stat.isFile() || (singleLink && stat.nlink !== 1) || stat.size < 1 || stat.size > 20 * 1024 * 1024)
+      throw new InboxInputError('Choose a nonempty regular image file of at most 20 MiB.');
+    const bytes = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, null);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length !== stat.size) throw new InboxInputError('The image file changed while being read.');
+    return bytes.subarray(0, length);
+  } finally { await handle.close(); }
+}
+
+export async function readInboxImage(directory, name) {
+  const label = 'novelai/library-inbox';
+  if (!directName(name) || name.includes(':')) throw new InboxInputError(`Use a direct image filename in ${label}.`);
+  await assertRealDirectory(dirname(directory), 'novelai');
+  await assertRealDirectory(directory, label);
+  await assertInboxFile(directory, name, label);
+  return readImageFile(join(directory, name), { singleLink: true });
 }
 
 /**

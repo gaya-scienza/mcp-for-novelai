@@ -6,6 +6,7 @@
  * (src/cli-run.mjs); `call` reaches any tool with raw JSON arguments.
  */
 
+import { refCommands } from './cli-ref-spec.mjs';
 import { styleCommands } from './cli-style-spec.mjs';
 
 /** Process exit codes of `nai`. */
@@ -30,7 +31,7 @@ export class CliUsageError extends Error {
 
 const RECIPE_MODES = ['t2i', 'i2i', 'inpaint', 'enhance', 'upscale', 'director'];
 const WAIT = ['done', 'next'];
-const ASSET_KINDS = ['tag', 'combo', 'note', 'study', 'history', 'artist_favorite', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'];
+const ASSET_KINDS = ['tag', 'combo', 'note', 'history', 'artist_favorite', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'];
 
 /**
  * Option types: flag (no value), string, int (a safe integer, negative allowed), number, seed (an integer, or null /
@@ -38,7 +39,7 @@ const ASSET_KINDS = ['tag', 'combo', 'note', 'study', 'history', 'artist_favorit
  */
 export const GLOBAL_OPTIONS = Object.freeze({
   'data-dir': { type: 'string', value: '<dir>', help: 'Data folder of the app (sets NOVELAI_DATA_DIR for this run). Default: NOVELAI_DATA_DIR, else the app\'s own data folder.' },
-  project: { type: 'string', value: '<dir>', help: 'Project root of the inbox/export folders (sets NOVELAI_PROJECT_ROOT). Default: NOVELAI_PROJECT_ROOT, else the nearest folder up from here whose .mcp.json / .pi/mcp.json sets mcpServers.novelai.env.NOVELAI_PROJECT_ROOT (that value, ${VAR} expanded) or that holds novelai/library-inbox or novelai/study-inbox, else <data folder>/workspace.' },
+  project: { type: 'string', value: '<dir>', help: 'Project root of the inbox/export folders (sets NOVELAI_PROJECT_ROOT). Default: NOVELAI_PROJECT_ROOT, else the nearest folder up from here whose .mcp.json / .pi/mcp.json sets mcpServers.novelai.env.NOVELAI_PROJECT_ROOT (that value, ${VAR} expanded) or that holds novelai/library-inbox, else <data folder>/workspace.' },
   'image-dir': { type: 'string', value: '<dir>', help: 'Folder for returned images. Default: <project root>/.tmp/nai-cli.' },
   pretty: { type: 'flag', help: 'Indent the JSON output.' },
   help: { type: 'flag', alias: 'h', help: 'Show help (for a command: nai <command> --help). Offline.' },
@@ -57,7 +58,13 @@ const waitOptions = {
   'wait-seconds': { type: 'number', value: '<s>', help: 'Longest wait, 1–1200 seconds (default 300).' },
 };
 
+const imageOptions = {
+  source: { type: 'string', value: '<image>', help: 'Source file, history:<id> or ref:<group/name>. With --scene defaults to i2i.' },
+  strength: { type: 'number', value: '<0–1>', help: 'Source strength (default 0.7 for i2i with --source).' },
+  ref: { type: 'string', repeat: true, value: '<image|json>', help: 'Repeatable. File, reference name/ID, ref:<group/name>, history:<id> or JSON with per-image settings.' },
+};
 const draftOptions = {
+  ...imageOptions, mode: { type: 'enum', values: RECIPE_MODES, value: '<mode>' },
   file: { type: 'string', alias: 'f', value: '<plan.json>', help: 'A single recipe, an array of items, or {defaults?,items}. Use - for stdin.' },
   style: { type: 'string', value: '<name|id>', help: 'Exact style preset. Otherwise use the configured default if any.' },
   'no-style': { type: 'flag', help: 'Do not apply the CLI default to this draft.' },
@@ -111,20 +118,9 @@ export const COMMANDS = Object.freeze([
     options: { revision: { type: 'int', alias: 'r', value: '<n>', required: true, help: 'The tag\'s current revision.' }, 'expected-cover-revision': { type: 'int', value: '<n>', required: true, help: 'Its current coverRevision (0 at first).' } } },
   { path: ['material', 'cover'], positionals: [{ name: 'entryId', required: true }], options: { out, force }, summary: 'Save a tag\'s local cover image to a file.', tools: 'material_library' },
 
-  { path: ['study', 'import'], positionals: [{ name: 'file', variadic: true }], summary: 'Import 1–20 PNG/JPEG/WebP images: any files (copied into novelai/study-inbox first) or names in that inbox.', tools: 'material_studies',
-    options: { 'source-url': { type: 'string', value: '<url>' }, 'source-author': { type: 'string', value: '<name>' }, manifest: { type: 'string', value: '<file.json>', help: 'A JSON manifest {files, sourceUrl?, sourceAuthor?}, used alone; its files are names in novelai/study-inbox.' } } },
-  { path: ['study', 'list'], summary: 'List imported images.', tools: 'material_studies',
-    options: { query: { type: 'string', alias: 'q', value: '<text>' }, archived: { type: 'flag' }, offset, limit: { type: 'int', value: '<n>', help: '1–50.' } } },
-  { path: ['study', 'read'], positionals: [{ name: 'id', required: true }], summary: 'Read one section of an imported image.', tools: 'material_studies',
-    options: { section: { type: 'enum', values: ['summary', 'prompts', 'parameters', 'raw', 'notes'], value: '<section>' }, 'to-file': { type: 'flag', help: 'Write the section into novelai/study-exports.' } } },
-  { path: ['study', 'image'], positionals: [{ name: 'id', required: true }], options: { out, force }, summary: 'Save the preview of an imported image to a file.', tools: 'material_studies' },
-  { path: ['study', 'original'], positionals: [{ name: 'id', required: true }], summary: 'Export the original bytes into novelai/study-exports.', tools: 'material_studies' },
-  { path: ['study', 'update'], positionals: [{ name: 'id', required: true }], summary: 'Change name, source, notes or archive state.', tools: 'material_studies',
-    options: { 'expected-revision': { type: 'int', value: '<n>', required: true }, name: { type: 'string', value: '<name>' }, notes: { type: 'string', value: '<text>' }, 'source-url': { type: 'string', value: '<url>' },
-      'source-author': { type: 'string', value: '<name>' }, archive: { type: 'flag' }, unarchive: { type: 'flag' } } },
-
+  ...refCommands,
   { path: ['asset', 'list'], summary: 'List library items (asset_library list).', tools: 'asset_library',
-    options: { query: { type: 'string', alias: 'q', value: '<text>' }, category: { type: 'enum', values: ['history', 'imports', 'tags', 'presets', 'notes'], value: '<category>' },
+    options: { query: { type: 'string', alias: 'q', value: '<text>' }, category: { type: 'enum', values: ['history', 'references', 'tags', 'presets', 'notes'], value: '<category>' },
       kind: { type: 'enum', values: ASSET_KINDS, repeat: true, value: '<kind>', help: 'Repeatable.' }, collection: { type: 'string', value: '<id>', help: 'A collection id; a history group is history:<groupId>.' },
       batch: { type: 'string', value: '<batchId>', help: 'Images that queue batch saved.' }, 'request-key': { type: 'string', value: '<key>', help: 'Images saved under your enqueue key.' },
       tag: { type: 'string', repeat: true, value: '<tag>', help: 'History tag filter (repeatable; needs --category history).' }, 'tag-match': { type: 'enum', values: ['all', 'any'], value: 'all|any' },
@@ -132,16 +128,18 @@ export const COMMANDS = Object.freeze([
   { path: ['asset', 'read'], positionals: [{ name: 'id', required: true }], summary: 'Read one library item; a history image as everything it was made with.', tools: 'asset_library',
     options: { kind: { type: 'enum', values: ASSET_KINDS, value: '<kind>', help: 'Default history.' }, revision } },
   { path: ['asset', 'recipe'], positionals: [{ name: 'historyId', required: true }], summary: 'Write a history image\'s generation settings as a prepare_recipe JSON file; prints only a summary.', tools: 'asset_library',
-    options: { revision, output: { type: 'string', alias: 'o', value: '<recipe.json>', required: true, help: 'The recipe file to write (folders are created, an existing file is replaced).' }, force,
+    options: { revision, replay: { type: 'flag', help: 'Rebuild the recorded mode, actual seed and captured source, mask and references.' }, output: { type: 'string', alias: 'o', value: '<recipe.json>', required: true, help: 'The recipe file to write (folders are created, an existing file is replaced).' }, force,
       mode: { type: 'enum', values: ['t2i', 'i2i', 'enhance'], value: 't2i|i2i|enhance', help: 'Default t2i. i2i/enhance use this image as source; add strength (i2i) or magnitude and scale (enhance) in the file.' },
       'random-seed': { type: 'flag', help: 'seed null (random at enqueue) instead of the image\'s seed.' } },
     notes: 'Edit the file with any editor, then: nai prepare -f <recipe.json>.' },
-  { path: ['asset', 'image'], positionals: [{ name: 'id', required: true }], summary: 'Save a history (or imported) image to a file: a ≤384 px thumbnail, or --original.', tools: 'asset_library',
-    options: { kind: { type: 'enum', values: ['history', 'study'], value: 'history|study' }, revision, 'asset-id': { type: 'string', value: '<assetId>' }, original: { type: 'flag' }, out, force } },
+  { path: ['asset', 'input-image'], positionals: [{ name: 'historyId', required: true }], summary: 'Save a captured input from history, not the generated image.', tools: 'asset_library',
+    options: { revision, slot: { type: 'enum', values: ['source', 'mask', 'reference'], value: 'source|mask|reference', required: true }, index: { type: 'int', value: '<n>', help: 'Reference index (default 0).' }, original: { type: 'flag' }, out: { ...out, alias: 'o', required: true } } },
+  { path: ['asset', 'image'], positionals: [{ name: 'id', required: true }], summary: 'Save a history (or reference) image to a file: a ≤384 px thumbnail, or --original.', tools: 'asset_library',
+    options: { kind: { type: 'enum', values: ['history', 'reference_preset'], value: 'history|reference_preset' }, revision, 'asset-id': { type: 'string', value: '<assetId>' }, original: { type: 'flag' }, out, force } },
   { path: ['asset', 'export'], positionals: [{ name: 'historyId', required: true }], summary: 'Copy a history original into novelai/library-exports.', tools: 'asset_library',
     options: { revision, 'asset-id': { type: 'string', value: '<assetId>' } } },
   { path: ['asset', 'censor'], positionals: [{ name: 'id', required: true }], summary: 'Cover a masked area and write a metadata-free JPG into novelai/library-exports (--preview: save the censored picture here, write nothing there).', tools: 'asset_library',
-    options: { kind: { type: 'enum', values: ['history', 'study'], value: 'history|study' }, revision, 'asset-id': { type: 'string', value: '<assetId>' }, mask: { type: 'json', value: '<json|@file>', required: true },
+    options: { kind: { type: 'enum', values: ['history', 'reference_preset'], value: 'history|reference_preset' }, revision, 'asset-id': { type: 'string', value: '<assetId>' }, mask: { type: 'json', value: '<json|@file>', required: true },
       style: { type: 'enum', values: ['mosaic', 'blur', 'black', 'white'], value: '<style>' }, 'size-px': { type: 'int', value: '<n>' }, 'feather-px': { type: 'int', value: '<n>' }, quality: { type: 'int', value: '<n>' }, preview: { type: 'flag' }, out, force } },
   { path: ['asset', 'collections'], summary: 'List collections (id, name).', tools: 'asset_library' },
 
@@ -153,8 +151,8 @@ export const COMMANDS = Object.freeze([
       ...generationOptions, ...deliveryOptions },
     notes: 'For t2i supply width and height. Omit item names to number them. Retry with nai generate resume <key>, not a new run.' },
   { path: ['generate', 'resume'], positionals: [{ name: 'key', required: true }], summary: 'Continue a run to its original output or change it with -o. May GENERATE if not queued.', tools: 'enqueue_recipes, read_queue, get_queue_result', options: deliveryOptions },
-  { path: ['prepare'], summary: 'Freeze a recipe (prepare_recipe) from a local JSON file, or from the live canvas.', tools: 'prepare_recipe',
-    options: { file: { type: 'string', alias: 'f', value: '<recipe.json>', help: 'The recipe object (- for stdin).' }, output: { type: 'string', alias: 'o', value: '<prepared.json>', help: 'Write {recipeId, recipeRevision, inputHash, mode} here for nai enqueue -f (folders are created; never the -f file).' },
+  { path: ['prepare'], summary: 'Freeze a recipe (prepare_recipe) from JSON, --scene, or the live canvas.', tools: 'prepare_recipe',
+    options: { ...imageOptions, scene: draftOptions.scene, character: draftOptions.character, style: draftOptions.style, 'no-style': draftOptions['no-style'], file: { type: 'string', alias: 'f', value: '<recipe.json>', help: 'The recipe object (- for stdin).' }, output: { type: 'string', alias: 'o', value: '<prepared.json>', help: 'Write {recipeId, recipeRevision, inputHash, mode} here for nai enqueue -f (folders are created; never the -f file).' },
       preview: { type: 'flag', help: 'Dry run: check and build without saving (inpaint: saves the mask preview image).' }, seed: { type: 'seed', value: '<n|null>', help: 'Override seed (null: random at enqueue).' },
       mode: { type: 'enum', values: RECIPE_MODES, value: '<mode>' }, model: { type: 'string', value: '<model>' }, width: { type: 'int', value: '<px>' }, height: { type: 'int', value: '<px>' }, steps: { type: 'int', value: '<n>' },
       set: { type: 'string', repeat: true, value: '<key>=<json>', help: 'Set a top-level field (value as JSON, else as text). Repeatable.' }, unset: { type: 'string', repeat: true, value: '<key>', help: 'Remove a top-level field. Repeatable.' },

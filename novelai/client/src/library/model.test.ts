@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AssetItem } from '../asset-library/types';
 import type { BatchJob } from '../workspace/batch-types';
 import {
-  batchIndex, dateFloor, dateRange, dayGroups, filterArgs, imageAspect, imageMode, imageSource, listRequest, matchesFilters, membershipIndex,
+  batchIndex, dateFloor, dateRange, dayGroups, filterArgs, hasImageFilters, imageAspect, imageMode, imageSource, isImageView, listRequest, matchesFilters, membershipIndex,
   neighbour, NO_FILTERS, projectCollections, projectGroupId, rangeSelection, sameView, userCollections, viewKey,
 } from './model';
 import { purgeSize, summarizeDeleteReceipt, trashDaysLeft, trashDeletedBy, trashImpacts, type TrashEntry } from './impacts';
@@ -22,7 +22,15 @@ describe('library view model', () => {
     expect(listRequest({ type: 'project', id: 'history:g1' }, { ...options, filters })).toMatchObject({ mode: 't2i' });
     expect(listRequest({ type: 'category', category: 'tags' }, { ...options, archived: 'only', filters })).toEqual({ action: 'ui-list', query: 'cup', archived: 'only', kinds: ['tag'], sortBy: 'updatedAt', sortDirection: 'desc' });
     expect(listRequest({ type: 'category', category: 'presets' }, { ...options, presetFilter: 'prompt_chunk' })).toMatchObject({ kinds: ['prompt_chunk'], sortBy: 'updatedAt' });
-    expect(listRequest({ type: 'category', category: 'presets' }, options)).toMatchObject({ kinds: ['style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'] });
+    expect(listRequest({ type: 'category', category: 'presets' }, options)).toMatchObject({ kinds: ['style_preset', 'positive_preset', 'prompt_chunk'] });
+    // 参考图: their own image view, newest first, with the group and reference-mode filters (a base type takes its outfit variants).
+    const references = { type: 'category', category: 'references' } as const;
+    expect(listRequest(references, options)).toEqual({ action: 'ui-list', query: 'cup', archived: 'include', kinds: ['reference_preset'], sortBy: 'createdAt', sortDirection: 'desc' });
+    expect(listRequest(references, { ...options, reference: { group: 'Outfits', mode: 'costume' } })).toMatchObject({ kinds: ['reference_preset'], group: 'Outfits', referenceKind: 'precise', preciseType: 'costume' });
+    expect(listRequest(references, { ...options, reference: { group: '', mode: 'vibe' } })).toMatchObject({ group: '', referenceKind: 'vibe' });
+    expect(listRequest(references, { ...options, reference: { group: null, mode: 'vibe' } })).not.toHaveProperty('preciseType');
+    expect(isImageView(references)).toBe(true);
+    expect(hasImageFilters(references)).toBe(false);
     expect(listRequest({ type: 'project', id: 'history:g1' }, options)).toMatchObject({ collectionId: 'history:g1', kinds: ['history'] });
     expect(listRequest({ type: 'collection', id: 'user:c1' }, options)).not.toHaveProperty('kinds');
     expect(() => listRequest({ type: 'trash' }, options)).toThrow();
@@ -42,7 +50,7 @@ describe('library view model', () => {
     expect(imageSource(agent, index)).toEqual({ kind: 'agent', label: 'Claude Code', batchId: 'b1' });
     expect(imageSource(unknownAgent, index)).toMatchObject({ kind: 'agent', label: 'Agent' });
     expect(imageSource(manual, index)).toEqual({ kind: 'manual' });
-    expect(imageSource({ kind: 'study', payload: {} } as never)).toEqual({ kind: 'imported' });
+    expect(imageSource({ kind: 'reference_preset', payload: {} } as never)).toEqual({ kind: 'imported' });
     expect(imageMode(agent, index)).toBe('i2i');
     expect(imageMode(manual, index)).toBe('inpaint');
     expect(imageMode(history('d', { model: 'director-lineart' }))).toBe('director');
@@ -73,7 +81,7 @@ describe('library view model', () => {
     expect(matchesFilters(today, { ...NO_FILTERS, date: 'month:2026-10' }, new Map(), now)).toBe(false);
     expect(filterArgs({ mode: 't2i', model: '', date: '7d', source: 'agent:Codex' }, now)).toEqual({ mode: 't2i', source: 'agent:Codex', createdFrom: new Date(2026, 9, 28).getTime() });
     expect(filterArgs(NO_FILTERS, now)).toEqual({});
-    expect(matchesFilters({ kind: 'study', id: 's', payload: {}, createdAt: today.createdAt } as never, { ...NO_FILTERS, source: 'imported' })).toBe(true);
+    expect(matchesFilters({ kind: 'reference_preset', id: 's', payload: {}, createdAt: today.createdAt } as never, { ...NO_FILTERS, source: 'imported' })).toBe(true);
     expect(matchesFilters(today, { ...NO_FILTERS, source: 'imported' })).toBe(false);
   });
 

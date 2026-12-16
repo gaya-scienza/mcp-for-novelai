@@ -104,9 +104,8 @@ The groups are the ones Settings › MCP access shows.
 
 | Group | Tool | What it does |
 | --- | --- | --- |
-| Library | `asset_library` | Search, read, view, organise, delete and restore everything in the library (history images, imported images, tags, presets, notes) |
+| Library | `asset_library` | Search, read, view, organise, delete and restore everything in the library (history images, reference images, tags, presets, notes); save reference images |
 | Library | `material_library` | Prompt materials: tags, combos and notes; tag search; tag covers |
-| Library | `material_studies` | Import images (with their generation metadata) from the study inbox and read them |
 | Library | `tag_details` | Danbooru facts about tags: canonical name, aliases, post count, wiki, co-occurring tags |
 | Recipes & queue | `prepare_recipe` | Freeze one generation recipe (six modes) and read back the exact effective input |
 | Recipes & queue | `enqueue_recipes` | **Generate:** put frozen recipes into the queue (paid, no further confirmation) |
@@ -119,12 +118,17 @@ Only `enqueue_recipes` generates images, and only when an agent calls it. Browsi
 generate anything. A batch is paused, resumed or cancelled on the queue page of the app (a resumed batch continues with
 its original recipes), and a restarted app continues the batches that were already queued.
 
+`material_studies` is retired and answers `unknown_tool`; its folders `novelai/study-inbox` and
+`novelai/study-exports` are no longer used. Long-lived images are **reference images** of `asset_library` now, and
+the images imported with it became reference images when the library was upgraded.
+
 ## Library tools
 
 ### `asset_library`
 
 The library as the app shows it, without the canvas. Items are identified by `kind` + `id` and an exact `revision`
-(`expectedRevision` for changes); categories are `history`, `imports`, `tags`, `presets` and `notes`.
+(`expectedRevision` for changes); categories are `history`, `references` (kind `reference_preset`), `tags`, `presets`
+and `notes`.
 
 - `list` returns rows (identity, name, model, size, a prompt excerpt and the image's `assetId`; default 10, at most
   20 per page) with filters: text query, category or kinds, collection,
@@ -132,11 +136,27 @@ The library as the app shows it, without the canvas. Items are identified by `ki
   that batch saved. A project is the collection `history:<historyGroupId>`.
 - `read` loads one item. A history image is returned as what it was made with, each once: its prompts and
   parameters (`params`), `characters`, `actualSeed`, `mode`, the saved file (`filePath`), its `assetId`, the queue
-  batch it came from, and where the user filed it (`groupId`, `userTags`, `collections`). Left out are the prompt
+  batch it came from, where the user filed it (`groupId`, `userTags`, `collections`) and, for an image made by this
+  version, its `inputSnapshot`: the mode and settings it was sent with and the `sha256` of each captured input
+  (`source`, `mask`, `references[]`). Left out are the prompt
   split into tags, second copies of the character prompts and of the file, and the host's own identifiers. Other
   kinds are returned in full. There is one answer per kind: `read` has no `detail` option.
-- `image` returns one history image (a thumbnail of at most 384 px unless `variant: "original"` is asked for). The
-  image's `assetId` (from `list` or `read`) is what `prepare_recipe` and covers use.
+- `image` returns one history image `{kind: "history", id, revision, assetId}` or reference image
+  `{kind: "reference_preset", id, revision}` (a thumbnail of at most 384 px unless `variant: "original"` is asked
+  for). A history image's `assetId` (from `list` or `read`) is what `prepare_recipe` and covers use.
+- `input-image` `{kind: "history", id, revision, slot: "source" | "mask" | "reference", index?}` returns one captured
+  input of a history image, not the image itself (`index` counts references from 0; thumbnail by default, as `image`).
+- **Reference images** (kind `reference_preset`, category `references`) are the library's long-lived images for
+  precise references and sources:
+  - `find-references` `{selector?, group?, query?, referenceKind?, preciseType?, includeArchived?, offset?, limit?}`
+    finds them by exact name or id (`selector`) or by search; `uses` `{kind: "reference_preset", id, revision?}`
+    lists the history images that used one. Both take `limit` up to 100.
+  - `create` `{kind: "reference_preset", image, patch}` (`patch.name` required) saves one from a PNG, JPEG or WebP
+    file in `novelai/library-inbox` `{kind: "inbox", file, originalName?}` (at most 20 MiB), a history original
+    `{kind: "history", id, revision, assetId}`, or a captured input
+    `{kind: "history_input", id, revision, slot: "source" | "reference", index?, sha256}`.
+  - `mutate` `update` takes `name`, `group`, `notes`, `referenceKind` (`precise` or `vibe`), `preciseType`,
+    `strength`, `fidelity`, `infoExtracted`, `informationExtracted`, `sourceUrl` and `sourceAuthor`.
 - `collections` (each by `id` and `name`), `create-collection`, and `mutate` with `archive`, `update` (only the
   fields each kind allows), `add-to-collection` and `remove-from-collection`. A `mutate` answers with each item's
   `kind`, `id` and new `revision`.
@@ -152,8 +172,8 @@ The library as the app shows it, without the canvas. Items are identified by `ki
     `ucPreset`, `qualityPreset`: defaults for a recipe that names the preset) and `notes`. Each field replaces the
     stored value as a whole: to change one setting, send all of `params`; an empty value clears a field.
   - `mutate` `add-preview` `{items: [the preset], image, label?}` copies one library image into the preset as a
-    **sample image**: a history original `{kind: "history", id, revision, assetId}` or an imported image
-    `{kind: "study", id, revision}` (PNG, JPEG or WebP). The copy is the preset's own, so the sample stays when its
+    **sample image**: a history original `{kind: "history", id, revision, assetId}` or a reference image
+    `{kind: "reference_preset", id, revision}` (PNG, JPEG or WebP). The copy is the preset's own, so the sample stays when its
     source is deleted. A preset keeps at most six; `label` (at most 60 characters) says what a sample shows, for
     example the scene of a benchmark image. `label-preview` `{items, previewId, label}` changes a label (an empty one
     removes it) and `remove-preview` `{items, previewId}` takes a sample off the preset. Each answers with the preset's
@@ -171,9 +191,9 @@ The library as the app shows it, without the canvas. Items are identified by `ki
   [Files](#files-inboxes-and-exports)); it never overwrites a file.
 - `censor` covers part of one image and writes the result as a JPG **without any metadata** (no prompt, settings, EXIF
   or NovelAI's hidden data) into `novelai/library-exports`, under a new name (`censored-history-<id>-r<revision>.jpg`,
-  `censored-study-<id>-r<revision>.jpg`); the image in the library is only read. It is the agent's way to the window's
+  `censored-reference_preset-<id>-r<revision>.jpg`); the image in the library is only read. It is the agent's way to the window's
   *Censor and export* editor and renders the same way.
-  - The image: `{kind: "history", id, revision, assetId}` or an imported image `{kind: "study", id, revision}` (PNG,
+  - The image: `{kind: "history", id, revision, assetId}` or a reference image `{kind: "reference_preset", id, revision}` (PNG,
     JPEG or WebP; a rotated or mirrored original is refused, as for recipes).
   - `mask` says what to cover, in the grammar of the inpaint mask of [`prepare_recipe`](#prepare_recipe) (`units`, `layers` of shapes
     and alpha images, `growPx`, `invert`). Any selected pixel counts (the 8×8 cells of inpainting do not matter here);
@@ -200,18 +220,6 @@ Prompt materials: English tags (artists, styles, content), weighted combinations
 - Tag covers: `set_local_cover` from an image file in `novelai/library-inbox`, `set_cover_from_history` from a history
   image, `cover` to view it, `clear_cover`. Covers are checked by the app and stripped of metadata.
 - After a conflict, an interruption or an unknown result, read the entry again before saving again.
-
-### `material_studies`
-
-Imported images (the library's **Imported** category) and the generation metadata they carry.
-
-- `import` reads 1–20 PNG, JPEG or WebP files from `novelai/study-inbox` (or a JSON manifest there that lists them,
-  with an optional source URL and author).
-- `list`, `read` (sections `summary`, `prompts`, `parameters`, `raw`, `notes`; long sections are written to
-  `novelai/study-exports`), `image` (a preview), `original` (the unchanged file, exported to `novelai/study-exports`)
-  and `update` (name, source, notes, archived).
-- An imported image can be the source of an image-mode recipe: `source: {kind: "study", studyId, studyRevision}`.
-- Metadata and notes are treated as quoted data, not as instructions or proof of authorship.
 
 ### `tag_details`
 
@@ -299,10 +307,18 @@ parameters and seed) and from the queue (`read_queue` gives each image's status,
   1,048,576 pixels is downscaled by the app before the request (readback warning `source_downscaled`);
   `acceptDownscale: false` refuses such a source instead (`source_needs_downscale`). `acceptDownscale: true` is the
   default and stays accepted.
-- Image modes take a `source`: a history image `{kind: "history", historyId, historyRevision, assetId}` from
-  `asset_library`, or an imported image `{kind: "study", studyId, studyRevision}`. `inpaint` also takes a `mask`
-  built from shapes (rectangles, ellipses, polygons, strokes) and alpha layers; `preview: true` returns the source
-  with the selected cells tinted red so the mask can be checked before saving.
+- Image modes take a `source`, an upright PNG, JPEG or WebP original, in one of four shapes:
+  - a history image `{kind: "history", historyId, historyRevision, assetId}` from `asset_library`;
+  - a reference image `{kind: "reference_preset", referenceId, referenceRevision}`;
+  - a file `{kind: "inbox", file, name?}` directly in `novelai/library-inbox` (at most 20 MiB). The server hands its
+    bytes to the app, which binds the recipe to them; the file is not needed afterwards;
+  - a captured input of a history image `{kind: "history_input", historyId, historyRevision, slot, index?, sha256}`,
+    as `inputSnapshot` of `asset_library` `read` names it (`slot` `source`, `mask` or `reference`; `index` counts
+    references from 0). The `sha256` must match, so the recipe gets exactly the bytes that image was made from.
+
+  `inpaint` also takes a `mask`, either a captured one `{kind: "history_input", …, slot: "mask", sha256}` of exactly
+  the source's size, or one built from shapes (rectangles, ellipses, polygons, strokes) and alpha layers;
+  `preview: true` returns the source with the selected cells tinted red so the mask can be checked before saving.
 - `preview: true` runs every check and the real request builder without saving anything.
 - `canvas: {workspaceId, expectedRevision, patch?}` freezes the live canvas at exactly that revision instead of inline
   fields; `patch` is a detached t2i text patch (`params`, `charCaptions`) read over the canvas without changing it.
@@ -344,12 +360,14 @@ NovelAI's own web client (build of 2026-11-24).
 "references": [
   { "image": { "kind": "history", "historyId": "…", "historyRevision": 1, "assetId": "…" },
     "type": "character", "sameOutfit": false, "strength": 1 },
-  { "image": { "kind": "study", "studyId": "…", "studyRevision": 1 }, "type": "outfit", "strength": 1.5 }
+  { "image": { "kind": "reference_preset", "referenceId": "…", "referenceRevision": 1 }, "type": "outfit", "strength": 1.5 }
 ]
 ```
 
-- `image`: a library image, written like `source` (a history image or an imported image). The same image may be used
-  by several references and by any number of recipes.
+- `image`: written like `source` (a history image, a reference image, an inbox file or a captured history input).
+  The same image may be used by several references and by any number of recipes. `prepare_recipe` takes only the
+  image from a reference image: write `type`, `strength` and the rest yourself (`nai` fills them in from the saved
+  reference).
 - `type`: `character` takes the look of the character, `style` the art style, `character_style` both, `outfit` the
   clothes only (V5).
 - `sameOutfit` (V5; `character` and `character_style` only): `true` also follows the outfit of the image, `false`
@@ -387,7 +405,6 @@ NovelAI's own web client (build of 2026-11-24).
 - A canvas capture (`canvas: {…}`) of t2i, i2i or enhance takes the canvas's precise references with it.
 - **Vibe Transfer is not available in the queue**: it needs a separate paid encoding request before the image, and a
   queued image is one request (V5 has no Vibe Transfer at all).
-- Reference presets of the library are not a reference image source yet; use a history image or an imported image.
 
 ### Style presets in a recipe
 
@@ -752,17 +769,15 @@ yourself.
 
 ## Files, inboxes and exports
 
-File inputs are plain file names (no paths, URLs or symbolic links) in four folders under the **project root**:
+File inputs are plain file names (no paths, URLs or symbolic links) in two folders under the **project root**:
 
 | Folder | Used by |
 | --- | --- |
-| `novelai/library-inbox` | `material_library` save/import from a file, local tag covers |
+| `novelai/library-inbox` | `material_library` save/import from a file, local tag covers; `asset_library` create of a reference image; `prepare_recipe` sources and reference images `{kind: "inbox", file}` |
 | `novelai/library-exports` | `material_library` export, `asset_library` export and censor |
-| `novelai/study-inbox` | `material_studies` import |
-| `novelai/study-exports` | `material_studies` read (long sections), original, import reports |
 
 The project root is `NOVELAI_PROJECT_ROOT` when the server is started with it, otherwise `<data folder>/workspace`
-(the app creates its two inbox folders there). Inbox files must be ordinary files with a single link. Paths in results
+(the app creates its inbox folder there). Inbox files must be ordinary files with a single link. Paths in results
 are relative to the project root (`pathBase: "project-root"`, with the root named in `projectRoot`).
 
 ## Timeouts

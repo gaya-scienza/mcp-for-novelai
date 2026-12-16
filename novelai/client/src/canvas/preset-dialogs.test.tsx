@@ -104,15 +104,15 @@ describe('restore saved parameters (step 4c2 rebuild)', () => {
 });
 
 describe('save a reference as a preset (step 4c2 rebuild)', () => {
-  const source = { kind: 'vibe' as const, previewUrl: 'fixture://ref', base64: 'AAAA', infoExtracted: 1, strength: .6 };
-  it('asks for a name and a group in both languages, from the new copy table', () => {
+  const source = { previewUrl: 'fixture://ref', base64: 'AAAA', params: { kind: 'precise' as const, preciseType: 'costume' as const, strength: 1.8, fidelity: 1, infoExtracted: 1 } };
+  it('asks for a name, a group and the V5 values (Outfit, strength up to 5) in both languages', () => {
     const zh = renderToStaticMarkup(<ReferencePresetQuickSaveDialog source={source} onClose={() => {}} />);
-    for (const part of ['存入预设', '预设名称', '分组', '选好图片和参数，保存后可以在画布上使用。', 'src="fixture://ref"']) expect(zh).toContain(part);
+    for (const part of ['存为参考图', '名称', '分组', '服装 Outfit', '角色+画风', 'max="5"', 'step="0.05"', 'value="1.8"', 'src="fixture://ref"']) expect(zh).toContain(part);
     expect(button(zh, '保存')?.disabled).toBe(false);
     expect(button(zh, '取消')?.disabled).toBe(false);
     setLanguage('en-US');
     const en = renderToStaticMarkup(<ReferencePresetQuickSaveDialog source={source} onClose={() => {}} />);
-    for (const part of ['Save as preset', 'Preset name', 'Group']) expect(en).toContain(part);
+    for (const part of ['Save as a reference image', 'Name', 'Group', 'Outfit']) expect(en).toContain(part);
     expect(button(en, 'Save')?.disabled).toBe(false);
     expect(en.match(CJK)).toBeNull();
     // The old shortcut to the material rail (no longer mounted) is gone.

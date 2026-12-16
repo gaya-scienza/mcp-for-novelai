@@ -13,8 +13,8 @@ import ts from 'typescript';
 
 // Independent expected mapping: do not import the implementation being tested.
 const categories = {
-  history: ['history'], imports: ['study'], tags: ['tag', 'artist_favorite'],
-  presets: ['combo', 'style_preset', 'positive_preset', 'prompt_chunk', 'reference_preset'], notes: ['note'],
+  history: ['history'], references: ['reference_preset'], tags: ['tag', 'artist_favorite'],
+  presets: ['combo', 'style_preset', 'positive_preset', 'prompt_chunk'], notes: ['note'],
 };
 const rows = Object.entries(categories).flatMap(([category, kinds]) => kinds.map(kind => ({
   kind, id: `${kind}:fixture`, revision: 7, name: '分类 fixture', payload: { text: '  exact\nfixture ' },
@@ -49,7 +49,7 @@ async function mcp(t, bridge) {
 }
 test('MCP category presets includes combo and preserves exact typed readback', async t => {
   const bridge = fixtureBridge(), client = await mcp(t, bridge);
-  for (const category of ['presets', 'history', 'imports', 'tags', 'notes']) {
+  for (const category of ['presets', 'history', 'references', 'tags', 'notes']) {
     const kinds = categories[category];
     const args = { action: 'list', category, limit: 20 };
     const result = await client.callTool({ name: 'asset_library', arguments: args });
@@ -71,7 +71,7 @@ test('cross-category search labels every result by kind, never by cover or claim
   const args = { action: 'list', query: 'fixture', limit: 20 };
   const result = await client.callTool({ name: 'asset_library', arguments: args });
   const structured = result.structuredContent;
-  assert.equal(structured.items.length, 10);
+  assert.equal(structured.items.length, 9);
   for (const item of structured.items) {
     assert.equal(item.category, categoryFor(item.kind));
     assert.equal(item.id, `${item.kind}:fixture`);
@@ -102,12 +102,12 @@ test('category intersects kinds and ANDs collection/search/pagination/history fi
 test('illegal categories, empty intersections and conflicting history-only filters never call host', async t => {
   const bridge = fixtureBridge(), client = await mcp(t, bridge);
   const invalid = [
-    ...['all', 'combo', 'study', 'Presets', '', ' presets ', null, 1, ['presets'], {}].map(category => ({ action: 'list', category })),
+    ...['all', 'combo', 'imports', 'Presets', '', ' presets ', null, 1, ['presets'], {}].map(category => ({ action: 'list', category })),
     { action: 'list', category: 'presets', kinds: [] },
     { action: 'list', category: 'presets', kinds: ['history', 'note'] },
     { action: 'list', category: 'presets', kinds: ['combo', 'combo'] },
     { action: 'list', category: 'presets', kinds: ['invented'] },
-    { action: 'list', category: 'imports', historyTags: ['blue sky'] },
+    { action: 'list', category: 'references', historyTags: ['blue sky'] },
     { action: 'list', category: 'tags', historyTags: [] },
     { action: 'list', category: 'notes', historyTagMatch: 'any' },
     { action: 'list', category: 'presets', historyTagSources: ['positive'] },
@@ -206,7 +206,7 @@ import { normalizeAssetLibraryRequest, type AssetLibraryPublicRequest, type Asse
 const list: AssetLibraryPublicRequest = { action:'list', category:'presets', kinds:['combo'] };
 const host: AssetLibraryRequest = normalizeAssetLibraryRequest(list);
 const old: AssetLibraryPublicRequest = { action:'mutate', command:'archive', items:[{kind:'combo',id:'fixture',expectedRevision:1}] };
-const category: AssetCategory = 'imports';
+const category: AssetCategory = 'references';
 // @ts-expect-error all is cross-category search, not a category
 const invalidCategory: AssetLibraryPublicRequest = { action:'list', category:'all' };
 // @ts-expect-error category never replaces kind/id on reads

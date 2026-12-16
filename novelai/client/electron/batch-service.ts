@@ -7,6 +7,7 @@ import { withReason } from './host-error';
 import { plainClientText } from '../src/agent-clients';
 import { createBatchStorage, FROZEN_COMPACTION_POLICY, frozenBatchCompactionDue, MAX_FROZEN_BATCH_INPUT_BYTES, BatchCompactionDeferredError, BatchInputError, BatchQuotaError, BatchStorageError, type FrozenBatchInput, type FrozenQueueCapacity, type BatchStorage, type StoredFrozenBatchInput } from './batch-storage';
 import { upstreamReason } from './upstream-reason';
+import { inputSnapshotShas, isInputSnapshot, syncInputSettings } from './input-snapshot';
 
 export class BatchError extends Error {
   constructor(public code: string, message: string) { super(message); }
@@ -222,8 +223,11 @@ export const queuedExtraNoiseSeed = (workspaceId: string, requestKey: string, in
  * explicitly planned main seed varies: a queued batch derives it from its own identity. */
 function resolveNoiseSeeds(snapshots: GenerationSnapshot[], args: BatchRequest) {
   if (!['i2i', 'enhance'].includes(args.mode)) return;
-  for (const [index, snapshot] of snapshots.entries()) if (snapshot?.i2i && !(snapshot.i2i.extraNoiseSeed > 0))
+  for (const [index, snapshot] of snapshots.entries()) if (snapshot?.i2i && !(snapshot.i2i.extraNoiseSeed > 0)) {
     snapshot.i2i.extraNoiseSeed = queuedExtraNoiseSeed(args.workspaceId, args.requestKey, index);
+    // The input record names the seed the image runs with (stored with the frozen recipe, part of payloadHash).
+    syncInputSettings(snapshot);
+  }
 }
 /** payloadHash of a queued submission: its snapshots after the same noise-seed resolution prepareEntry applies. */
 const queuedPayloadHash = (input: Record<string, any>, args: BatchRequest) => { const snapshots = structuredClone(input.snapshots ?? [input.snapshot]) as GenerationSnapshot[]; resolveNoiseSeeds(snapshots, args); return snapshotHash({ snapshots }); };
@@ -694,6 +698,8 @@ export function createBatchService(deps: BatchDependencies) {
     if (perItem ? !Array.isArray(input.snapshots) || input.snapshots.length !== args.count || input.snapshot !== undefined : input.snapshots !== undefined) return fail('invalid_arguments', 'Per-image frozen recipes must match count; snapshot and snapshots cannot be mixed.');
     const snapshots = structuredClone(perItem ? input.snapshots : [record(input.snapshot)]) as GenerationSnapshot[];
     for (const snapshot of snapshots) { record(snapshot); record(snapshot.params); record(snapshot.extras); }
+    // An input record names the GC roots of this batch: a malformed one would stop every collection while it runs.
+    if (snapshots.some(snapshot => snapshot.inputSnapshot !== undefined && (!isInputSnapshot(snapshot.inputSnapshot) || snapshot.inputSnapshot.mode !== args.mode))) return fail('invalid_arguments', 'A frozen input record is malformed or names another mode.');
     const referenceProblem = referenceTableProblem(snapshots);
     if (referenceProblem) return fail('invalid_arguments', referenceProblem);
     // A manual i2i draws its extra noise seed per image, as the window always did.
@@ -962,6 +968,21 @@ export function createBatchService(deps: BatchDependencies) {
     },
     capacity,
     /** Bytes of frozen recipes (with their image bytes) this batch still holds: zero once it ended (diagnostics and tests). */
+    /**
+     * Input store roots (input-media-store GC): the sha256 of every original an unfinished batch (durable or manual) may
+     * still save into a history record (snapshots[].inputSnapshot). An ended batch has dropped its snapshots; its images'
+     * records name their inputs themselves. Throws while the frozen queue is unreadable, so the collector skips its round.
+     */
+    inputRoots(): Set<string> {
+      if (storageError) throw storageError;
+      if (!storageReady) return fail('queue_unavailable', 'The frozen queue records are still being read.');
+      const roots = new Set<string>();
+      for (const entry of entries.values()) {
+        if (isBatchTerminal(entry.public.status)) continue;
+        for (const snapshot of entry.snapshots ?? []) for (const sha of inputSnapshotShas(snapshot?.inputSnapshot)) roots.add(sha);
+      }
+      return roots;
+    },
     heldInputBytes(raw: unknown) { const { entry } = find(raw); return (entry.snapshots ? JSON.stringify(entry.snapshots).length : 0) + (entry.manual?.source?.bytes.length ?? 0); },
     /** Synchronous admission facts for a caller about to commit a queued submission of its own (for example
      * a request receipt): throws what enqueue would throw for an unavailable queue, otherwise reports the

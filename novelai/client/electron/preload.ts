@@ -74,7 +74,6 @@ contextBridge.exposeInMainWorld("naiDesktop", bridgeSafeApi({
   materialLibrary: (args: Record<string, unknown>) => materialCall('material_library', args),
   materialTags: (args: Record<string, unknown>) => materialCall('material_tags', args),
   materialSamples: (args: Record<string, unknown>) => materialCall('material_samples', args),
-  materialStudies: (args: Record<string, unknown>) => materialCall('material_studies', args),
   workspacePromptReview: (args: import("../src/workspace/prompt-review").PromptReviewPreparation) => ipcRenderer.invoke("novelai:prompt-review", args),
   // Host job events (the recipe queue's images): the renderer only refreshes the saved history items.
   onGenerationJob: (callback: (job: import("../src/workspace/generation-types").GenerationJob) => void) => {

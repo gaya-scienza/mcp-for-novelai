@@ -237,7 +237,7 @@ const userAway = (needed = 120) => { const now = presence(); return now.locked |
 function prepareData(dataRoot) {
   fs.rmSync(dataRoot, { recursive: true, force: true });
   checkDataRoot(dataRoot, { create: true });
-  const seeded = spawnSync(process.execPath, [path.join(clientDir, 'dev-tools', 'seed-library.mjs'), '--data', dataRoot, '--history', '4', '--tags', '3', '--combos', '1', '--notes', '1', '--style-presets', '1', '--positive-presets', '1', '--chunks', '1', '--reference-presets', '0', '--favorites', '1', '--collections', '1', '--imports', '1', '--quiet'], { encoding: 'utf8' });
+  const seeded = spawnSync(process.execPath, [path.join(clientDir, 'dev-tools', 'seed-library.mjs'), '--data', dataRoot, '--history', '4', '--tags', '3', '--combos', '1', '--notes', '1', '--style-presets', '1', '--positive-presets', '1', '--chunks', '1', '--reference-presets', '2', '--favorites', '1', '--collections', '1', '--quiet'], { encoding: 'utf8' });
   if (seeded.status !== 0) throw new ToolError('seed_failed', 'seed-library failed.', { tail: `${seeded.stdout}${seeded.stderr}`.slice(-2000) });
   writeTestSettings(dataRoot, { noToken: true, fakeNovelaiUrl: 'http://127.0.0.1:9', locale: 'zh-CN' });
   fs.writeFileSync(path.join(dataRoot, 'rehearsal-sentinel.txt'), `${dataRoot}\n`);

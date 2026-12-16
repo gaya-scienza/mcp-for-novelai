@@ -55,7 +55,7 @@ export interface RecipePreviewParts {
   inputHash: string;
   characterIds: string[];
   reviewInput: PromptReviewInput;
-  /** assetRefs / assetBytes / assetProvenance, exactly as a saved recipe would report them. */
+  /** assetRefs / assetBlobs / assetBytes / assetProvenance, exactly as a saved recipe would report them. */
   assetDetails: Record<string, unknown>;
   omitAssetData: boolean;
 }

@@ -5,6 +5,7 @@ import { snapshotCharacters } from "../../src/character-snapshot";
 import { activeLibrary } from '../library-runtime';
 import { sanitizeGroupFolderName } from '../queue-output';
 import { beginLibraryFileOperation } from '../library-file-operations';
+import { requestImageFact, withRequestFacts } from '../input-snapshot';
 import { validateGeneratedHistoryPayload } from '../library/validation';
 import { QUEUE_UPSCALE_MODEL } from "../../src/workspace/generation-postprocess";
 import { nativeImageInput, processableImage } from "./image-codec";
@@ -44,6 +45,7 @@ import {
   type HistoryItem,
   type GenerationOrigin,
   type I2IParams,
+  type InputSnapshot,
   type LoadImageResult,
   type NAIInpaintModel,
   type SingleImageResult,
@@ -1608,6 +1610,14 @@ interface HistorySaveOptions {
   feature?: string;
   /** Record each image with the size it decodes to, not the requested size (Enhance Max✨ returns about 2× the request). */
   measureImageSize?: boolean;
+  /** What the image was made from (generation-service, from the frozen recipe or the click): saved on every record. */
+  inputSnapshot?: InputSnapshot;
+}
+
+/** The save options with the request images this generation built and the extra noise seed it used, in its input record. */
+function withRequestInputs<T extends HistorySaveOptions | undefined>(options: T, facts: Parameters<typeof withRequestFacts>[1]): T {
+  if (!options?.inputSnapshot) return options;
+  return { ...options, inputSnapshot: withRequestFacts(options.inputSnapshot, facts) };
 }
 
 /** The history record generation saves for one image (saveBuffers); without a file yet, the record a generation is
@@ -1634,7 +1644,13 @@ function generatedHistoryItem(
     ...(saveOptions?.generationOrigin ? { generationOrigin: { ...saveOptions.generationOrigin, actualSeed: saveOptions.generationOrigin.actualSeed === null ? null : actualSeed } } : {}),
     ...(saveOptions?.queueOrigin ? { queueOrigin: { ...saveOptions.queueOrigin } } : {}),
     ...(saveOptions?.feature ? { feature: saveOptions.feature } : {}),
+    ...(saveOptions?.inputSnapshot ? { inputSnapshot: structuredClone(saveOptions.inputSnapshot) } : {}),
   };
+}
+
+/** The request images of the precise references a request sent (prepared, in order), for the input record. */
+function preciseRequestFacts(extras: GenerateExtras | undefined) {
+  return (extras?.preciseReferences ?? []).map(reference => requestImageFact(reference.base64));
 }
 
 /** The code of a generation refused because its history record would not pass the complete generation parameters. */
@@ -1882,6 +1898,8 @@ export interface GenerationExecutionOptions {
    * field the window already reads when there is no generationOrigin), so the library's mode filter finds manual images.
    */
   generationMode?: "t2i" | "i2i" | "inpaint" | "enhance" | "upscale" | "director";
+  /** What the image is made from (electron/input-snapshot.ts): saved on its history records (both queue and manual). */
+  inputSnapshot?: InputSnapshot;
 }
 
 /** A queue execution with the queue's single-request rules (not a manual batch item). */
@@ -1899,8 +1917,9 @@ function assertQueueReferences(extras: GenerateExtras | undefined, execution?: G
 
 function queueGenerationSaveOptions(execution?: GenerationExecutionOptions) {
   // A manual item saves like the window always did (into the generation group, frozen at the click), with no origin.
-  if (execution?.manual) return { ignoreActiveGroup: true, groupOverride: resolveGenerationSaveGroup(execution.historyGroupId ?? ''), ...(execution.historySeedMode ? { historySeedMode: execution.historySeedMode } : {}), ...(execution.generationMode ? { feature: execution.generationMode } : {}) };
-  return execution ? { ignoreActiveGroup: true, groupOverride: resolveGenerationSaveGroup(execution.historyGroupId ?? ''), ...(execution.fileNamePrefix ? { fileNamePrefix: execution.fileNamePrefix } : {}), ...(execution.provenance ? { generationOrigin: structuredClone(execution.provenance) } : {}), ...(execution.queueOrigin ? { queueOrigin: { ...execution.queueOrigin } } : {}) } : undefined;
+  const inputs = execution?.inputSnapshot ? { inputSnapshot: structuredClone(execution.inputSnapshot) } : {};
+  if (execution?.manual) return { ignoreActiveGroup: true, groupOverride: resolveGenerationSaveGroup(execution.historyGroupId ?? ''), ...(execution.historySeedMode ? { historySeedMode: execution.historySeedMode } : {}), ...(execution.generationMode ? { feature: execution.generationMode } : {}), ...inputs };
+  return execution ? { ignoreActiveGroup: true, groupOverride: resolveGenerationSaveGroup(execution.historyGroupId ?? ''), ...(execution.fileNamePrefix ? { fileNamePrefix: execution.fileNamePrefix } : {}), ...(execution.provenance ? { generationOrigin: structuredClone(execution.provenance) } : {}), ...(execution.queueOrigin ? { queueOrigin: { ...execution.queueOrigin } } : {}), ...inputs } : undefined;
 }
 
 async function postGenerateImage(
@@ -2525,7 +2544,7 @@ export async function generateImage(
       actualSeed,
       "t2i",
       requestModel,
-      { ...(frozenSaveOptions ?? ordinarySaveOptions), characterSnapshot, characterPrompts },
+      { ...withRequestInputs(frozenSaveOptions ?? ordinarySaveOptions, { precise: preciseRequestFacts(preparedExtras) }), characterSnapshot, characterPrompts },
     );
     if (!strictQueue(execution)) void refreshStoredAccount();
     return {
@@ -2594,10 +2613,9 @@ export async function generateI2I(
       params.width,
       params.height,
     ).toString("base64");
-    const applyI2I = (payload: ReturnType<typeof buildPayload>) => applyI2IParameters(
-      payload, base64Image, i2i,
-      i2i.extraNoiseSeed > 0 ? i2i.extraNoiseSeed : crypto.randomInt(1, 2_147_483_647),
-    );
+    // One extra noise seed for this image (a caption retry sends the same one); its input record names it.
+    const extraNoiseSeed = i2i.extraNoiseSeed > 0 ? i2i.extraNoiseSeed : crypto.randomInt(1, 2_147_483_647);
+    const applyI2I = (payload: ReturnType<typeof buildPayload>) => applyI2IParameters(payload, base64Image, i2i, extraNoiseSeed);
 
     let buffers: Buffer[];
     try {
@@ -2617,7 +2635,7 @@ export async function generateI2I(
     }
     if (buffers.length === 0)
       return { ok: false, message: "The request succeeded but returned no image.", reason: "generation.empty_response", items: [] };
-    const items = await saveBuffers(buffers, params, actualSeed, "i2i", requestModel, { ...frozenSaveOptions, characterSnapshot, characterPrompts, ...(maxEnhance ? { measureImageSize: true } : {}) });
+    const items = await saveBuffers(buffers, params, actualSeed, "i2i", requestModel, { ...withRequestInputs(frozenSaveOptions, { source: requestImageFact(base64Image), precise: preciseRequestFacts(preparedExtras), extraNoiseSeed }), characterSnapshot, characterPrompts, ...(maxEnhance ? { measureImageSize: true } : {}) });
     if (!strictQueue(execution)) void refreshStoredAccount();
     return {
       ok: true,
@@ -2752,7 +2770,7 @@ export async function inpaintImage(
       actualSeed,
       "inpaint",
       chosen.model,
-      { ...frozenSaveOptions, characterSnapshot: snapshotCharacters([]), characterPrompts: [] },
+      { ...withRequestInputs(frozenSaveOptions, { source: requestImageFact(preparedAssets.imageBase64), mask: requestImageFact(preparedAssets.maskBase64) }), characterSnapshot: snapshotCharacters([]), characterPrompts: [] },
     );
     if (!strictQueue(execution)) void refreshStoredAccount();
     const resizedNote = preparedAssets.resized
@@ -2794,7 +2812,7 @@ async function savePostprocessBuffers(buffers: Buffer[], prefix: string, model: 
 }
 
 /** The history record of a manual upscale (its own save path in upscaleImg). */
-function manualUpscaleHistoryItem(file: { id: string; filePath: string; fileUrl: string; date: string; createdAt: string }, groupId: string | undefined, width: number, height: number, feature?: string): HistoryItem {
+function manualUpscaleHistoryItem(file: { id: string; filePath: string; fileUrl: string; date: string; createdAt: string }, groupId: string | undefined, width: number, height: number, feature?: string, inputSnapshot?: InputSnapshot): HistoryItem {
   return {
     ...file,
     params: {
@@ -2809,6 +2827,7 @@ function manualUpscaleHistoryItem(file: { id: string; filePath: string; fileUrl:
     height,
     groupId,
     ...(feature ? { feature } : {}),
+    ...(inputSnapshot ? { inputSnapshot: structuredClone(inputSnapshot) } : {}),
   };
 }
 
@@ -2852,7 +2871,7 @@ export async function upscaleImg(
     const upscaleModel = resolveUpscaleModel(model);
     const unsavable = refuseUnsavableHistory(strictQueue(execution)
       ? generatedHistoryItem(PLANNED_FILE, undefined, postprocessHistoryParams("upscale", outputSize.width, outputSize.height), 0, upscaleModel, saveOptions)
-      : manualUpscaleHistoryItem(PLANNED_FILE, undefined, outputSize.width, outputSize.height));
+      : manualUpscaleHistoryItem(PLANNED_FILE, undefined, outputSize.width, outputSize.height, undefined, saveOptions?.inputSnapshot));
     if (unsavable) return { ok: false, message: unsavable.message, failureKind: unsavable.failureKind, errorCode: unsavable.errorCode };
     const settings = getSettings();
     // The dedicated upscaler is served by image.novelai.net and returns a ZIP
@@ -2901,8 +2920,9 @@ export async function upscaleImg(
       return { ok: false, message: "The request succeeded but returned no image.", reason: "generation.empty_response" };
     }
 
+    const upscaleSaveOptions = withRequestInputs(saveOptions, { source: requestImageFact(preparedImage.base64, preparedImage) });
     if (strictQueue(execution)) {
-      const items = await savePostprocessBuffers([outBuffer], "upscale", upscaleModel, saveOptions);
+      const items = await savePostprocessBuffers([outBuffer], "upscale", upscaleModel, upscaleSaveOptions);
       return { ok: true, message: "单次超分完成。", item: items[0] };
     }
     const now = new Date();
@@ -2925,7 +2945,7 @@ export async function upscaleImg(
     const outDims = readImageDimensions(outBuffer);
     const outWidth = outDims.width || preparedImage.width * scale;
     const outHeight = outDims.height || preparedImage.height * scale;
-    const item = manualUpscaleHistoryItem({ id: crypto.randomUUID(), filePath, fileUrl: toLocalMediaUrl(filePath), date, createdAt: now.toISOString() }, activeGroup?.groupId, outWidth, outHeight, execution?.manual ? execution.generationMode : undefined);
+    const item = manualUpscaleHistoryItem({ id: crypto.randomUUID(), filePath, fileUrl: toLocalMediaUrl(filePath), date, createdAt: now.toISOString() }, activeGroup?.groupId, outWidth, outHeight, execution?.manual ? execution.generationMode : undefined, upscaleSaveOptions?.inputSnapshot);
     const repo = activeLibrary();
     const operation = repo && beginLibraryFileOperation(repo, 'create', { kind: 'history', id: item.id, item, target: filePath, byteLength: savedBuffer.length, sha256: crypto.createHash('sha256').update(savedBuffer).digest('hex') });
     await fs.writeFile(filePath, savedBuffer, { flag: 'wx' });
@@ -3033,13 +3053,14 @@ export async function augmentImg(
           ),
         )
       : buffers;
-    const items = strictQueue(execution) ? await savePostprocessBuffers(outputBuffers, `director-${tool}`, `director-${tool}`, saveOptions) : await saveBuffers(
+    const directorSaveOptions = withRequestInputs(saveOptions, { source: requestImageFact(preparedImage.base64, preparedImage) });
+    const items = strictQueue(execution) ? await savePostprocessBuffers(outputBuffers, `director-${tool}`, `director-${tool}`, directorSaveOptions) : await saveBuffers(
       outputBuffers,
       historyParams,
       0,
       `director-${tool}`,
       `director-${tool}`,
-      saveOptions,
+      directorSaveOptions,
     );
     if (!strictQueue(execution)) void refreshStoredAccount();
     const resizeNote = preparedImage.resized

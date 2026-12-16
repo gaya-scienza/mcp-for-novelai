@@ -129,22 +129,22 @@ async function realHost(t, { realBatch = false, frozenLimits = null, wrapStorage
   const services = [];
   registerHostRuntime(t, base, services);
   const runtimeDir = join(base, 'runtime'); await mkdir(runtimeDir);
-  const history = new Map(), studies = new Map(), readerBusy = { on: false };
+  const history = new Map(), presets = new Map(), readerBusy = { on: false };
   const addHistory = (id, bytes, { revision = 1, assetId = `${id}-original`, mimeType = 'image/png', width, height } = {}) => {
     const entry = { id, revision, assetId, bytes, mimeType, width, height };
     history.set(`${id}:${revision}:${assetId}`, entry);
     return { kind: 'history', historyId: id, historyRevision: revision, assetId };
   };
-  // Issue #2: studies (imported images) have one registered original per revision, addressed without assetId.
-  const addStudy = (bytes, { id = randomUUID(), revision = 1, mimeType = 'image/png', width, height, orientation } = {}) => {
-    studies.set(`${id}:${revision}`, { id, revision, assetId: `path:${sha256(Buffer.from(`study-${id}`))}`, bytes, mimeType, width, height, orientation });
-    return { kind: 'study', studyId: id, studyRevision: revision };
+  // Issue #2: presets (reference images) have one registered original per revision, addressed without assetId.
+  const addPreset = (bytes, { id = randomUUID(), revision = 1, mimeType = 'image/png', width, height, orientation } = {}) => {
+    presets.set(`${id}:${revision}`, { id, revision, assetId: `path:${sha256(Buffer.from(`preset-${id}`))}`, bytes, mimeType, width, height, orientation });
+    return { kind: 'reference_preset', referenceId: id, referenceRevision: revision };
   };
   const lookupHistory = args => history.get(`${args.id}:${args.revision}:${args.assetId}`);
-  const lookupStudy = args => args.assetId === undefined ? studies.get(`${args.id}:${args.revision}`) : undefined;
+  const lookupPreset = args => args.assetId === undefined ? presets.get(`${args.id}:${args.revision}`) : undefined;
   const readHistoryOriginal = async args => {
     if (readerBusy.on) throw Object.assign(new Error('busy'), { code: 'image_busy' });
-    const entry = args.kind === 'study' ? lookupStudy(args) : args.kind === 'history' ? lookupHistory(args) : undefined;
+    const entry = args.kind === 'reference_preset' ? lookupPreset(args) : args.kind === 'history' ? lookupHistory(args) : undefined;
     if (!entry) throw Object.assign(new Error('missing'), { code: 'library_not_found' });
     return { kind: args.kind, id: entry.id, revision: entry.revision, assetId: entry.assetId, variant: 'original', mimeType: entry.mimeType, data: entry.bytes.toString('base64') };
   };
@@ -183,10 +183,10 @@ async function realHost(t, { realBatch = false, frozenLimits = null, wrapStorage
   };
   await build();
   const rebuild = async options => { await batch.dispose?.(); await build(options); };
-  // The real asset_library {action:image} contract for history and (issue #2) study: a ≤384 thumbnail (here a 1×1 PNG) or the
-  // original, with the original's facts; a study reply names its single registered original and its EXIF orientation, if any.
+  // The real asset_library {action:image} contract for history and (issue #2) preset: a ≤384 thumbnail (here a 1×1 PNG) or the
+  // original, with the original's facts; a preset reply names its single registered original and its EXIF orientation, if any.
   const assetLibrary = args => {
-    const entry = args.action !== 'image' ? null : args.kind === 'history' ? lookupHistory(args) : args.kind === 'study' ? lookupStudy(args) : null;
+    const entry = args.action !== 'image' ? null : args.kind === 'history' ? lookupHistory(args) : args.kind === 'reference_preset' ? lookupPreset(args) : null;
     if (!entry) throw new BridgeError('library_not_found', `No such ${args.kind} image.`);
     const variant = args.variant ?? 'thumbnail', original = variant === 'original';
     const data = original ? entry.bytes : TINY;
@@ -225,7 +225,7 @@ async function realHost(t, { realBatch = false, frozenLimits = null, wrapStorage
     }
     return out;
   };
-  return { runtimeDir, get service() { return service; }, get batch() { return batch; }, rebuild, jobs, submitted, history, studies, readerBusy, addHistory, addStudy, bridge, calls, faults, transforms, tree,
+  return { runtimeDir, get service() { return service; }, get batch() { return batch; }, rebuild, jobs, submitted, history, presets, readerBusy, addHistory, addPreset, bridge, calls, faults, transforms, tree,
     count: method => calls.filter(call => call.method === method).length, methods: () => calls.map(call => call.method) };
 }
 
@@ -1322,18 +1322,18 @@ async function recipeQueueRefusal(h, requestKey, recipe, code) {
   catch (error) { return { isError: true, structuredContent: { error: { code: error.code, message: error.message, details: error.details } } }; }
 }
 
-// ------------------------------------------------------------------------------------------------ P13 (issue #2): study sources
-const studyFacts = (identity, bytes, width, height, mimeType = 'image/png') => ({ kind: 'study', studyId: identity.studyId, studyRevision: identity.studyRevision, sha256: sha256(bytes), mimeType, width, height, byteLength: bytes.length });
+// ------------------------------------------------------------------------------------------------ P13 (issue #2): preset sources
+const presetFacts = (identity, bytes, width, height, mimeType = 'image/png') => ({ kind: 'reference_preset', referenceId: identity.referenceId, referenceRevision: identity.referenceRevision, sha256: sha256(bytes), mimeType, width, height, byteLength: bytes.length });
 
-test('P13 study source shapes: malformed or mixed study sources are refused before any host call, each with its path', async t => {
+test('P13 preset source shapes: malformed or mixed preset sources are refused before any host call, each with its path', async t => {
   const h = await realHost(t);
   const { call, readRecipe } = await connect(t, h.bridge);
-  const study = { kind: 'study', studyId: randomUUID(), studyRevision: 1 }, history = { kind: 'history', historyId: 'h', historyRevision: 1, assetId: 'a' };
+  const preset = { kind: 'reference_preset', referenceId: randomUUID(), referenceRevision: 1 }, history = { kind: 'history', historyId: 'h', historyRevision: 1, assetId: 'a' };
   // Server-side checks (the flat schema lets these through): details {reason:"source_invalid", path}.
   const server = {
-    noStudyId: [omit(study, 'studyId'), 'source.studyId'], noStudyRevision: [omit(study, 'studyRevision'), 'source.studyRevision'],
-    withAssetId: [{ ...study, assetId: 'path:x' }, 'source.assetId'], withHistoryId: [{ ...study, historyId: 'h' }, 'source.historyId'],
-    historyWithStudyId: [{ ...history, studyId: study.studyId }, 'source.studyId'], historyWithStudyRevision: [{ ...history, studyRevision: 1 }, 'source.studyRevision'],
+    noPresetId: [omit(preset, 'referenceId'), 'source.referenceId'], noPresetRevision: [omit(preset, 'referenceRevision'), 'source.referenceRevision'],
+    withAssetId: [{ ...preset, assetId: 'path:x' }, 'source.assetId'], withHistoryId: [{ ...preset, historyId: 'h' }, 'source.historyId'],
+    historyWithPresetId: [{ ...history, referenceId: preset.referenceId }, 'source.referenceId'], historyWithPresetRevision: [{ ...history, referenceRevision: 1 }, 'source.referenceRevision'],
     historyWithoutAssetId: [omit(history, 'assetId'), 'source.assetId'],
   };
   for (const [name, [source, path]] of Object.entries(server)) {
@@ -1342,35 +1342,35 @@ test('P13 study source shapes: malformed or mixed study sources are refused befo
     assert.deepEqual([error.details?.reason, error.details?.path], ['source_invalid', path], `${name}: ${error.message}`);
   }
   // The public schema refuses these first; its message names the field.
-  const schema = { notUuid: [{ ...study, studyId: 'study-1' }, 'source/studyId'], upperUuid: [{ ...study, studyId: study.studyId.toUpperCase() }, 'source/studyId'], revision0: [{ ...study, studyRevision: 0 }, 'source/studyRevision'],
-    revisionText: [{ ...study, studyRevision: '1' }, 'source/studyRevision'], kindImports: [{ ...study, kind: 'imports' }, 'source/kind'], noKind: [omit(study, 'kind'), 'source'], extra: [{ ...study, file: 'a.png' }, 'source'] };
+  const schema = { emptyId: [{ ...preset, referenceId: '' }, 'source/referenceId'], blankId: [{ ...preset, referenceId: ' ' }, 'source/referenceId'], revision0: [{ ...preset, referenceRevision: 0 }, 'source/referenceRevision'],
+    revisionText: [{ ...preset, referenceRevision: '1' }, 'source/referenceRevision'], kindImports: [{ ...preset, kind: 'imports' }, 'source/kind'], noKind: [omit(preset, 'kind'), 'source'], extra: [{ ...preset, url: 'a.png' }, 'source'] };
   for (const [name, [source, path]] of Object.entries(schema)) {
     const error = errorOf(await call('prepare_recipe', recipes(source).i2i()));
     assert.equal(error.code, 'invalid_arguments', name); assert.match(error.message, new RegExp(`arguments/${path.replace('/', '\\/')}`), `${name}: ${error.message}`);
   }
   assert.deepEqual(h.calls, [], 'no malformed source reached the host');
   // The server check itself, without the schema in front of it.
-  for (const [value, path] of [[omit(study, 'studyId'), 'source.studyId'], [{ ...study, studyId: 'x' }, 'source.studyId'], [{ ...study, studyId: study.studyId.toUpperCase() }, 'source.studyId'], [{ ...study, studyRevision: 0 }, 'source.studyRevision'],
-    [{ ...study, studyRevision: 1.5 }, 'source.studyRevision'], [{ ...study, assetId: 'a' }, 'source.assetId'], [{ ...study, historyId: 'h', historyRevision: 1 }, 'source.historyId'], [{ ...history, studyId: 'x' }, 'source.studyId'],
-    [{ ...study, kind: 'imports' }, 'source.kind'], [omit(study, 'kind'), 'source.kind'], ['/Users/x/a.png', 'source']])
+  for (const [value, path] of [[omit(preset, 'referenceId'), 'source.referenceId'], [{ ...preset, referenceId: '' }, 'source.referenceId'], [{ ...preset, referenceId: ' ' }, 'source.referenceId'], [{ ...preset, referenceRevision: 0 }, 'source.referenceRevision'],
+    [{ ...preset, referenceRevision: 1.5 }, 'source.referenceRevision'], [{ ...preset, assetId: 'a' }, 'source.assetId'], [{ ...preset, historyId: 'h', historyRevision: 1 }, 'source.historyId'], [{ ...history, referenceId: 'x' }, 'source.referenceId'],
+    [{ ...preset, kind: 'imports' }, 'source.kind'], [omit(preset, 'kind'), 'source.kind'], ['/Users/x/a.png', 'source']])
     assert.throws(() => sources.sourceIdentity(value), error => error.code === 'invalid_arguments' && error.details.reason === 'source_invalid' && error.details.path === path, JSON.stringify(value));
-  assert.deepEqual(sources.sourceIdentity(study), study);
+  assert.deepEqual(sources.sourceIdentity(preset), preset);
   assert.deepEqual(sources.sourceIdentity(history), history, 'history sources are unchanged');
 });
 
-test('P13 study sources in every image mode: one study metadata read without assetId, one put of a study reference; the readback names the study', async t => {
+test('P13 preset sources in every image mode: one preset metadata read without assetId, one put of a preset reference; the readback names the preset', async t => {
   const h = await realHost(t);
   const { call, readRecipe } = await connect(t, h.bridge);
-  const bytes = gradient(768, 1216), study = h.addStudy(bytes, { width: 768, height: 1216 }), r = recipes(study);
+  const bytes = gradient(768, 1216), preset = h.addPreset(bytes, { width: 768, height: 1216 }), r = recipes(preset);
   const prepared = {};
   for (const [label, args] of [['i2i', r.i2i({ width: 768, height: 1216 })], ['enhance', r.enhance()], ['inpaint', r.inpaint(RECT_MASK)], ['upscale', r.upscale()], ['director', r.director()]]) {
     const before = h.calls.length;
     const result = prepared[label] = ok(await call('prepare_recipe', args));
     assert.deepEqual(h.methods().slice(before), ['asset_library', 'put_queue_recipe'], label);
     const [read, put] = h.calls.slice(before);
-    assert.deepEqual(read.args, { action: 'image', kind: 'study', id: study.studyId, revision: 1, variant: 'thumbnail' }, `${label}: metadata only, no assetId`);
-    assert.deepEqual(put.args.preparation.assets[0], { role: 'source', mimeType: 'image/png', ref: { kind: 'study', id: study.studyId, revision: 1 }, sha256: sha256(bytes), byteLength: bytes.length }, label);
-    assert.deepEqual(result.source, studyFacts(study, bytes, 768, 1216), label);
+    assert.deepEqual(read.args, { action: 'image', kind: 'reference_preset', id: preset.referenceId, revision: 1, variant: 'thumbnail' }, `${label}: metadata only, no assetId`);
+    assert.deepEqual(put.args.preparation.assets[0], { role: 'source', mimeType: 'image/png', ref: { kind: 'reference_preset', id: preset.referenceId, revision: 1 }, sha256: sha256(bytes), byteLength: bytes.length }, label);
+    assert.deepEqual(result.source, presetFacts(preset, bytes, 768, 1216), label);
     assert.equal(result.ready, true, label); assert.equal(result.saved, true, label);
     assert.ok(result.assets.every(asset => !('data' in asset)), label);
     assert.deepEqual(ok(await readRecipe(ref(result))), { ...readbackOf(result), warnings: result.warnings.filter(warning => !['stroke_thin', 'layer_below_cell_resolution', 'layer_empty', 'layer_no_effect', 'alpha_scaled', 'alpha_opaque', 'mask_covers_all'].includes(warning.code)) }, `${label}: the stored readback is the same`);
@@ -1379,16 +1379,16 @@ test('P13 study sources in every image mode: one study metadata read without ass
   // The reference is not part of inputHash: the same image as a history source gives the same inputHash.
   const twin = ok(await call('prepare_recipe', recipes(h.addHistory('history-twin', bytes, { width: 768, height: 1216 })).i2i({ width: 768, height: 1216 })));
   assert.equal(twin.inputHash, prepared.i2i.inputHash); assert.equal(twin.source.kind, 'history');
-  // A preview reads the same study and names it too; nothing is written.
+  // A preview reads the same preset and names it too; nothing is written.
   const files = await h.tree();
   const preview = ok(await call('prepare_recipe', r.inpaint(RECT_MASK, { preview: true })));
-  assert.equal(preview.preview, true); assert.deepEqual(preview.source, studyFacts(study, bytes, 768, 1216)); assert.deepEqual(await h.tree(), files);
+  assert.equal(preview.preview, true); assert.deepEqual(preview.source, presetFacts(preset, bytes, 768, 1216)); assert.deepEqual(await h.tree(), files);
 });
 
-test('P13 study sources: the size rules and the EXIF orientation check run after the metadata read and before any put', async t => {
+test('P13 preset sources: the size rules and the EXIF orientation check run after the metadata read and before any put', async t => {
   const h = await realHost(t);
   const { call, readRecipe } = await connect(t, h.bridge);
-  const add = (width, height, options = {}) => h.addStudy(options.bytes ?? gradient(width, height), { width, height, ...options });
+  const add = (width, height, options = {}) => h.addPreset(options.bytes ?? gradient(width, height), { width, height, ...options });
   const cases = [
     ['inpaint over 1600', recipes(add(1664, 1024)).inpaint(RECT_MASK), 'inpaint_source_too_large'],
     ['upscale over 1 MP, downscale declined', recipes(add(1280, 1280)).upscale({ acceptDownscale: false }), 'source_needs_downscale'],
@@ -1403,15 +1403,15 @@ test('P13 study sources: the size rules and the EXIF orientation check run after
     assert.deepEqual(h.methods().slice(before), ['asset_library'], `${label}: nothing saved`);
   }
   const rotated = errorOf(await call('prepare_recipe', recipes(add(832, 1216, { orientation: 3 })).i2i()));
-  assert.deepEqual(rotated.details.source, { orientation: 3 }); assert.match(rotated.message, /Apply the rotation locally \(save an upright copy without the orientation tag, for example as PNG\) and import that copy\. Nothing was saved\./);
+  assert.deepEqual(rotated.details.source, { orientation: 3 }); assert.match(rotated.message, /Apply the rotation locally and save an upright copy without the orientation tag, for example as PNG\. Nothing was saved\./);
   assert.equal(h.count('put_queue_recipe'), 0); assert.deepEqual(await h.tree(), {}, 'nothing was written');
   // Orientation 1 is upright: accepted.
-  assert.equal(ok(await call('prepare_recipe', recipes(add(832, 1216, { orientation: 1 })).i2i())).source.kind, 'study');
-  // A study the library does not know: its own code, a study-specific next step, nothing saved.
-  const missing = errorOf(await call('prepare_recipe', recipes({ kind: 'study', studyId: randomUUID(), studyRevision: 1 }).upscale()));
+  assert.equal(ok(await call('prepare_recipe', recipes(add(832, 1216, { orientation: 1 })).i2i())).source.kind, 'reference_preset');
+  // A preset the library does not know: its own code, a preset-specific next step, nothing saved.
+  const missing = errorOf(await call('prepare_recipe', recipes({ kind: 'reference_preset', referenceId: randomUUID(), referenceRevision: 1 }).upscale()));
   assert.equal(missing.code, 'library_not_found'); assert.equal(missing.details.saved, false); assert.equal(missing.details.path, 'source');
-  assert.equal(missing.details.studyRevision, 1); assert.ok(!('historyId' in missing.details)); assert.match(missing.message, /check the identity with material_studies/);
-  // An asset library reply for another study, or a study reply without a usable assetId, is refused.
+  assert.equal(missing.details.referenceRevision, 1); assert.ok(!('historyId' in missing.details)); assert.match(missing.message, /check the identity with asset_library/);
+  // An asset library reply for another preset, or a preset reply without a usable assetId, is refused.
   const known = add(768, 1216);
   for (const tamper of [reply => ({ ...reply, id: randomUUID() }), reply => ({ ...reply, kind: 'history' }), reply => ({ ...reply, assetId: ' ' }), reply => omit(reply, 'assetId'), reply => ({ ...reply, sourceOrientation: 9 })]) {
     h.faults.asset_library = tamper;
@@ -1419,17 +1419,17 @@ test('P13 study sources: the size rules and the EXIF orientation check run after
   }
 });
 
-test('P13 a put, preview or read reply whose study reference differs (kind, id, revision, an added assetId, none) is never adopted', async t => {
+test('P13 a put, preview or read reply whose preset reference differs (kind, id, revision, an added assetId, none) is never adopted', async t => {
   const h = await realHost(t);
   const { call, readRecipe } = await connect(t, h.bridge);
-  const bytes = gradient(768, 1216), study = h.addStudy(bytes, { width: 768, height: 1216 }), r = recipes(study);
+  const bytes = gradient(768, 1216), preset = h.addPreset(bytes, { width: 768, height: 1216 }), r = recipes(preset);
   const refOf = reply => reply.assetRefs[0].ref;
   const withRef = change => reply => ({ ...reply, assetRefs: [{ ...reply.assetRefs[0], ref: change(refOf(reply)) }] });
   const tampers = [
     ['kind history', withRef(value => ({ kind: 'history', id: value.id, revision: value.revision, assetId: 'path:x' }))],
-    ['another study', withRef(value => ({ ...value, id: randomUUID() }))],
+    ['another preset', withRef(value => ({ ...value, id: randomUUID() }))],
     ['another revision', withRef(value => ({ ...value, revision: 2 }))],
-    ['study with assetId', withRef(value => ({ ...value, assetId: 'path:x' }))],
+    ['preset with assetId', withRef(value => ({ ...value, assetId: 'path:x' }))],
     ['no reference', reply => omit(reply, 'assetRefs')],
   ];
   for (const [label, fault] of tampers) {
@@ -1437,87 +1437,61 @@ test('P13 a put, preview or read reply whose study reference differs (kind, id, 
     assert.equal(errorOf(await call('prepare_recipe', r.i2i({ width: 768, height: 1216 }))).code, 'recipe_identity_unconfirmed', `put: ${label}`);
     h.faults.preview_queue_recipe = fault;
     // A malformed reference fails the preview's structural check (invalid_response); a well-formed other one is an identity mismatch.
-    assert.equal(errorOf(await call('prepare_recipe', r.upscale({ preview: true }))).code, label === 'study with assetId' ? 'invalid_response' : 'recipe_identity_unconfirmed', `preview: ${label}`);
+    assert.equal(errorOf(await call('prepare_recipe', r.upscale({ preview: true }))).code, label === 'preset with assetId' ? 'invalid_response' : 'recipe_identity_unconfirmed', `preview: ${label}`);
   }
   const saved = ok(await call('prepare_recipe', r.i2i({ width: 768, height: 1216 })));
   h.faults.read_queue_recipe = withRef(value => ({ ...value, assetId: 'path:x' }));
   assert.equal(errorOf(await readRecipe(ref(saved))).code, 'invalid_response');
-  assert.equal(ok(await readRecipe(ref(saved))).source.kind, 'study');
+  assert.equal(ok(await readRecipe(ref(saved))).source.kind, 'reference_preset');
 });
 
-test('P13 host_outdated: a client without the study branch refuses the study read as an argument error; nothing is saved, history sources keep working', async t => {
-  const h = await realHost(t);
-  // bridge-server validates asset_library against its generated contract; an older one has no study branch.
-  const old = { async call(method, args, signal) {
-    if (method === 'asset_library' && args?.kind === 'study') { observed.push(method); h.calls.push({ method, args: structuredClone(args) }); throw new BridgeError('invalid_argument', "素材请求无效：data must have required property 'assetId', data/kind must be equal to constant, data must match a schema in anyOf"); }
-    return h.bridge.call(method, args, signal);
-  } };
-  const { call, readRecipe } = await connect(t, old);
-  const study = h.addStudy(gradient(768, 1216), { width: 768, height: 1216 }), r = recipes(study);
-  for (const [label, args] of [['i2i', r.i2i({ width: 768, height: 1216 })], ['inpaint preview', r.inpaint(RECT_MASK, { preview: true })], ['upscale', r.upscale()]]) {
-    const before = h.calls.length;
-    const error = errorOf(await call('prepare_recipe', args));
-    assert.equal(error.code, 'host_outdated', `${label}: ${error.message}`); assert.equal(error.message, sources.STUDY_SOURCE_HOST_OUTDATED_MESSAGE);
-    assert.match(error.message, /Fully rebuild and restart the client/); assert.match(error.message, /Nothing was saved/);
-    assert.deepEqual(error.details, { path: 'source', studyId: study.studyId, studyRevision: 1, saved: false, hostCode: 'invalid_argument' }, label);
-    assert.deepEqual(h.methods().slice(before), ['asset_library'], `${label}: one read, no retry in another form, no put`);
-  }
-  assert.deepEqual(await h.tree(), {}, 'nothing was written');
-  const history = h.addHistory('history-on-old-client', gradient(768, 1216), { width: 768, height: 1216 });
-  assert.equal(ok(await call('prepare_recipe', recipes(history).i2i({ width: 768, height: 1216 }))).source.kind, 'history');
-  // Another refusal code of a study read is the host's own answer, not an outdated client.
-  h.faults.asset_library = { before: () => { throw new BridgeError('image_busy', 'busy'); } };
-  const busy = errorOf(await (await connect(t, h.bridge)).call('prepare_recipe', r.upscale()));
-  assert.equal(busy.code, 'image_busy'); assert.match(busy.message, /^The study image at source could not be read now/);
-});
-
-test('P13 revisions switch between study and history sources with every field again', async t => {
+test('P13 revisions switch between preset and history sources with every field again', async t => {
   const h = await realHost(t);
   const { call, readRecipe } = await connect(t, h.bridge);
-  const study = h.addStudy(gradient(768, 1216), { width: 768, height: 1216 }), other = h.addStudy(gradient(832, 1216), { width: 832, height: 1216 }), history = h.addHistory('history-p13', gradient(768, 1152), { width: 768, height: 1152 });
-  const first = ok(await call('prepare_recipe', recipes(study).i2i({ width: 768, height: 1216 })));
+  const preset = h.addPreset(gradient(768, 1216), { width: 768, height: 1216 }), other = h.addPreset(gradient(832, 1216), { width: 832, height: 1216 }), history = h.addHistory('history-p13', gradient(768, 1152), { width: 768, height: 1152 });
+  const first = ok(await call('prepare_recipe', recipes(preset).i2i({ width: 768, height: 1216 })));
   let before = h.calls.length;
   const second = ok(await call('prepare_recipe', recipes(other).i2i({ recipeId: first.recipeId, expectedRevision: 1, width: 832, height: 1216 })));
   assert.deepEqual(h.methods().slice(before), ['read_queue_recipe', 'asset_library', 'put_queue_recipe']);
-  assert.deepEqual([second.recipeRevision, second.source.kind, second.source.studyId], [2, 'study', other.studyId]);
+  assert.deepEqual([second.recipeRevision, second.source.kind, second.source.referenceId], [2, 'reference_preset', other.referenceId]);
   const third = ok(await call('prepare_recipe', recipes(history).i2i({ recipeId: first.recipeId, expectedRevision: 2, width: 768, height: 1152 })));
   assert.deepEqual([third.recipeRevision, third.source.kind, third.source.historyId], [3, 'history', 'history-p13']);
-  const fourth = ok(await call('prepare_recipe', recipes(study).i2i({ recipeId: first.recipeId, expectedRevision: 3, width: 768, height: 1216 })));
-  assert.deepEqual([fourth.recipeRevision, fourth.source.kind, fourth.source.studyId], [4, 'study', study.studyId]);
+  const fourth = ok(await call('prepare_recipe', recipes(preset).i2i({ recipeId: first.recipeId, expectedRevision: 3, width: 768, height: 1216 })));
+  assert.deepEqual([fourth.recipeRevision, fourth.source.kind, fourth.source.referenceId], [4, 'reference_preset', preset.referenceId]);
   before = h.calls.length;
-  assert.equal(errorOf(await call('prepare_recipe', omit(recipes(study).i2i({ recipeId: first.recipeId, expectedRevision: 4, width: 768, height: 1216 }), 'source'))).code, 'invalid_arguments');
+  assert.equal(errorOf(await call('prepare_recipe', omit(recipes(preset).i2i({ recipeId: first.recipeId, expectedRevision: 4, width: 768, height: 1216 }), 'source'))).code, 'invalid_arguments');
   assert.equal(h.calls.length, before, 'a revision without source never reaches the host');
 });
 
-test('P13 enqueue freezes the study source bytes; a deleted or replaced study source stops the stored readback and enqueue before any receipt', async t => {
+test('P13 enqueue freezes the preset source bytes; a deleted or replaced preset source stops the stored readback and enqueue before any receipt', async t => {
   const h = await realHost(t);
   const { call, readRecipe } = await connect(t, h.bridge);
-  const bytes = gradient(768, 1216), study = h.addStudy(bytes, { width: 768, height: 1216 }), r = recipes(study);
+  const bytes = gradient(768, 1216), preset = h.addPreset(bytes, { width: 768, height: 1216 }), r = recipes(preset);
   const a = ok(await call('prepare_recipe', r.i2i({ width: 768, height: 1216 }))), b = ok(await call('prepare_recipe', r.i2i({ width: 768, height: 1216, strength: 0.3 })));
-  const receipt = ok(await call('enqueue_recipes', { requestKey: 'study-enqueue', items: [{ ...ref(a), seeds: [1, 2] }] }));
-  assert.equal(receipt.status, 'enqueued'); assert.equal(h.jobs.at(-1).args.snapshot.sourceImage.data, bytes.toString('base64'), 'the batch carries the study bytes');
-  // The 32 MiB frozen-input estimate counts a study reference by its byteLength, like a history reference. The size is
-  // injected here; that the host reports a study reference's byteLength in assetBytes is asserted in
-  // client/electron/queue-recipe-reference.test.ts (study group).
+  const receipt = ok(await call('enqueue_recipes', { requestKey: 'preset-enqueue', items: [{ ...ref(a), seeds: [1, 2] }] }));
+  assert.equal(receipt.status, 'enqueued'); assert.equal(h.jobs.at(-1).args.snapshot.sourceImage.data, bytes.toString('base64'), 'the batch carries the preset bytes');
+  // The 32 MiB frozen-input estimate counts a preset reference by its byteLength, like a history reference. The size is
+  // injected here; that the host reports a preset reference's byteLength in assetBytes is asserted in
+  // client/electron/queue-recipe-reference.test.ts (preset group).
   h.transforms.read_queue_recipe = reply => ({ ...reply, assetBytes: { source: 17 * MiB } });
-  const over = errorOf(await call('enqueue_recipes', { requestKey: 'study-too-big', items: [{ ...ref(a), seeds: [1] }, { ...ref(b), seeds: [2] }] }));
+  const over = errorOf(await call('enqueue_recipes', { requestKey: 'preset-too-big', items: [{ ...ref(a), seeds: [1] }, { ...ref(b), seeds: [2] }] }));
   assert.equal(over.code, 'invalid_arguments'); assert.equal(over.details.estimatedBytes, 2 * Math.ceil(17 * MiB / 3) * 4);
   delete h.transforms.read_queue_recipe;
-  const key = `${study.studyId}:1`, entry = h.studies.get(key);
-  h.studies.delete(key);
+  const key = `${preset.referenceId}:1`, entry = h.presets.get(key);
+  h.presets.delete(key);
   const gone = errorOf(await readRecipe(ref(a)));
-  assert.equal(gone.code, 'recipe_source_unavailable'); assert.deepEqual(gone.details.ref, { kind: 'study', id: study.studyId, revision: 1 });
-  assert.match(gone.message, new RegExp(`source \\(study ${study.studyId} revision 1\\)`));
-  const refused = errorOf(await call('enqueue_recipes', { requestKey: 'study-gone', items: [{ ...ref(a), seeds: [1] }] }));
+  assert.equal(gone.code, 'recipe_source_unavailable'); assert.deepEqual(gone.details.ref, { kind: 'reference_preset', id: preset.referenceId, revision: 1 });
+  assert.match(gone.message, new RegExp(`source \\(reference_preset ${preset.referenceId} revision 1\\)`));
+  const refused = errorOf(await call('enqueue_recipes', { requestKey: 'preset-gone', items: [{ ...ref(a), seeds: [1] }] }));
   assert.equal(refused.code, 'recipe_source_unavailable'); assert.equal(refused.details.enqueueSent, false);
-  assert.deepEqual(refused.details.hostDetails, { recipeId: a.recipeId, recipeRevision: 1, ref: { kind: 'study', id: study.studyId, revision: 1 }, sha256: sha256(bytes), byteLength: bytes.length, readerCode: 'library_not_found' });
-  assert.equal(ok(await call('lookup_enqueue', { requestKey: 'study-gone' })).status, 'not_found', 'the key stays unused');
-  h.studies.set(key, { ...entry, bytes: gradient(768, 1216).reverse() });
-  assert.equal(errorOf(await call('enqueue_recipes', { requestKey: 'study-gone', items: [{ ...ref(a), seeds: [1] }] })).code, 'recipe_source_changed');
+  assert.deepEqual(refused.details.hostDetails, { recipeId: a.recipeId, recipeRevision: 1, ref: { kind: 'reference_preset', id: preset.referenceId, revision: 1 }, sha256: sha256(bytes), byteLength: bytes.length, readerCode: 'library_not_found' });
+  assert.equal(ok(await call('lookup_enqueue', { requestKey: 'preset-gone' })).status, 'not_found', 'the key stays unused');
+  h.presets.set(key, { ...entry, bytes: gradient(768, 1216).reverse() });
+  assert.equal(errorOf(await call('enqueue_recipes', { requestKey: 'preset-gone', items: [{ ...ref(a), seeds: [1] }] })).code, 'recipe_source_changed');
   const revise = errorOf(await call('prepare_recipe', r.i2i({ recipeId: a.recipeId, expectedRevision: 1, width: 768, height: 1216 })));
   assert.equal(revise.code, 'recipe_source_changed'); assert.match(revise.message, /prepare a new recipe \(without recipeId\)/);
-  h.studies.set(key, entry);
-  assert.equal(ok(await call('enqueue_recipes', { requestKey: 'study-gone', items: [{ ...ref(a), seeds: [1] }] })).status, 'enqueued', 'the same key works once the original is back');
+  h.presets.set(key, entry);
+  assert.equal(ok(await call('enqueue_recipes', { requestKey: 'preset-gone', items: [{ ...ref(a), seeds: [1] }] })).status, 'enqueued', 'the same key works once the original is back');
 });
 
 // ------------------------------------------------------------------------------------------------ V5 Full Effort, Enhance Max✨
@@ -1639,7 +1613,7 @@ test('references: a V5 t2i recipe takes character, style and outfit images by li
   const h = await realHost(t);
   const { call } = await connect(t, h.bridge), { call: agent } = await connect(t, h.bridge, { compact: true });
   const sheetBytes = gradient(1000, 1500), sheet = h.addHistory('history-sheet', sheetBytes, { width: 1000, height: 1500 });
-  const outfitBytes = gradient(512, 512), outfit = h.addStudy(outfitBytes, { width: 512, height: 512 });
+  const outfitBytes = gradient(512, 512), outfit = h.addPreset(outfitBytes, { width: 512, height: 512 });
   const references = [{ image: sheet, type: 'character' }, { image: outfit, type: 'outfit', strength: 1.5 }, { image: sheet, type: 'character_style', sameOutfit: false, strength: 9, fidelity: 0.5 }];
   const args = { mode: 't2i', ...V5_GEN, width: 832, height: 1216, references };
   const reads = h.count('asset_library');
@@ -1651,7 +1625,7 @@ test('references: a V5 t2i recipe takes character, style and outfit images by li
   assert.equal(put.assetData, 'omit');
   assert.deepEqual(put.preparation.authored.preciseReferences, [{ type: 'character', strength: 1, fidelity: 1 }, { type: 'costume', strength: 1.5, fidelity: 1 }, { type: 'character&style_anyoutfit', strength: 5, fidelity: 1 }]);
   assert.deepEqual(put.preparation.assets.map(asset => [asset.role, asset.ref.kind, asset.sha256, 'data' in asset]),
-    [['preciseReferences:0', 'history', sha256(sheetBytes), false], ['preciseReferences:1', 'study', sha256(outfitBytes), false], ['preciseReferences:2', 'history', sha256(sheetBytes), false]]);
+    [['preciseReferences:0', 'history', sha256(sheetBytes), false], ['preciseReferences:1', 'reference_preset', sha256(outfitBytes), false], ['preciseReferences:2', 'history', sha256(sheetBytes), false]]);
   // Corrections and the cost.
   const clamp = full.warnings.find(warning => warning.code === 'value_clamped');
   assert.deepEqual([clamp.field, clamp.from, clamp.to], ['references[2].strength', 9, 5]);
@@ -2011,5 +1985,5 @@ test('every host method observed across this file is declared by the recipe and 
   const declared = new Set(['prepare_recipe', 'enqueue_recipes', 'list_queue', 'read_queue', 'get_queue_result'].flatMap(name => registry.get(name).hostMethods));
   assert.deepEqual([...new Set(observed)].filter(method => !declared.has(method)), []);
   for (const method of ['asset_library', 'put_queue_recipe', 'read_queue_recipe', 'preview_queue_recipe', 'lookup_queue_request', 'enqueue_queue_recipes']) assert.ok(observed.includes(method), method);
-  assert.deepEqual(registry.get('prepare_recipe').hostMethods, ['read_queue_recipe', 'asset_library', 'put_queue_recipe', 'preview_queue_recipe', 'capture_canvas_recipe']);
+  assert.deepEqual(registry.get('prepare_recipe').hostMethods, ['read_queue_recipe', 'asset_library', 'stage_recipe_input', 'put_queue_recipe', 'preview_queue_recipe', 'capture_canvas_recipe']);
 });

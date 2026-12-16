@@ -94,7 +94,7 @@ export function createAssetImageExporter(options: { repository: LibraryRepositor
     if (!current || current.revision !== identity.revision) return rejectImage('changed');
     let assets = repo.itemAssets(identity.kind,identity.id);
     const originals = assets.filter(asset => ['original','favorite-image'].includes(asset.role));
-    if (['history','study','artist_favorite'].includes(identity.kind) && originals.length) assets = originals;
+    if (['history','reference_preset','artist_favorite'].includes(identity.kind) && originals.length) assets = originals;
     return { key: JSON.stringify([current,assets]), assets };
   }
   function unchanged(plan: Plan) { if (resolve(plan.identity).key !== plan.key) rejectImage('changed'); }

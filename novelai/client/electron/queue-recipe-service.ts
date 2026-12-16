@@ -1,3 +1,9 @@
+import type { InputImageFact, InputOrigin } from '../src/types';
+import type { LibraryRepository } from './library/repository';
+import { activeLibrary } from './library-runtime';
+import { inputMime } from './input-image';
+import { claimInput, collectInputBlobs, historyInputSlot, inputRoot, readInput, writeInput, type HistoryInputTarget } from './input-media-store';
+import { captureReviewInputSnapshot, createInputCaptureStore, parseInputOriginHints, type InputCaptureStore, type InputOriginHints } from './input-snapshot';
 import { lockOwnerIdentity, lockStillHeld, memoStartTimes } from './lock-owner';
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
@@ -28,25 +34,23 @@ export const QUEUE_METHODS = ['put_queue_recipe', 'read_queue_recipe', 'preview_
 /** Referenced sources are bounded by the history reader (20 MiB); asset provenance is a small JSON note outside reviewInput. */
 export const RECIPE_ASSET_LIMITS = { referenceBytes: 20 * 1024 * 1024, provenanceBytes: 32 * 1024 } as const;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-/** Inline assets carry bytes (inline sources, masks). A library
- * reference (history, or since issue #2 a study = imported image) stores only identity
- * and content binding; the host rereads it. */
+/** Library references retain identity and digest. Staged files and captured history inputs store only a CAS binding. */
 export interface QueueInlineAsset { role: string; mimeType: string; data: string; provenance?: Record<string, unknown> }
 export interface QueueHistoryReference { kind: 'history'; id: string; revision: number; assetId: string }
-/** A study has exactly one registered original, so its reference carries no assetId. */
-export interface QueueStudyReference { kind: 'study'; id: string; revision: number }
-export type QueueLibraryReference = QueueHistoryReference | QueueStudyReference;
-/** role: "source", or "preciseReferences:N" for the image of the recipe's N-th precise reference. */
+export interface QueuePresetReference { kind: 'reference_preset'; id: string; revision: number }
+export type QueueLibraryReference = QueueHistoryReference | QueuePresetReference;
 export interface QueueReferenceAsset { role: string; mimeType: string; ref: QueueLibraryReference; sha256: string; byteLength: number }
-export type QueueAsset = QueueInlineAsset | QueueReferenceAsset;
-export interface QueuePreparation { mode: PromptReviewPreparation['mode']; authored: Record<string, any>; assets: QueueAsset[] }
-/** The host library reader (asset-library-image createHistoryImageReader); it reads history and study originals. */
+type BoundImage = { role: string } & Pick<InputImageFact, 'mimeType' | 'sha256' | 'byteLength'>;
+export type QueueBlobAsset = BoundImage & { storage: 'blob'; origin?: InputOrigin };
+type TransientImage = BoundImage & ({ ticket: string; origin?: InputOrigin } | { historyInput: HistoryInputTarget });
+export type IncomingAsset = QueueInlineAsset | QueueReferenceAsset | TransientImage;
+export type QueueAsset = QueueInlineAsset | QueueReferenceAsset | QueueBlobAsset;
+export interface QueuePreparation { mode: PromptReviewPreparation['mode']; authored: Record<string, any>; assets: QueueAsset[]; inputOrigins?: InputOriginHints }
+const isBlob = (asset: QueueAsset): asset is QueueBlobAsset => 'storage' in asset && asset.storage === 'blob';
+/** The host library reader (asset-library-image createHistoryImageReader); it reads history and reference preset originals. */
 export type ReadHistoryOriginal = (args: QueueLibraryReference & { variant: 'original' }) => Promise<{ data?: unknown }>;
 export const isReferenceAsset = (asset: QueueAsset): asset is QueueReferenceAsset => Object.hasOwn(asset, 'ref');
 const libraryIdentifier = (value: unknown) => typeof value === 'string' && value.trim() !== '' && value.length <= 512;
-const sniffImageType = (bytes: Buffer) => bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'image/png'
-  : bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'image/jpeg'
-  : bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' ? 'image/webp' : undefined;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -58,9 +62,7 @@ const RECEIPT_SLOT_BYTES = RECIPE_STORE_LIMITS.receiptSlot;
 /** The slot of a receipt for `items` queue items: 16 KiB for up to 20 items, one more 16 KiB per further 20. */
 export const receiptSlotBytes = (items: number) => RECEIPT_SLOT_BYTES * Math.max(1, Math.ceil(items / 20));
 /**
- * Automatic reclamation of canvas captures (prepare_recipe {canvas}, 2026-11-02). The recipe store otherwise only
- * grows (RECIPE_STORE_LIMITS), and a canvas capture of an image mode stores its source inline. Only a record with a
- * canvas origin is ever removed; plain recipes and every receipt stay. A capture is removed
+ * Automatic reclamation of canvas captures and unsubmitted blob recipes. Receipts always stay. A capture is removed
  * once it is older than graceMs AND every receipt naming it is settled that long: its batch ended (succeeded,
  * partial, cancelled or blocked) graceMs ago, or its enqueue was rejected graceMs ago. A receipt still preparing or unknown, an
  * unfinished batch, a receipt whose batch cannot be found, an unreadable receipt or an unreadable frozen queue keeps
@@ -111,20 +113,23 @@ const requestReferenceUpperBound = (model: unknown) => {
   const pixels = capability?.preprocess === 'pad' ? 1472 * 1472 : 1024 * 1024;
   return Math.ceil((pixels * 4 * 1.002 + 8192) / 3) * 4 + 256;
 };
-const referenceIdentity = (asset: QueueAsset, model: unknown) => `${naiPreciseReferenceCapability(typeof model === 'string' ? model : '')?.preprocess ?? 'none'}:${isReferenceAsset(asset) ? asset.sha256 : createHash('sha256').update(asset.data).digest('hex')}`;
+const referenceIdentity = (asset: QueueAsset, model: unknown) => `${naiPreciseReferenceCapability(typeof model === 'string' ? model : '')?.preprocess ?? 'none'}:${'sha256' in asset ? asset.sha256 : createHash('sha256').update(asset.data).digest('hex')}`;
 /** Upper bound of one frozen snapshot from a stored preparation, before anything is built: the snapshot
  * carries a subset of the normalized authored fields plus the source/mask base64; 1 KiB covers its small extras.
+ * Include space for both image facts per slot and any captured origin metadata.
  * A precise reference is frozen as its request image, not its original. `shared` (a batch of several recipes, which
  * stores each request image once) holds the references already counted: a repeat costs only its hash. */
 const frozenSnapshotUpperBound = (preparation: QueuePreparation, shared?: Set<string>) => Buffer.byteLength(JSON.stringify(preparation.authored)) + 1024
+  + (preparation.inputOrigins ? Buffer.byteLength(JSON.stringify(preparation.inputOrigins)) : 0)
   + preparation.assets.reduce((sum, asset) => {
+    sum += 640 + (isReferenceAsset(asset) ? 4096 : isBlob(asset) && asset.origin ? Buffer.byteLength(JSON.stringify(asset.origin)) : 0);
     if (isPreciseReferenceRole(asset.role)) {
       const model = preparation.authored?.params?.model, identity = shared ? referenceIdentity(asset, model) : '';
       if (shared?.has(identity)) return sum + 256;
       shared?.add(identity);
       return sum + requestReferenceUpperBound(model);
     }
-    return sum + (Object.hasOwn(asset, 'ref') ? Math.ceil((asset as QueueReferenceAsset).byteLength / 3) * 4 : Buffer.byteLength((asset as QueueInlineAsset).data));
+    return sum + ('byteLength' in asset ? Math.ceil(asset.byteLength / 3) * 4 : Buffer.byteLength(asset.data));
   }, 0);
 const withoutReferenceTable = (snapshot: GenerationSnapshot): GenerationSnapshot => { if (!snapshot.referenceImages) return snapshot; const { referenceImages: _table, ...own } = snapshot; return own; };
 /**
@@ -208,8 +213,8 @@ function authoredPreciseReferences(raw: unknown) {
 /** Uses the editor's allowlist/normalizer with explicit defaults, never its store.
  * authoredAssembly (canvas captures): every prompt recipe (params, inpaintRecipe) keeps its promptAssemblyVersion
  * exactly as authored, so a canvas still on the historical assembly (no marker) is frozen as read_prompt_review shows it. */
-export function normalizeQueuePreparation(raw: unknown, options: { newRecipe?: boolean; inheritedPromptAssemblyVersion?: 1; authoredAssembly?: boolean } = {}): QueuePreparation {
-  preflight(raw); const input = record(raw, 'preparation'); keys(input, ['mode', 'authored', 'assets']);
+export function normalizeQueuePreparation(raw: unknown, options: { newRecipe?: boolean; inheritedPromptAssemblyVersion?: 1; authoredAssembly?: boolean; claim?: (input: TransientImage) => QueueBlobAsset } = {}): QueuePreparation {
+  preflight(raw); const input = record(raw, 'preparation'); keys(input, ['mode', 'authored', 'assets', ...(options.authoredAssembly ? ['inputOrigins'] : [])]);
   if (!GENERATION_MODES.includes(input.mode)) fail('invalid_argument', 'Independent queues support t2i, i2i, inpaint, enhance, upscale and director.');
   // Only inpaint consumes a mask; any other mode carrying one is a malformed preparation, not unused context.
   if (input.mode !== 'inpaint' && Array.isArray(input.assets) && input.assets.some((asset: any) => asset?.role === 'mask')) fail('invalid_argument', 'Only inpaint recipes take a mask asset.');
@@ -244,15 +249,36 @@ export function normalizeQueuePreparation(raw: unknown, options: { newRecipe?: b
     state.inpaintRecipe = { ...state.inpaintRecipe }; delete state.inpaintRecipe.promptAssemblyVersion;
   }
   if (!Array.isArray(input.assets) || input.assets.length > 2 + MAX_NAI_PRECISE_REFERENCES) fail('invalid_argument', 'Provide assets:[] or source/mask image bytes and one image per precise reference.');
+  const assets: QueueAsset[] = [];
   for (const asset of input.assets) {
+    if (asset && typeof asset === 'object' && ('ticket' in asset || 'historyInput' in asset)) {
+      const ticket = 'ticket' in asset;
+      keys(asset, ['role', 'mimeType', 'sha256', 'byteLength', ...(ticket ? ['ticket', 'origin'] : ['historyInput'])]);
+      if ((!['source','mask'].includes(asset.role) && !isPreciseReferenceRole(asset.role)) || !IMAGE_TYPES.includes(asset.mimeType)
+        || typeof asset.sha256 !== 'string' || !HASH.test(asset.sha256) || !Number.isSafeInteger(asset.byteLength) || asset.byteLength < 1 || asset.byteLength > RECIPE_ASSET_LIMITS.referenceBytes)
+        fail('invalid_argument', 'Invalid bound recipe image.');
+      if (ticket) {
+        if (!libraryIdentifier(asset.ticket)) fail('invalid_argument', 'Invalid input ticket.');
+        if (asset.origin !== undefined) {
+          keys(asset.origin, ['kind', 'name']);
+          if (asset.origin.kind !== 'file' || (asset.origin.name !== undefined && (typeof asset.origin.name !== 'string' || asset.origin.name.length > 1024))) fail('invalid_argument', 'A staged image has a file origin.');
+        }
+      } else {
+        const slot = record(asset.historyInput, 'history input'); keys(slot, ['id','revision','slot','index']);
+        if (!libraryIdentifier(slot.id) || (asset.role === 'mask' && slot.slot !== 'mask')) fail('invalid_argument', 'Invalid history input identity or role.');
+      }
+      if (!options.claim) fail('invalid_argument', 'This host has no input image store.');
+      assets.push(options.claim!(asset));
+      continue;
+    }
+    assets.push(structuredClone(asset));
     if (asset && typeof asset === 'object' && Object.hasOwn(asset, 'ref')) {
-      const refusal = 'A referenced image needs role "source" or "preciseReferences:N", a PNG/JPEG/WebP mimeType, ref {kind:"history", id, revision, assetId} or {kind:"study", id, revision}, sha256 and byteLength (at most 20 MiB).';
+      const refusal = 'A referenced image needs role "source" or "preciseReferences:N", a PNG/JPEG/WebP mimeType, ref {kind:"history", id, revision, assetId} or {kind:"reference_preset", id, revision}, sha256 and byteLength (at most 20 MiB).';
       keys(asset, ['role', 'mimeType', 'ref', 'sha256', 'byteLength']); const ref = record(asset.ref, 'source reference');
-      // Exact key sets: a study (issue #2) is a study UUID and revision, no assetId (it has one registered original).
-      const study = ref.kind === 'study';
-      if (!study) keys(ref, ['kind', 'id', 'revision', 'assetId']);
+      const preset = ref.kind === 'reference_preset';
+      if (!preset) keys(ref, ['kind', 'id', 'revision', 'assetId']);
       else if (Object.keys(ref).some(key => !['kind', 'id', 'revision'].includes(key))) fail('invalid_argument', refusal);
-      const validRef = study ? typeof ref.id === 'string' && UUID.test(ref.id) && Number.isSafeInteger(ref.revision) && ref.revision >= 1
+      const validRef = preset ? libraryIdentifier(ref.id) && Number.isSafeInteger(ref.revision) && ref.revision >= 1
         : ref.kind === 'history' && libraryIdentifier(ref.id) && Number.isSafeInteger(ref.revision) && ref.revision >= 0 && libraryIdentifier(ref.assetId);
       if ((asset.role !== 'source' && !isPreciseReferenceRole(asset.role)) || !IMAGE_TYPES.includes(asset.mimeType) || !validRef
         || typeof asset.sha256 !== 'string' || !HASH.test(asset.sha256) || !Number.isSafeInteger(asset.byteLength) || asset.byteLength < 1 || asset.byteLength > RECIPE_ASSET_LIMITS.referenceBytes)
@@ -270,7 +296,8 @@ export function normalizeQueuePreparation(raw: unknown, options: { newRecipe?: b
     fail('invalid_argument', `Every precise reference needs exactly one image asset: ${preciseReferences.length} reference(s) take the roles preciseReferences:0 … preciseReferences:${Math.max(0, preciseReferences.length - 1)}, and no other preciseReferences asset.`);
   const normalizedAuthored = authoredPromptReview(state), characters = Array.isArray(state.charCaptions) ? state.charCaptions : [];
   normalizedAuthored.charCaptions = (normalizedAuthored.charCaptions ?? []).map((character: any, index: number) => typeof characters[index]?.id === 'string' && characters[index].id ? { id: characters[index].id, ...character } : character);
-  return { mode: input.mode, authored: normalizedAuthored, assets: structuredClone(input.assets) };
+  const inputOrigins = options.authoredAssembly ? parseInputOriginHints(input.inputOrigins) : undefined;
+  return { mode: input.mode, authored: normalizedAuthored, assets, ...(inputOrigins ? { inputOrigins } : {}) };
 }
 
 /** Where a canvas capture came from (prepare_recipe {canvas}, electron/canvas-recipe-capture.ts): the workspace, its
@@ -288,8 +315,8 @@ export function parseCanvasOrigin(raw: unknown): CanvasOrigin {
 }
 /** A stored recipe revision: exactly these fields (canvasOrigin only on a canvas capture); a record with any other
  * field was not written by this version and is refused. */
-interface RecipeRecord { schemaVersion: 1; recipeId: string; recipeRevision: number; preparation: QueuePreparation; inputHash: string; canvasOrigin?: CanvasOrigin; recordHash?: string }
-const RECIPE_RECORD_FIELDS = new Set(['schemaVersion', 'recipeId', 'recipeRevision', 'canvasOrigin', 'preparation', 'inputHash', 'recordHash']);
+interface RecipeRecord { schemaVersion: 1; recipeId: string; recipeRevision: number; preparation: QueuePreparation; inputHash: string; canvasOrigin?: CanvasOrigin; preparedAt?: string; recordHash?: string }
+const RECIPE_RECORD_FIELDS = new Set(['schemaVersion', 'recipeId', 'recipeRevision', 'canvasOrigin', 'preparedAt', 'preparation', 'inputHash', 'recordHash']);
 interface QueueItem { recipeId: string; recipeRevision: number; inputHash: string; seed?: number }
 interface ReceiptError { code: string; message: string }
 /** `output` (2026-10-14, issue #1): only on receipts of enqueues that asked for a history group or file prefix — the
@@ -297,6 +324,7 @@ interface ReceiptError { code: string; message: string }
 interface Receipt { schemaVersion: 2; requestKey: string; requestHash: string; recipePlanHash: string; items: QueueItem[]; args: Record<string, any> | null; status: 'preparing' | 'accepted' | 'rejected' | 'unknown'; revision: number; batchId: string | null; result: Record<string, any> | null; error: ReceiptError | null; previousRecordHash: string | null; updatedAt: string; output?: QueueOutput; _padding?: string; recordHash?: string }
 interface QueueBackend {
   ready: Promise<unknown>;
+  inputRoots?(): Iterable<string>;
   enqueue(args: unknown): Promise<BatchJob>;
   lookup(args: unknown): BatchJob | null;
   list(args: unknown): { batches: BatchJob[] };
@@ -317,7 +345,7 @@ interface QueueBackend {
 }
 
 /** Host-owned immutable recipe revisions and request receipts; no window or canvas dependency. */
-export function createQueueRecipeService(options: { runtimeDir: string; batch: QueueBackend; generation?: { result(args: unknown): Promise<any> }; randomSeed?: () => number; historyById?: (id: string) => HistoryItem | null;
+export function createQueueRecipeService(options: { runtimeDir: string; batch: QueueBackend; repository?: LibraryRepository; inputs?: InputCaptureStore; generation?: { result(args: unknown): Promise<any>; inputRoots?(): Iterable<string> }; randomSeed?: () => number; historyById?: (id: string) => HistoryItem | null;
   /** Reuse (by name as stored: whitespace collapsed, case-insensitive, NFC) or create a history group; enqueue output.historyGroup needs it (main.ts: resolveQueueHistoryGroup
    * over ensureHistoryGroup). A QueueHistoryGroupConflict is reported as history_group_conflict. */
   resolveHistoryGroup?: (name: string) => { id: string; name: string };
@@ -337,6 +365,8 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
   log?: (message: string) => void;
   /** get_queue_result variant thumbnail: makes the ≤384 px preview of a saved result (default: sharp, WebP). */
   thumbnail?: QueueResultThumbnail }) {
+  const repository = options.repository ?? activeLibrary();
+  const inputs = options.inputs ?? createInputCaptureStore({ write: (fact, bytes) => writeInput(fact, bytes, inputRoot(repository)) });
   const directory = path.resolve(options.runtimeDir, 'queue-recipes'), recordLimit = options.recordLimit ?? RECIPE_STORE_LIMITS.records;
   /** Records/bytes of the recipe store from the latest scan (or write) in this process. */
   let recipeUsage: { records: number; total: number } | null = null;
@@ -588,9 +618,10 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
   /** Reference identity, raw byte counts and provenance live beside reviewInput, never in it: inputHash stays the same for a referenced or an embedded copy of one image. */
   const assetDetails = (preparation: QueuePreparation) => {
     const refs = preparation.assets.filter(isReferenceAsset).map(asset => ({ role: asset.role, mimeType: asset.mimeType, ref: { ...asset.ref }, sha256: asset.sha256, byteLength: asset.byteLength }));
-    const provenance = Object.fromEntries(preparation.assets.filter((asset): asset is QueueInlineAsset => !isReferenceAsset(asset) && asset.provenance !== undefined).map(asset => [asset.role, structuredClone(asset.provenance)]));
-    const bytes = Object.fromEntries(preparation.assets.map(asset => [asset.role, isReferenceAsset(asset) ? asset.byteLength : Buffer.byteLength(asset.data.replace(/^data:image\/(?:png|jpeg|webp|gif);base64,/, ''), 'base64')]));
-    return { ...(refs.length ? { assetRefs: refs } : {}), ...(preparation.assets.length ? { assetBytes: bytes } : {}), ...(Object.keys(provenance).length ? { assetProvenance: provenance } : {}) };
+    const provenance = Object.fromEntries(preparation.assets.filter((asset): asset is QueueInlineAsset => 'data' in asset && asset.provenance !== undefined).map(asset => [asset.role, structuredClone(asset.provenance)]));
+    const bytes = Object.fromEntries(preparation.assets.map(asset => [asset.role, 'byteLength' in asset ? asset.byteLength : Buffer.byteLength(asset.data.replace(/^data:image\/(?:png|jpeg|webp|gif);base64,/, ''), 'base64')]));
+    const blobs = preparation.assets.filter(isBlob).map(({ storage: _storage, ...blob }) => blob);
+    return { ...(refs.length ? { assetRefs: refs } : {}), ...(blobs.length ? { assetBlobs: blobs } : {}), ...(preparation.assets.length ? { assetBytes: bytes } : {}), ...(Object.keys(provenance).length ? { assetProvenance: provenance } : {}) };
   };
   /** assetDetails plus the byte size of each precise reference's request image (request-reference:N), which is what
    * a frozen batch stores for it; like the other sizes it stays outside reviewInput and inputHash. */
@@ -609,17 +640,17 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
   const withoutAssetData = <T extends { snapshot: { reviewInput: PromptReviewInput } }>(result: T) => ({ ...result, snapshot: { ...result.snapshot, reviewInput: { ...result.snapshot.reviewInput, assets: result.snapshot.reviewInput.assets.map(({ data: _data, ...asset }) => asset) } } });
   type SourceOwner = { recipeId: string; recipeRevision: number } | null;
   const sourceFailure = (code: 'recipe_source_unavailable' | 'recipe_source_changed' | 'recipe_source_busy', asset: QueueReferenceAsset, owner: SourceOwner, detail: string, readerCode?: string): never => {
-    const ref = asset.ref, identity = ref.kind === 'study' ? `study ${ref.id} revision ${ref.revision}` : `history ${ref.id} revision ${ref.revision}, asset ${ref.assetId}`;
+    const ref = asset.ref, identity = ref.kind === 'reference_preset' ? `reference_preset ${ref.id} revision ${ref.revision}` : `history ${ref.id} revision ${ref.revision}, asset ${ref.assetId}`;
     const what = isPreciseReferenceRole(asset.role) ? `precise reference #${Number(asset.role.slice('preciseReferences:'.length)) + 1}` : 'source';
     const label = `${owner ? `Recipe ${owner.recipeId} revision ${owner.recipeRevision}` : 'The recipe'} ${what} (${identity})`;
     throw new WorkspaceError(code, `${label} ${detail}`, { ...(owner ? { recipeId: owner.recipeId, recipeRevision: owner.recipeRevision } : {}), ref: { ...asset.ref }, sha256: asset.sha256, byteLength: asset.byteLength, ...(readerCode ? { readerCode } : {}) });
   };
-  /** Rereads one history or study original through the host reader and binds it to the recorded sha256/byteLength. */
+  /** Rereads one history or reference preset original through the host reader and binds it to the recorded sha256/byteLength. */
   const readReference = async (asset: QueueReferenceAsset, owner: SourceOwner) => {
-    const ref = asset.ref, reader = ref.kind === 'study' ? 'study' : 'history';
+    const ref = asset.ref, reader = ref.kind;
     if (!options.readHistoryOriginal) return sourceFailure('recipe_source_unavailable', asset, owner, 'cannot be read: this host has no history library reader. Nothing was saved or queued.');
     let image: { data?: unknown };
-    try { image = await options.readHistoryOriginal(ref.kind === 'study' ? { kind: 'study', id: ref.id, revision: ref.revision, variant: 'original' } : { kind: 'history', id: ref.id, revision: ref.revision, assetId: ref.assetId, variant: 'original' }); }
+    try { image = await options.readHistoryOriginal({ ...ref, variant: 'original' }); }
     catch (error: any) {
       const readerCode = typeof error?.code === 'string' ? error.code : 'read_failed';
       if (readerCode === 'image_busy') return sourceFailure('recipe_source_busy', asset, owner, `is busy in the ${reader} reader. Nothing was saved or queued; retry the same call later.`, readerCode);
@@ -629,24 +660,67 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
     if (typeof image?.data !== 'string') return sourceFailure('recipe_source_unavailable', asset, owner, `was not returned by the ${reader} reader. Nothing was saved or queued.`, 'invalid_reader_response');
     const bytes = Buffer.from(image.data, 'base64');
     if (bytes.length !== asset.byteLength || createHash('sha256').update(bytes).digest('hex') !== asset.sha256) return sourceFailure('recipe_source_changed', asset, owner, 'differs from the sha256/byteLength recorded for it. Nothing was saved or queued; prepare a new recipe from the current image.');
-    if (sniffImageType(bytes) !== asset.mimeType) fail('invalid_argument', 'The referenced image mimeType does not match the registered original.');
+    if (inputMime(bytes) !== asset.mimeType) fail('invalid_argument', 'The referenced image mimeType does not match the registered original.');
     return bytes;
   };
-  /** Builder input with bytes: inline assets as stored, references reread and verified. */
-  const materialize = async (preparation: QueuePreparation, owner: SourceOwner): Promise<PromptReviewPreparation> => {
+  /** Resolve a ticket or a history slot, not a digest supplied as read authority. Preview holds only these buffers. */
+  function incoming(raw: unknown, normalization: Parameters<typeof normalizeQueuePreparation>[1]) {
+    const buffers = new Map<string, Buffer>();
+    const preparation = normalizeQueuePreparation(raw, { ...normalization, claim(asset) {
+      const { role, mimeType, sha256, byteLength } = asset;
+      let origin: InputOrigin;
+      if ('ticket' in asset) {
+        const staged = claimInput(asset);
+        buffers.set(role, staged.bytes);
+        origin = asset.origin ?? { kind: 'file', ...(staged.originalName ? { name: staged.originalName } : {}) };
+      } else {
+        if (!repository) return fail('recipe_source_unavailable', 'The history library is not open.');
+        const slot = historyInputSlot(repository, asset.historyInput);
+        if (sha256 !== slot.sha256 || byteLength !== slot.byteLength || mimeType !== slot.mimeType) return fail('recipe_source_changed', 'The history input does not match its digest, length or format.');
+        origin = slot.origin;
+        buffers.set(role, readInput(slot, inputRoot(repository)));
+      }
+      return { storage: 'blob', role, mimeType, sha256, byteLength, origin };
+    } });
+    return { preparation, buffers };
+  }
+  const materialize = async (preparation: QueuePreparation, owner: SourceOwner, buffers?: Map<string, Buffer>): Promise<PromptReviewPreparation> => {
     const assets: PromptReviewPreparation['assets'] = [];
-    for (const asset of preparation.assets) assets.push(isReferenceAsset(asset)
-      ? { role: asset.role, mimeType: asset.mimeType, data: (await readReference(asset, owner)).toString('base64') }
-      : { role: asset.role, mimeType: asset.mimeType, data: asset.data });
+    for (const asset of preparation.assets) {
+      const { role, mimeType } = asset;
+      const data = 'data' in asset ? asset.data : (isReferenceAsset(asset) ? await readReference(asset, owner)
+        : buffers?.get(role) ?? readInput(asset, inputRoot(repository))).toString('base64');
+      assets.push({ role, mimeType, data });
+    }
     return { mode: preparation.mode, authored: preparation.authored, assets };
   };
-  const load = async (id: string, version: number) => {
-    await init();
+  function captureOrigins(entry: RecipeRecord): InputOriginHints | undefined {
+    if (entry.canvasOrigin) return entry.preparation.inputOrigins;
+    const hints: InputOriginHints = {};
+    for (const asset of entry.preparation.assets) {
+      let origin: InputOrigin | undefined;
+      if (isReferenceAsset(asset)) {
+        const { ref } = asset, item = repository?.get(ref.kind, ref.id, ref.revision);
+        origin = ref.kind === 'reference_preset' ? { ...ref, name: item?.name ?? ref.id, group: item?.payload.group ?? '' } : { ...ref, ...(item ? { name: item.name } : {}) };
+      } else if (isBlob(asset)) origin = asset.origin;
+      if (!origin) continue;
+      if (asset.role === 'source' || asset.role === 'mask') hints[asset.role] = origin;
+      else (hints.preciseReferences ??= [])[Number(asset.role.split(':')[1])] = origin;
+    }
+    return hints;
+  }
+  const migratedId = (id: string) => repository?.migratedStudyId(id) ?? id;
+  const verifiedRecord = async (id: string, version: number) => {
     const value = await readFile<RecipeRecord>(filename(recipeId(id), revision(version)));
     if (value.recipeId !== id || value.recipeRevision !== version || value.schemaVersion !== 1) fail('queue_storage_failed', 'Recipe identity mismatch.');
     if (Object.keys(value).some(key => !RECIPE_RECORD_FIELDS.has(key))) fail('queue_storage_failed', `Recipe ${id} revision ${version} has fields this version does not write; it was created by an unsupported older version and is not read.`);
+    // readFile already verified the bytes as originally published. Never rewrite a legacy immutable recipe.
+    for (const asset of value.preparation.assets) if (isReferenceAsset(asset) && (asset.ref.kind as string) === 'study') {
+      asset.ref = { kind: 'reference_preset', id: migratedId(asset.ref.id), revision: asset.ref.revision };
+    }
     return value;
   };
+  const load = async (id: string, version: number) => { await init(); return verifiedRecord(id, version); };
   const recipeKey = (id: string, version: number) => `${id}:${version}`;
   /** load() for a recipe the caller names: a missing record is recipe_not_found (a canvas capture or, under the queue
    * retention, a plain recipe may have been reclaimed; a reclaimed plain recipe is named as such). */
@@ -656,7 +730,7 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
       if (error?.code !== 'ENOENT') throw error;
       let reclaimed: { cleanedAt: string } | null = null;
       try { reclaimed = await tombstones.recipe(id, version); } catch { reclaimed = null; }
-      if (reclaimed) return fail('recipe_not_found', `Recipe ${id} revision ${version} was reclaimed under the queue retention rule on ${reclaimed.cleanedAt} (every batch that used it had ended more than the retention period before and was cleaned). Prepare it again with the same fields: prepare_recipe returns a new recipeId with the same inputHash. Nothing was saved or queued and no requestKey was used.`);
+      if (reclaimed) return fail('recipe_not_found', `Recipe ${id} revision ${version} was reclaimed under the queue retention rule on ${reclaimed.cleanedAt} (an unused staged input expired or every batch that used it ended and was cleaned). Prepare it again with the same fields: prepare_recipe returns a new recipeId with the same inputHash. Nothing was saved or queued and no requestKey was used.`);
       return fail('recipe_not_found', `Recipe ${id} revision ${version} does not exist. Recipes are reclaimed under retention rules: a canvas capture ${Math.round(reclaim.graceMs / 86_400_000)} days after its last batch ended; a prepared recipe once every batch that used it ended more than the queue retention period before and was cleaned. Prepare it again with the same fields (same inputHash) or capture the canvas again. Nothing was saved or queued and no requestKey was used.`);
     }
   };
@@ -715,12 +789,14 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
   const recordName = new RegExp(`^(${UUID.source.slice(1, -1)})\\.([1-9]\\d*)\\.json$`);
   /** The canvas origin of a record from its first bytes (put_canvas_recipe writes it before the preparation), or null. */
   const canvasHead = Buffer.from('{"schemaVersion":1,"recipeId":"');
-  const canvasOriginAt = async (file: string): Promise<CanvasOrigin | null> => {
+  const reclaimHead = async (file: string): Promise<CanvasOrigin | { preparedAt: string } | null> => {
     const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const head = Buffer.alloc(2048), { bytesRead } = await handle.read(head, 0, head.length, 0);
       const text = head.subarray(0, bytesRead).toString('utf8');
       if (!text.startsWith(canvasHead.toString())) return null;
+      const staged = /^\{"schemaVersion":1,"recipeId":"[a-f0-9-]{36}","recipeRevision":[1-9]\d*,"preparedAt":"([^"]+)"/.exec(text);
+      if (staged && ISO_TIME.test(staged[1])) return { preparedAt: staged[1] };
       const match = /^\{"schemaVersion":1,"recipeId":"[a-f0-9-]{36}","recipeRevision":[1-9]\d*,"canvasOrigin":(\{[^{}]*\})/.exec(text);
       if (!match) return null;
       try { return parseCanvasOrigin(JSON.parse(match[1])); } catch { return null; }
@@ -760,12 +836,15 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
     for (const name of (await fs.readdir(directory)).sort()) {
       const match = recordName.exec(name); if (!match) continue;
       const file = path.join(directory, name);
-      let origin: CanvasOrigin | null;
-      try { origin = await canvasOriginAt(file); } catch { continue; }
+      let origin: Awaited<ReturnType<typeof reclaimHead>>;
+      try { origin = await reclaimHead(file); } catch { continue; }
       if (!origin) continue;
       result.examined++;
-      const capturedAt = Date.parse(origin.capturedAt), key = recipeKey(match[1], Number(match[2]));
-      if (!(capturedAt + reclaim.graceMs <= time) || (until.get(key) ?? -Infinity) > time) { result.kept++; continue; }
+      const key = recipeKey(match[1], Number(match[2]));
+      const expired = 'preparedAt' in origin
+        ? !until.has(key) && Date.parse(origin.preparedAt) + reclaim.graceMs <= time
+        : Date.parse(origin.capturedAt) + reclaim.graceMs <= time && (until.get(key) ?? -Infinity) <= time;
+      if (!expired) { result.kept++; continue; }
       if (due.length < limit) due.push({ file, id: match[1], version: Number(match[2]) });
     }
     if (!due.length) return result;
@@ -773,8 +852,11 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
       for (const candidate of due) {
         // The whole record is verified (hash, identity, origin) before anything is removed.
         let entry: RecipeRecord;
-        try { entry = await load(candidate.id, candidate.version); } catch { continue; }
-        if (!entry.canvasOrigin) continue;
+        try { entry = await verifiedRecord(candidate.id, candidate.version); } catch { continue; }
+        if (!entry.canvasOrigin) {
+          if (!entry.preparedAt || !entry.preparation.assets.some(isBlob) || until.has(recipeKey(entry.recipeId, entry.recipeRevision)) || !(Date.parse(entry.preparedAt) + reclaim.graceMs <= time)) continue;
+          await tombstones.append([{ kind: 'recipe', v: 1, recipeId: entry.recipeId, recipeRevision: entry.recipeRevision, cleanedAt: new Date(time).toISOString() }]);
+        }
         const info = await fs.lstat(candidate.file);
         if (!info.isFile() || info.isSymbolicLink()) continue;
         await fs.unlink(candidate.file);
@@ -783,13 +865,39 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
       await syncDirectory(directory);
       if (recipeUsage) recipeUsage = { records: recipeUsage.records - result.reclaimed, total: recipeUsage.total - result.bytes };
     });
-    if (result.reclaimed) reclaimLog(`[recipe-store] reclaimed ${result.reclaimed} canvas recipe(s), ${result.bytes} bytes.`);
+    if (result.reclaimed) reclaimLog(`[recipe-store] reclaimed ${result.reclaimed} expired recipe(s), ${result.bytes} bytes.`);
     return result;
+  };
+  const collectLocked = async () => {
+    if (!repository || !options.batch.inputRoots) return { skipped: true, removed: 0 };
+    return collectInputBlobs(async () => {
+      await options.batch.ready;
+      let names: string[];
+      try { names = await fs.readdir(directory); }
+      catch (error: any) { if (error.code === 'ENOENT') return []; throw error; }
+      // Validate ownership once: doing this inside load for each immutable record is quadratic.
+      await init();
+      const roots = new Set<string>();
+      for (const name of names) {
+        const match = recordName.exec(name);
+        if (!match) {
+          if (name.endsWith('.json') && !receiptName.test(name)) throw new Error('Unknown recipe store entry.');
+          continue;
+        }
+        const entry = await verifiedRecord(match[1], Number(match[2]));
+        for (const asset of entry.preparation.assets) if (isBlob(asset)) roots.add(asset.sha256);
+      }
+      return roots;
+    }, () => [...repository.inputBlobRoots(), ...options.batch.inputRoots!(), ...(options.generation?.inputRoots?.() ?? [])], inputRoot(repository), reclaimNow());
   };
   /** On demand (maintenance, tests): one bounded reclamation round. Never a bridge method. */
   const reclaimRecipes = (limit: number = reclaim.roundLimit) => {
     if (!Number.isSafeInteger(limit) || limit < 1) fail('invalid_argument', 'Reclaim at least one recipe per round.');
-    return exclusive(() => reclaimLocked(limit));
+    return exclusive(async () => {
+      const result = await reclaimLocked(limit);
+      if (!result.skipped || result.skipped === 'no_store') await collectLocked();
+      return result;
+    });
   };
   /** A recipe write that would be refused for a full store first runs one reclamation round (the sequence is already held). */
   const writeRecipe = async (file: string, entry: RecipeRecord) => {
@@ -881,9 +989,9 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
       for (const { receipt } of chosen) for (const item of receipt?.items ?? []) { const identity = recipeKey(item.recipeId, item.recipeRevision); if (!kept.has(identity)) candidates.set(identity, item); }
       for (const item of candidates.values()) {
         const file = filename(item.recipeId, item.recipeRevision);
-        let origin: CanvasOrigin | null;
-        try { if (!(await fs.lstat(file)).isFile()) continue; origin = await canvasOriginAt(file); } catch { continue; }
-        if (origin) continue;
+        let origin: Awaited<ReturnType<typeof reclaimHead>>;
+        try { if (!(await fs.lstat(file)).isFile()) continue; origin = await reclaimHead(file); } catch { continue; }
+        if (origin && 'capturedAt' in origin) continue;
         const record: CleanedRecord = { kind: 'recipe', v: 1, recipeId: item.recipeId, recipeRevision: item.recipeRevision, cleanedAt: new Date(now).toISOString() };
         if (!validCleanedRecord(record)) continue;
         recipeFiles.push(file); recipeRecords.push(record);
@@ -1089,7 +1197,9 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
       { frozenQueue: { batches: current.batches, batchLimit: current.batchLimit, bytes: current.bytes, byteLimit: current.byteLimit, reserve: current.reserve }, estimatedBytes: needed });
   };
   /** context.source: who enqueues (main.ts: the MCP client of the bridge call); kept on the batch, outside the request and its receipt. */
-  const enqueueRecipes = (raw: unknown, context: { source?: BatchSource } = {}) => exclusive(async () => {
+  const enqueueRecipes = (raw: unknown, context: { source?: BatchSource } = {}) => {
+    const releases: (() => void)[] = [];
+    return exclusive(async () => {
       preflight(raw); const args = record(raw, 'queue submission'); keys(args, ['requestKey', 'items', 'intervalSeconds', 'output']);
       const key = requestKey(args.requestKey), intervalSeconds = args.intervalSeconds ?? 0;
       let output: QueueOutput | undefined;
@@ -1157,9 +1267,9 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
       // 1. every item names the stored recipe's exact inputHash (the builder is rechecked after the receipt);
       for (const item of items) if (entries.get(recipeKey(item.recipeId, item.recipeRevision))!.inputHash !== item.inputHash)
         fail('recipe_changed', 'Queue input differs from the stored recipe (inputHash). Nothing was queued and this requestKey was not used.');
-      // 2. history- or study-referenced sources are reread once per recipe (deleted, replaced or busy source);
+      // 2. library-referenced sources are reread once per recipe (deleted, replaced or busy source);
       const materialized = new Map<string, PromptReviewPreparation>();
-      for (const [identity, entry] of entries) if (entry.preparation.assets.some(isReferenceAsset)) materialized.set(identity, await materialize(entry.preparation, entry));
+      for (const [identity, entry] of entries) if (entry.preparation.assets.some(asset => isReferenceAsset(asset) || isBlob(asset))) materialized.set(identity, await materialize(entry.preparation, entry));
       // 3. Upscale/Director ignore seeds; one item per recipe keeps one submission from paying twice for the same request;
       const unseededRecipes = new Set<string>();
       for (const item of items) {
@@ -1210,6 +1320,11 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
           let check = checked.get(identity);
           if (!check) {
             const value = await readRecipeWith({ recipeId: item.recipeId, recipeRevision: item.recipeRevision }, materialized), frozen = await freezeReviewedGeneration(value.snapshot.reviewInput);
+            const entry = entries.get(identity)!;
+            const captured = await captureReviewInputSnapshot(value.snapshot.reviewInput, frozen, captureOrigins(entry), inputs,
+              { trusted: !entry.canvasOrigin, fallback: { kind: entry.canvasOrigin ? 'canvas' : 'file' } });
+            releases.push(captured.release);
+            frozen.inputSnapshot = captured.inputSnapshot;
             // Every image of this enqueue saves into the requested group and with the requested prefix, in every mode.
             if (output?.historyGroupId) frozen.extras = { ...frozen.extras, historyGroupId: output.historyGroupId };
             if (output?.fileNamePrefix) frozen.extras = { ...frozen.extras, fileNamePrefix: output.fileNamePrefix };
@@ -1263,15 +1378,16 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
       try { saved = await moveReceipt(saved as Receipt, 'accepted', { batchId: accepted.batchId, result: { batchId: accepted.batchId }, error: null }); }
       catch { return fail('queue_acceptance_unknown', 'The batch was accepted but its final receipt could not be persisted. Reconcile this same request; do not resend.'); }
       return decorate(accepted);
-  });
+    }).finally(() => { for (const release of releases) release(); });
+  };
   /** Dry run of a new-recipe put: same normalization, source reread and builder, plus an inpaint overlay.
    * No init, lock, receipt or record: it creates no directory or file and uses no revision or quota.
    * canvas: the canvas capture's assembly rule (put_canvas_recipe). */
   async function previewRecipe(raw: unknown, canvas: boolean) {
     preflight(raw); const args = record(raw, 'recipe preview'); keys(args, ['preparation', 'assetData']);
     const omitAssetData = assetDataOmitted(args.assetData);
-    const preparation = normalizeQueuePreparation(args.preparation, { newRecipe: true, authoredAssembly: canvas });
-    const reviewInput = await buildPromptReview(await materialize(preparation, null));
+    const { preparation, buffers } = incoming(args.preparation, { newRecipe: true, authoredAssembly: canvas });
+    const reviewInput = await buildPromptReview(await materialize(preparation, null, buffers));
     return queueRecipePreviewResult({ inputHash: inputHash(reviewInput), characterIds: characterIdsFor(preparation), reviewInput, assetDetails: reviewedAssetDetails(preparation, reviewInput), omitAssetData });
   }
   const api = {
@@ -1296,10 +1412,11 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
         if (previous.preparation.authored.params.promptAssemblyVersion === 1) inheritedPromptAssemblyVersion = 1;
         version = expected + 1;
       }
-      const preparation = normalizeQueuePreparation(args.preparation,{newRecipe:args.recipeId===undefined,inheritedPromptAssemblyVersion});
+      const { preparation, buffers } = incoming(args.preparation, { newRecipe: args.recipeId === undefined, inheritedPromptAssemblyVersion });
       // The builder sees bytes; the record keeps the reference exactly as given.
-      const input = await buildPromptReview(await materialize(preparation, null));
-      const entry: RecipeRecord = { schemaVersion: 1, recipeId: id, recipeRevision: version, preparation, inputHash: inputHash(input) };
+      const input = await buildPromptReview(await materialize(preparation, null, buffers));
+      for (const asset of preparation.assets) if (isBlob(asset)) writeInput(asset, buffers.get(asset.role)!, inputRoot(repository));
+      const entry: RecipeRecord = { schemaVersion: 1, recipeId: id, recipeRevision: version, ...(buffers.size ? { preparedAt: new Date(reclaimNow()).toISOString() } : {}), preparation, inputHash: inputHash(input) };
       try { await writeRecipe(filename(id, version), entry); } catch (error: any) { if (error.code === 'EEXIST') fail('recipe_conflict', 'Another writer already published this recipe revision.'); throw error; }
       const result = snapshotFor(entry, input);
       return omitAssetData ? withoutAssetData(result) : result;
@@ -1444,12 +1561,12 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
   };
   // reclaimRecipes is host-internal (tests, maintenance); it is not a bridge method.
   /**
-   * Recipes whose library-reference sources name one of these history or study items, any revision (Recently Deleted
+   * Recipes whose library-reference sources name one of these history or reference preset items, any revision (Recently Deleted
    * lists them as effects of a deletion). Recipe files are immutable once published, so each one is read once per
    * process; a recipe without a reference (inline sources only) is skipped without parsing. Never a bridge method.
    */
   const referenceCache = new Map<string, Array<{ kind: string; id: string; revision: number }>>();
-  async function sourceReferences(targets: Array<{ kind: 'history' | 'study'; id: string }>) {
+  async function sourceReferences(targets: Array<{ kind: 'history' | 'reference_preset'; id: string }>) {
     const wanted = new Set(targets.map(target => `${target.kind}:${target.id}`)), found = new Map<string, Array<{ recipeId: string; recipeRevision: number; sourceRevision: number }>>();
     try { if (!(await fs.lstat(directory)).isDirectory()) return found; }
     catch (error: any) { if (error.code === 'ENOENT') return found; throw error; }
@@ -1467,7 +1584,11 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
         if (text.includes('"ref":')) {
           try {
             const value = JSON.parse(text);
-            for (const asset of Array.isArray(value?.preparation?.assets) ? value.preparation.assets : []) if (asset?.ref && ['history', 'study'].includes(asset.ref.kind) && typeof asset.ref.id === 'string') refs.push({ kind: asset.ref.kind, id: asset.ref.id, revision: Number(asset.ref.revision) });
+            for (const { ref } of Array.isArray(value?.preparation?.assets) ? value.preparation.assets : []) {
+              if (!ref || !['history', 'reference_preset', 'study'].includes(ref.kind) || typeof ref.id !== 'string') continue;
+              const legacy = ref.kind === 'study';
+              refs.push({ kind: legacy ? 'reference_preset' : ref.kind, id: legacy ? migratedId(ref.id) : ref.id, revision: Number(ref.revision) });
+            }
           } catch { continue; }
         }
         referenceCache.set(name, refs);
@@ -1480,5 +1601,5 @@ export function createQueueRecipeService(options: { runtimeDir: string; batch: Q
     for (const name of referenceCache.keys()) if (!names.has(name)) referenceCache.delete(name);
     return found;
   }
-  return { ...api, reclaimRecipes, sourceReferences, runRetention, retentionStatus, retentionStatusFresh, retentionPreview, repairPlan: async () => { const plan = await repairPlan(); return { ...plan, records: undefined }; }, repairCleanedRecords, restoreCleanedRecords, cleanedRecordFiles, libraryRestored, stopRetention, read_queue: async (raw: unknown) => withPosition(withResultFiles(await api.control('read', raw))), pause_queue: (raw: unknown) => api.control('pause', raw), resume_queue: (raw: unknown) => api.control('resume', raw), cancel_queue: (raw: unknown) => api.control('cancel', raw) };
+  return { ...api, reclaimRecipes, collectInputs: () => exclusive(collectLocked), sourceReferences, runRetention, retentionStatus, retentionStatusFresh, retentionPreview, repairPlan: async () => { const plan = await repairPlan(); return { ...plan, records: undefined }; }, repairCleanedRecords, restoreCleanedRecords, cleanedRecordFiles, libraryRestored, stopRetention, read_queue: async (raw: unknown) => withPosition(withResultFiles(await api.control('read', raw))), pause_queue: (raw: unknown) => api.control('pause', raw), resume_queue: (raw: unknown) => api.control('resume', raw), cancel_queue: (raw: unknown) => api.control('cancel', raw) };
 }

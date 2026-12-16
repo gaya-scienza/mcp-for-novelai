@@ -5,10 +5,8 @@ import { activateLibrary } from './library-runtime';
 import { recoverLibraryFileOperations } from './library-file-operations';
 
 /**
- * Opens <data root>/library.sqlite, the one store of the library, before anything is served. Without one, a new empty
- * library (version 8) is created: the first writable open creates its tables and version in one transaction, so a
- * start interrupted while creating it leaves no tables behind and the next start simply creates it again. A library of
- * any other version (or a file that is not a library) is refused without changing it (repository.ts).
+ * The first writable open creates a fresh v9 library or upgrades v8 in one transaction, before the read-only index
+ * worker starts. An interrupted upgrade rolls back; an unsupported library is refused unchanged (repository.ts).
  */
 export async function initializeAssetLibrary(options: { userDataRoot: string; libraryDirectory: string; useWorker?: boolean }) {
   const databasePath = path.join(options.userDataRoot, 'library.sqlite');

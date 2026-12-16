@@ -1,6 +1,7 @@
 import { GENERATION_MODES, isSeededGeneration, type GenerationMode } from '../src/workspace/generation-types';
 import { WorkspaceError } from '../src/workspace/protocol';
 import type { CanvasOrigin } from './queue-recipe-service';
+import { parseInputOriginHints, type InputOriginHints } from './input-snapshot';
 
 /**
  * capture_canvas_recipe (prepare_recipe {canvas}): one host method that freezes the live canvas into a recipe.
@@ -19,7 +20,9 @@ import type { CanvasOrigin } from './queue-recipe-service';
  */
 export const CANVAS_CAPTURE_KEYS = ['workspaceId', 'expectedRevision', 'mode', 'draftId', 'patch', 'preview'] as const;
 type Args = Record<string, unknown>;
-type Preparation = { mode: GenerationMode; authored: Record<string, any>; assets: Array<{ role: string; mimeType: string; data: string }> };
+/** inputOrigins: the library identities the canvas claims for its images (aligned with source, mask and
+ * preciseReferences:N); the recipe store verifies them against the library when it records the inputs. */
+type Preparation = { mode: GenerationMode; authored: Record<string, any>; assets: Array<{ role: string; mimeType: string; data: string }>; inputOrigins?: InputOriginHints };
 export interface CanvasCaptureDependencies {
   /** The renderer method collect_canvas_preparation (main.ts: workspaceBridge.dispatch). */
   collect(args: Args): Promise<any>;
@@ -58,7 +61,12 @@ export function canvasPreparation(mode: GenerationMode, raw: unknown): Preparati
   const assets = (raw.assets as Preparation['assets']).filter(asset => record(asset) && ((asset.role === 'source' && mode !== 't2i') || (asset.role === 'mask' && mode === 'inpaint')
     || (isSeededGeneration(mode) && typeof asset.role === 'string' && /^preciseReferences:\d+$/.test(asset.role))))
     .map(asset => ({ role: asset.role, mimeType: asset.mimeType, data: asset.data }));
-  return { mode, authored, assets };
+  // The claims of the images kept, nothing else (the queue sends no Vibe images).
+  const claimed = parseInputOriginHints(raw.inputOrigins), inputOrigins: InputOriginHints = {};
+  if (claimed?.source && mode !== 't2i') inputOrigins.source = claimed.source;
+  if (claimed?.mask && mode === 'inpaint') inputOrigins.mask = claimed.mask;
+  if (claimed?.preciseReferences?.some(Boolean) && isSeededGeneration(mode)) inputOrigins.preciseReferences = claimed.preciseReferences;
+  return { mode, authored, assets, ...(Object.keys(inputOrigins).length ? { inputOrigins } : {}) };
 }
 
 export function createCanvasRecipeCapture(deps: CanvasCaptureDependencies) {

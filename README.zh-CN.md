@@ -76,7 +76,8 @@ nai queue result 0641ccfd-…
 
 ```sh
 nai tags "looking at viewer"        # 标签的 Danbooru 信息：规范名、作品数、wiki
-nai study import ref.png            # 导入一张图片，连同它带的出图设置
+nai ref add armor.png --name "MK III" --type outfit   # 把一张图存成可复用的参考图
+nai asset recipe 2ce58f34-… --replay -o replay.json   # 按当次的输入图原样重做一张图
 nai workspace read                  # 画布上现在有什么；图片存成文件
 nai call asset_library @args.json   # 用 JSON 参数调用任意工具的任意操作
 nai skill                           # 与已安装版本对应的 Agent 使用指南
@@ -86,9 +87,8 @@ nai skill                           # 与已安装版本对应的 Agent 使用�
 
 | MCP 工具 | `nai` | 作用 |
 | --- | --- | --- |
-| `asset_library` | `nai asset …` | 搜索、读取、查看、整理、删除和恢复素材库里的所有内容；写风格预设；给图片打码 |
+| `asset_library` | `nai asset …`、`nai style …`、`nai ref …` | 搜索、读取、查看、整理、删除和恢复素材库里的所有内容；保存参考图；写风格预设；给图片打码 |
 | `material_library` | `nai material …` | 提示词素材：标签、组合、心得；搜索标签；标签封面 |
-| `material_studies` | `nai study …` | 导入带出图元数据的图片并读取 |
 | `tag_details` | `nai tags` | 标签的 Danbooru 信息：规范名、别名、作品数、wiki、共现标签 |
 | `prepare_recipe` | `nai prepare` | 冻结一份配方（文生图、图生图、局部重绘、增强、放大、Director），读回实际生效的输入 |
 | `enqueue_recipes` | `nai enqueue` | **出图**：把冻结的配方放进队列（付费，不再确认） |
@@ -103,12 +103,13 @@ nai skill                           # 与已安装版本对应的 Agent 使用�
 
 Agent 能用它们做什么：
 
-- **从素材库里已有的东西出发**：读回一张历史图片当时的出图设置，拿导入的图片当源图，按 id 套用风格预设而不用复制
-  它的文字。
+- **从素材库里已有的东西出发**：读回一张历史图片当时的出图设置和输入图，拿参考图、历史图片或本地文件当源图或精确
+  参考，按 id 套用风格预设而不用复制它的文字。
 - **花钱之前先准备好**：`prepare_recipe` 冻结一份配方，可以在调用里直接写，也可以截取当前画布；它会读回实际要发出去
   的内容。NovelAI 不会原样接受的值（尺寸不是 64 的倍数、步数过多）会被纠正并给出警告，而不是直接拒绝。
 - **出图并跟进批次**：`enqueue_recipes` 带着 `requestKey` 把冻结的配方入队，重试时不会重复入队。
-- **画布上有的都能用**：V5 Full 的 High / Medium 档位、增强 Max✨，以及取自素材库图片的精确参考（角色、风格、服装）。
+- **画布上有的都能用**：V5 Full 的 High / Medium 档位、增强 Max✨，以及取自参考图、历史图片或本地文件的精确参考
+  （角色、风格、服装）。
 - **出完图收尾**：把一次出图存进它自己的项目，把图片归入收藏夹，把标签、组合、心得存成素材，写好风格预设并配上
   样图，给图片打码导出不带元数据的 JPG。
 
@@ -118,7 +119,7 @@ Agent 能用它们做什么：
 
 ![素材库：按天分组的历史图片，其中一张在详情抽屉里打开，显示它的提示词、设置和出图的 Agent](docs/images/library.png)
 
-首页。按天分组的历史图片、导入的图片和提示词素材，支持搜索、筛选（模式、模型、日期、来源、归档）、收藏夹、项目、
+首页。按天分组的历史图片、参考图和提示词素材，支持搜索、筛选（模式、模型、日期、来源、归档）、收藏夹、项目、
 版本历史和多选。图片的详情抽屉里是它当时的提示词和设置、是谁出的图，任何一项都可以送回画布。删除的条目进入**最近
 删除**，保留 30 天。
 
@@ -127,7 +128,7 @@ Agent 能用它们做什么：
 ![风格预设：带权重和开关的画师列表、属于这个风格的负面词和样图](docs/images/style-preset.png)
 
 一个风格不只是一段提示词。预设里存着画师列表（每位有权重和开关）、属于这个风格的负面词、推荐的采样设置、备注，以及
-最多六张带标签的样图。在画布上选中就套用，Agent 按 id 套用；带出图设置的导入图片可以直接存成预设。
+最多六张带标签的样图。在画布上选中就套用，Agent 按 id 套用。
 
 ### 画布
 
@@ -154,14 +155,13 @@ Agent 和画布的每张图都按顺序走同一个队列（本页最上面那�
 EXIF，也没有 NovelAI 的隐藏数据。可以一张一张导，也可以一次最多 100 张；素材库里的原图只读不改。Agent 用
 `asset_library` 的 `censor`（`nai asset censor`）做同样的事。
 
-### 标签和导入的图片
+### 标签和参考图
 
-| Danbooru 标签和组合托盘 | 导入图片里带的出图设置 |
-| --- | --- |
-| ![带封面的标签素材、标签的 Danbooru 信息和组合托盘](docs/images/tags.png) | ![从导入图片里读出的出图设置](docs/images/import-settings.png) |
+![带封面的标签素材、标签的 Danbooru 信息和组合托盘](docs/images/tags.png)
 
 查标签的规范名、别名、作品数、wiki 和常一起出现的标签；按英文前缀搜标签（装了可选词典后也能用中文词搜）。留下来的
-标签成为素材，可以配封面图。PNG、JPEG、WebP 文件连同里面带的出图设置一起导入，可以当作图生图、局部重绘和后期的源图。
+标签成为素材，可以配封面图。想反复用的 PNG、JPEG、WebP 图片存成**参考图**，按分组整理，带着参考类型和强度；画布和
+Agent 都能拿它当精确参考，或当图生图、局部重绘和后期的源图。新出的历史图片还会记下当次用到的源图、蒙版和参考图。
 
 ### 其它
 
@@ -259,7 +259,7 @@ Windows 上也可以双击 `novelai\scripts\start-client.cmd`）。详见[构建
 macOS 上经由 LaunchServices 在后台启动；Windows 上在 Agent 的进程树之外启动（WMI），关掉 Agent 的终端不会带走应用；
 Linux 上作为脱离的进程启动。
 
-![设置 › MCP 接入：最近的连接、所选 Agent 的命令和十个工具](docs/images/settings-mcp.png)
+![设置 › MCP 接入：最近的连接、所选 Agent 的命令和工具列表](docs/images/settings-mcp.png)
 
 <details>
 <summary><b>各客户端的配置</b>（Claude Code、Cursor、Codex、Pi、DeepSeek Harness 及其它）</summary>

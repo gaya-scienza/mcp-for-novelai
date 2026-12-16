@@ -5,7 +5,7 @@ import type { WorkspaceAsset } from "./protocol";
 import { GENERATION_MODES, type GenerationMode } from "./generation-types";
 import type { PromptReviewInput, PromptReviewPreparation, PromptReviewResult } from "./prompt-review";
 import { validateScenePatch } from "./scene-patch";
-import { APP_NAME } from "../types";
+import { APP_NAME, type InputOrigin } from "../types";
 
 export interface WorkspacePort {
   read(): CreativeState;
@@ -238,7 +238,8 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
     read,
     /** Local UI entry: resolves an explicitly selected image without first
      * replacing the canvas. Never exposed as another public RPC method. */
-    async stageClientSource(asset: WorkspaceAsset, mode: GenerationSourceMode, loadSource: () => Promise<{ data: string; mimeType: string }>, name: string, expectedRevision = revision) {
+    /** origin: where the image came from (a 参考图, a history image, a file); kept on the staged source images only. */
+    async stageClientSource(asset: WorkspaceAsset, mode: GenerationSourceMode, loadSource: () => Promise<{ data: string; mimeType: string }>, name: string, expectedRevision = revision, origin?: InputOrigin) {
       requireWorkspace({ workspaceId, expectedRevision }, true);
       if (!port.prepareGenerationSource) throw new WorkspaceError("unavailable", "当前作品的源图服务尚未就绪。");
       if (draft) throw new WorkspaceError("unapplied_draft", "请先应用或放弃待应用更改，再选择输入图片。");
@@ -256,6 +257,7 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
       checkSourceContext();
       const prepared = await port.prepareGenerationSource(source, asset, mode, before);
       checkSourceContext();
+      if (origin) for (const key of ["workbenchImage", "i2iOriginalImage"] as const) if (prepared.patch[key]) prepared.patch[key] = { ...prepared.patch[key], origin: structuredClone(origin) };
       replaceDraft({ draftId: `draft-${crypto.randomUUID()}`, baseRevision, kind: "source_selection", origin: "client", sourceName: name, changes: summarizeChanges(before, prepared.patch), patch: structuredClone(prepared.patch), generationSource: prepared.source });
       publish();
       return publicDraft();

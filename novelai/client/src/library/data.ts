@@ -3,7 +3,7 @@ import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import { assetQueryClient, assetQueryKey, useLocalAssetQuery, watchAssetLibraryChanges } from '../asset-library/query';
 import type { AssetCollection, AssetDetail, AssetItem, AssetList } from '../asset-library/types';
 import { TRASH_PAGE, type LibraryApi } from './api';
-import { CATEGORY_KINDS, LIBRARY_CATEGORIES, LIST_PAGE, UI_LIST_PAGE, membershipIndex, projectCollections, userCollections, type LibraryCategory, type MembershipIndex } from './model';
+import { CATEGORY_KINDS, collectionNamespace, LIBRARY_CATEGORIES, LIST_PAGE, UI_LIST_PAGE, membershipIndex, projectCollections, userCollections, type LibraryCategory, type MembershipIndex } from './model';
 import type { TrashEntry, TrashPage } from './impacts';
 
 /**
@@ -18,7 +18,7 @@ export function useLibraryChanges(api: LibraryApi) {
 }
 
 export type CategoryCounts = Record<LibraryCategory, number> & { trash: number };
-const ZERO_COUNTS: CategoryCounts = { history: 0, imports: 0, tags: 0, combos: 0, notes: 0, presets: 0, artists: 0, trash: 0 };
+const ZERO_COUNTS: CategoryCounts = { history: 0, references: 0, tags: 0, combos: 0, notes: 0, presets: 0, artists: 0, trash: 0 };
 /** Totals of every sidebar section (one list of a single item each; the host counts). */
 export function useCategoryCounts(api: LibraryApi, enabled = true) {
   const query = useLocalAssetQuery<CategoryCounts>(assetQueryKey(api, 'ui-counts'), async () => {
@@ -45,13 +45,26 @@ export function useCollections(api: LibraryApi, enabled = true) {
   return { user, projects, counts: counts.data ?? {}, loaded: query.isSuccess, error: query.error, revision: query.data?.revision ?? 0 };
 }
 
+/** The groups of 参考图 (the 'reference' collections, by name), in the host's order. */
+export function useReferenceGroups(api: LibraryApi, enabled = true): string[] {
+  const query = useLocalAssetQuery<CollectionsState>(assetQueryKey(api, 'collections'), () => api.assetLibrary({ action: 'collections' }), enabled);
+  const all = query.data?.collections;
+  return useMemo(() => [...new Set((all ?? []).filter(item => collectionNamespace(item) === 'reference').map(item => item.name).filter(Boolean))], [all]);
+}
+/** Makes sure a 参考图 group exists before items name it (create-collection is idempotent per name). */
+export async function ensureReferenceGroup(api: LibraryApi, group: string, known: readonly string[]) {
+  const name = group.trim();
+  if (name && !known.includes(name)) await api.assetLibrary({ action: 'create-collection', name, namespace: 'reference' });
+  return name;
+}
+
 /** Members read per collection for the star on a tile (pages of 100, the list contract's maximum). */
 export const MEMBERS_LIMIT = 500;
 /** The image members of one collection, page by page up to MEMBERS_LIMIT. */
 export async function collectionImageMembers(api: LibraryApi, collectionId: string): Promise<AssetItem[]> {
   const items: AssetItem[] = [];
   for (let offset = 0; offset < MEMBERS_LIMIT;) {
-    const list = await api.assetLibrary({ action: 'list', collectionId, kinds: ['history', 'study'], includeArchived: true, offset, limit: LIST_PAGE }) as AssetList;
+    const list = await api.assetLibrary({ action: 'list', collectionId, kinds: ['history', 'reference_preset'], includeArchived: true, offset, limit: LIST_PAGE }) as AssetList;
     items.push(...list.items);
     if (!list.hasMore || !list.items.length) break;
     offset += list.items.length;

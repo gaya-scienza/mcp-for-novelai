@@ -6,8 +6,8 @@ import { useAppStore } from '../store';
 import { hostErrorText } from '../host-errors';
 import { droppedImagePath, hasDraggedFiles } from '../drag-drop';
 import { readActionImage, stageImageInput, type ActionImage } from '../app/ImageActions';
-import { ImportReader } from '../library/ImportReader';
-import type { LibraryApi } from '../library/api';
+import { MetadataReader } from './MetadataReader';
+import { fileOrigin } from '../asset-library/reference-input';
 import { CollectPicker } from './CollectPicker';
 import { HistoryParametersDialog } from './HistoryParametersDialog';
 import { openInLibrary } from '../library/intent';
@@ -58,7 +58,7 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
   const [full, setFull] = useState(false);
   const [paramsItem, setParamsItem] = useState<HistoryItem | null>(null);
   const [dropOver, setDropOver] = useState(false);
-  const [readFiles, setReadFiles] = useState<File[] | null>(null);
+  const [readFile, setReadFile] = useState<File | null>(null);
   const [collecting, setCollecting] = useState(false);
   const moreAnchor = useRef<HTMLSpanElement>(null);
   // While an image is generated the image can not become a source (as before): with 用最新结果 the result would
@@ -73,11 +73,11 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
   const name = shown ? (shownHistory ? imageName(shown.filePath) : shownName(shown.filePath)) : '';
   const dropEnabled = superDrop || activeTab === 'generate' || activeTab === 'postprocess';
 
-  const stage = (image: ActionImage, target: GenerationSourceMode) => () => void stageImageInput(image, target).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' }));
+  const stage = (image: ActionImage, target: GenerationSourceMode) => () => void stageImageInput(image, target, { kind: 'canvas' }).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' }));
   const actionImage: ActionImage | null = shown ? { id: shownHistory?.id, filePath: shown.filePath, fileUrl: shown.fileUrl, width: shown.width, height: shown.height, name } : null;
   const busyHint = generating ? t('cv.img.busy') : undefined;
-  // 图片原数据 (the old image actions'): the image goes to the library's reader (导入图片, user decision 4).
-  const readMetadata = (image: ActionImage) => () => void readActionImage(image).then(file => setReadFiles([file]))
+  // 图片原数据 (the old image actions'): the settings inside the image, read and offered for the canvas.
+  const readMetadata = (image: ActionImage) => () => void readActionImage(image).then(file => setReadFile(file))
     .catch(error => showToast({ message: t('cv.img.readFailed', { reason: hostErrorText(error, language) }), tone: 'danger' }));
   const entries: MenuEntry[] = actionImage ? [
     { id: 'i2i', icon: 'image', label: t('cv.img.i2i'), hint: busyHint, disabled: generating, onSelect: stage(actionImage, 'i2i') },
@@ -119,7 +119,7 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
       onDrop={event => {
         event.preventDefault(); setDropOver(false);
         if (!dropEnabled) return;
-        void droppedImagePath(event.dataTransfer).then(filePath => { if (filePath) void stageImageInput({ filePath }).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' })); });
+        void droppedImagePath(event.dataTransfer).then(filePath => { if (filePath) void stageImageInput({ filePath }, undefined, fileOrigin(filePath)).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' })); });
       }}>
       {dropOver && <div className="cv-drop"><span>{t('cv.drop')}</span></div>}
       {!inpaint && <GenerationOverlay />}
@@ -130,7 +130,7 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
     <FilmStrip />
     {full && shown && <FullScreen src={shown.fileUrl} alt={name} onClose={() => setFull(false)} />}
     {paramsItem && <HistoryParametersDialog item={paramsItem} onClose={() => setParamsItem(null)} />}
-    {readFiles && <ImportReader api={window.naiDesktop as unknown as LibraryApi} files={readFiles} importable={false} onClose={() => setReadFiles(null)} onReused={() => setReadFiles(null)} />}
+    {readFile && <MetadataReader file={readFile} onClose={() => setReadFile(null)} />}
     {collecting && shownHistory && <CollectPicker open anchor={moreAnchor} onClose={() => setCollecting(false)} historyId={shownHistory.id} />}
   </section>;
 }

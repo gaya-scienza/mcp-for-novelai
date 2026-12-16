@@ -8,7 +8,7 @@ import { sameView, type LibraryCategory, type LibraryView } from './model';
 
 const IMAGE_SECTIONS: Array<{ category: LibraryCategory; icon: IconName; label: UiStringKey }> = [
   { category: 'history', icon: 'history', label: 'side.history' },
-  { category: 'imports', icon: 'imported', label: 'side.imports' },
+  { category: 'references', icon: 'image', label: 'side.references' },
 ];
 const PROMPT_SECTIONS: Array<{ category: LibraryCategory; icon: IconName; label: UiStringKey }> = [
   { category: 'tags', icon: 'tag', label: 'side.tags' },

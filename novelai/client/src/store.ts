@@ -37,6 +37,7 @@ import { normalizeAppLanguage } from "./i18n";
 import { LEGACY_STRINGS } from "./ui/legacy.strings";
 import { isBatchTerminal, type BatchJob } from "./workspace/batch-types";
 import { imagesAhead, newManualRequestKey, type ManualEnqueueReply, type ManualGenerationRequest, type ManualItemEvent, type ManualMode } from "./workspace/manual-batches";
+import { inputOriginsOf, type InputOrigins } from "./workspace/input-origins";
 import { windowQueueMonitor } from "./workspace/queue-monitor";
 import { hostErrorText } from "./host-errors";
 import { adaptiveNAIImageSize } from "./nai-dimensions";
@@ -500,11 +501,11 @@ interface AppState {
   // Vibe Transfer / Precise Reference
   addVibeImage: (image: VibeTransferImage) => void;
   removeVibeImage: (id: string) => void;
-  updateVibeImage: (id: string, patch: Partial<Pick<VibeTransferImage, "infoExtracted" | "strength">>) => void;
+  updateVibeImage: (id: string, patch: Partial<Pick<VibeTransferImage, "infoExtracted" | "strength" | "origin">>) => void;
   clearVibeImages: () => void;
   addPreciseReference: (image: PreciseReferenceImage) => void;
   removePreciseReference: (id: string) => void;
-  updatePreciseReference: (id: string, patch: Partial<Pick<PreciseReferenceImage, "type" | "strength" | "fidelity" | "informationExtracted">>) => void;
+  updatePreciseReference: (id: string, patch: Partial<Pick<PreciseReferenceImage, "type" | "strength" | "fidelity" | "informationExtracted" | "origin">>) => void;
   clearPreciseReferences: () => void;
   // Character Prompt
   addCharCaption: () => void;
@@ -641,6 +642,12 @@ function showCompletedImage(
   }
 }
 
+
+/** The origins of a click's inputs beside its request (workspace/input-origins.ts); nothing when none is known. */
+function withInputOrigins(state: AppState, source: WorkingImage | null, references = true): { inputOrigins?: InputOrigins } {
+  const inputOrigins = inputOriginsOf(state, source, references);
+  return inputOrigins ? { inputOrigins } : {};
+}
 
 function buildExtras(state: AppState): GenerateExtras {
   return {
@@ -2115,7 +2122,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await queueManualClick(set, get, {
       quote: (account) => ({ feature: "generate", params, extras, batchCount: count, account }),
       actionLabel: count > 1 ? storeFormat(state.settings, "action.batchGenerate", { count }) : storeText(state.settings, "action.generateImage"),
-      request: { mode: "t2i", count, intervalSeconds, params, extras },
+      request: { mode: "t2i", count, intervalSeconds, params, extras, ...withInputOrigins(state, null) },
       options: {},
     });
   },
@@ -2149,7 +2156,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await queueManualClick(set, get, {
       quote: (account) => ({ feature: "i2i", params, extras, batchCount: count, i2iParams: i2i, account }),
       actionLabel: count > 1 ? storeFormat(state.settings, "action.batchGenerate", { count }) : storeText(state.settings, "action.i2i"),
-      request: { mode: "i2i", count, intervalSeconds, params, extras, i2i },
+      request: { mode: "i2i", count, intervalSeconds, params, extras, i2i, ...withInputOrigins(state, sourceImage) },
       options: { compareBefore: sourceImage, comparisonSurface: state.activeCanvasSurface, loadWorkbench: state.i2iSourceMode === "latest" },
       sourcePath: sourceImage.filePath,
     });
@@ -2192,7 +2199,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await queueManualClick(set, get, {
       quote: (account) => ({ feature: "inpaint", params, inpaintModel: state.inpaintModel, inpaintStrength: state.inpaintStrength, inpaintNoise: 0, maskBase64: mask, image: { width: sourceImage.width, height: sourceImage.height }, account }),
       actionLabel: storeText(state.settings, "action.inpaint"),
-      request: { mode: "inpaint", count: 1, intervalSeconds: 0, params, extras: { vibeImages: [], preciseReferences: [], charCaptions: [], historyGroupId: state.generationGroupId }, inpaint: { model: state.inpaintModel, strength: state.inpaintStrength, maskBase64: mask } },
+      request: { mode: "inpaint", count: 1, intervalSeconds: 0, params, extras: { vibeImages: [], preciseReferences: [], charCaptions: [], historyGroupId: state.generationGroupId }, inpaint: { model: state.inpaintModel, strength: state.inpaintStrength, maskBase64: mask }, ...withInputOrigins(state, sourceImage, false) },
       options: { compareBefore: sourceImage, comparisonSurface: "inpaint", loadWorkbench: state.inpaintSourceMode === "latest" },
       sourcePath: sourceImage.filePath,
     });
@@ -2210,7 +2217,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await queueManualClick(set, get, {
       quote: (account) => ({ feature: "upscale", upscaleScale: state.upscaleScale, image: { width: source.width, height: source.height }, account }),
       actionLabel: storeFormat(state.settings, "action.upscale", { scale: state.upscaleScale }),
-      request: { mode: "upscale", count: 1, intervalSeconds: 0, params: { ...state.params }, extras: { vibeImages: [], preciseReferences: [], charCaptions: [], historyGroupId: state.generationGroupId }, upscale: { scale: state.upscaleScale } },
+      request: { mode: "upscale", count: 1, intervalSeconds: 0, params: { ...state.params }, extras: { vibeImages: [], preciseReferences: [], charCaptions: [], historyGroupId: state.generationGroupId }, upscale: { scale: state.upscaleScale }, ...withInputOrigins(state, source, false) },
       options: { compareBefore: source, comparisonSurface: "postprocess:upscale" },
       sourcePath: source.filePath,
     });
@@ -2228,7 +2235,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await queueManualClick(set, get, {
       quote: (account) => ({ feature: "director", directorTool: state.directorTool, image: { width: source.width, height: source.height }, account }),
       actionLabel: storeText(state.settings, "action.postprocess"),
-      request: { mode: "director", count: 1, intervalSeconds: 0, params: { ...state.params }, extras: { vibeImages: [], preciseReferences: [], charCaptions: [], historyGroupId: state.generationGroupId }, director: { tool: state.directorTool, options: { ...state.augmentOptions } } },
+      request: { mode: "director", count: 1, intervalSeconds: 0, params: { ...state.params }, extras: { vibeImages: [], preciseReferences: [], charCaptions: [], historyGroupId: state.generationGroupId }, director: { tool: state.directorTool, options: { ...state.augmentOptions } }, ...withInputOrigins(state, source, false) },
       options: { compareBefore: source, comparisonSurface: "postprocess:director" },
       sourcePath: source.filePath,
     });
