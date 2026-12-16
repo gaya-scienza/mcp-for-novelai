@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
+import { imagePath } from '../src/cli-image-inputs.mjs';
 import { openSession, runCommand, ToolFailure } from '../src/cli-run.mjs';
 import { parseCommandLine } from '../src/cli-spec.mjs';
 import { historyToRecipe } from '../src/cli-recipe.mjs';
@@ -241,8 +242,13 @@ test('asset reads preserve inputSnapshot.settings through both sanitizers; captu
 
 test('changed file or history bytes, rotated originals and tampered returned blobs are not adopted', async t => {
   const h = await fixture(t), { write, nai, calls } = h;
+  assert.equal(imagePath('~/sub/file.png', h.cwd), join(homedir(), 'sub', 'file.png'));
+  if (process.platform === 'win32') assert.equal(imagePath('~\\sub\\file.png', h.cwd), join(homedir(), 'sub', 'file.png'));
   await write('file.png', png);
-  await write('plan.json', { mode: 'upscale', source: { file: `~/${relative(homedir(), join(h.cwd, 'file.png'))}` } });
+  const rel = relative(homedir(), join(h.cwd, 'file.png'));
+  // On Windows runners TEMP (D:) and HOME (C:) can live on different drives, where relative() returns an absolute D:\ path.
+  const spec = isAbsolute(rel) ? './file.png' : `~/${rel.replaceAll('\\', '/')}`;
+  await write('plan.json', { mode: 'upscale', source: { file: spec } });
   h.stage = { orientation: 6 };
   await assert.rejects(nai('prepare', '-f', 'plan.json'), e => e.error.details.reason === 'source_orientation_unsupported');
   h.stage = { sha256: 'f'.repeat(64) };

@@ -11,7 +11,7 @@ const options = ['type', 'strength', 'sameOutfit', 'fidelity'];
 
 export function imagePath(file, base) {
   if (!text(file)) usage('An image file needs a nonempty path.');
-  return file.startsWith('~/') ? path.join(homedir(), file.slice(2)) : path.resolve(base, file);
+  return (file.startsWith('~/') || (process.platform === 'win32' && file.startsWith('~\\'))) ? path.join(homedir(), file.slice(2)) : path.resolve(base, file);
 }
 
 /** Flags are relative to the shell, including a file inside an inline JSON object. */

@@ -80,6 +80,7 @@ test('the stdio server started from source finds the client through the same dat
   assert.equal(listed.isError, undefined, JSON.stringify(listed.structuredContent));
   assert.equal(listed.structuredContent.total, 0);
   assert.deepEqual(seen.map(entry => entry.body.method), ['list_queue']);
+  await client.close();
 });
 
 test('stdio image inputs: no paths, links, directories, oversized files, raw data or caller-supplied tickets reach the bridge', async t => {
@@ -94,9 +95,10 @@ test('stdio image inputs: no paths, links, directories, oversized files, raw dat
   await mkdir(join(inbox, 'dir.png'));
   await writeFile(join(inbox, 'big.png'), 'x');
   await truncate(join(inbox, 'big.png'), 20 * 1024 * 1024 + 1);
+  const transport = new StdioClientTransport({ command: process.execPath, args: [join(root, 'src', 'mcp.mjs')], cwd: tmpdir(), stderr: 'pipe',
+    env: { PATH: process.env.PATH ?? '', NOVELAI_DATA_DIR: data, NOVELAI_PROJECT_ROOT: project, NOVELAI_MCP_AUTOSTART: '0' } });
   const client = new Client({ name: 'stdio-images', version: '1' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'src', 'mcp.mjs')], cwd: project, stderr: 'pipe',
-    env: { PATH: process.env.PATH ?? '', NOVELAI_DATA_DIR: data, NOVELAI_PROJECT_ROOT: project, NOVELAI_MCP_AUTOSTART: '0' } }));
+  await client.connect(transport);
   t.after(() => client.close());
   const create = image => ({ action: 'create', kind: 'reference_preset', image, patch: { name: 'image' } });
   const refused = async (name, args) => {
@@ -116,6 +118,10 @@ test('stdio image inputs: no paths, links, directories, oversized files, raw dat
   // The bridge fixture returns an unrelated response: the stage is attempted, its invalid facts refuse the create.
   await refused('asset_library', create({ kind: 'inbox', file: 'direct.png' }));
   assert.deepEqual(seen.map(({ body: { method, args } }) => ({ method, args })), [{ method: 'stage_recipe_input', args: { data: Buffer.from('image').toString('base64'), originalName: 'direct.png' } }]);
+  const childProcess = transport._process;
+  const exited = childProcess && childProcess.exitCode === null ? new Promise(resolve => childProcess.once('exit', resolve)) : Promise.resolve();
+  await client.close();
+  await exited;
 });
 
 const INBOX_CODE = `const guards = await import(${JSON.stringify(moduleUrl('business-guards.mjs'))});
