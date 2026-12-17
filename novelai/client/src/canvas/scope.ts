@@ -38,12 +38,14 @@ export function setPromptField(scope: RecipeScope, key: 'stylePrompt' | 'positiv
 export interface PositiveOverride { value: string; onChange(next: string): void }
 
 /** The image frozen by the manual click, which can differ from the most recent result on the stage. */
+export function generationSource(state: ReturnType<typeof useAppStore.getState>, mode: CreativeMode) {
+  if (mode === 't2i' || !state.workbenchImage) return null;
+  const original = (mode === 'i2i' && state.i2iSourceMode === 'original') || (mode === 'inpaint' && state.inpaintSourceMode === 'original');
+  return original ? state.i2iOriginalImage ?? state.workbenchImage : state.workbenchImage;
+}
+
 export function useGenerationSource(mode: CreativeMode) {
-  return useAppStore(state => {
-    if (mode === 't2i' || !state.workbenchImage) return null;
-    const original = (mode === 'i2i' && state.i2iSourceMode === 'original') || (mode === 'inpaint' && state.inpaintSourceMode === 'original');
-    return original ? state.i2iOriginalImage ?? state.workbenchImage : state.workbenchImage;
-  });
+  return useAppStore(state => generationSource(state, mode));
 }
 
 /** The size controls, position pad and jump strip all describe the same output. */

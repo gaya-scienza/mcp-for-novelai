@@ -37,6 +37,7 @@ import { normalizeAppLanguage } from "./i18n";
 import { LEGACY_STRINGS } from "./ui/legacy.strings";
 import { isBatchTerminal, type BatchJob } from "./workspace/batch-types";
 import { imagesAhead, newManualRequestKey, type ManualEnqueueReply, type ManualGenerationRequest, type ManualItemEvent, type ManualMode } from "./workspace/manual-batches";
+import { enhanceI2I, type EnhanceRequest } from "./workspace/generation-postprocess";
 import { inputOriginsOf, type InputOrigins } from "./workspace/input-origins";
 import { windowQueueMonitor } from "./workspace/queue-monitor";
 import { hostErrorText } from "./host-errors";
@@ -99,7 +100,7 @@ function readWsWidth() {
     const width = Number(localStorage.getItem(WIDTH_KEY));
     if (width >= WS_RIGHT_MIN && width <= WS_RIGHT_MAX) return width;
   } catch { /* Storage unavailable. */ }
-  return WS_RIGHT_DEFAULT;
+  return null;
 }
 
 const STORE_TEXT: Record<AppLanguage, Record<string, string>> = {
@@ -334,7 +335,7 @@ interface AppState {
   showOnboarding: boolean;
   showSettings: boolean;
   activeTab: ActiveTab;
-  wsRightWidth: number;
+  wsRightWidth: number | null;
   params: GenerateParams;
   settings: AppSettings | null;
   account: AccountSummary;
@@ -464,7 +465,7 @@ interface AppState {
   loadWorkbenchImage: () => Promise<void>;
   loadWorkbenchFromPath: (
     filePath: string,
-    options?: { silent?: boolean; restoreMetadata?: boolean },
+    options?: { silent?: boolean; restoreMetadata?: boolean; adoptCurrent?: boolean },
   ) => Promise<void>;
   clearWorkbenchImage: () => Promise<void>;
   setI2IParam: <K extends keyof I2IParams>(key: K, value: I2IParams[K]) => void;
@@ -509,7 +510,7 @@ interface AppState {
   // Core actions
   generate: () => Promise<void>;
   /** enhance: the canvas Enhance click (runs High; max = Enhance Max✨ with upscaled_enhance). */
-  generateI2I: (options?: { enhance?: { max: boolean } }) => Promise<void>;
+  generateI2I: (options?: { enhance: EnhanceRequest }) => Promise<void>;
   inpaint: () => Promise<void>;
   upscaleCurrentImage: () => Promise<void>;
   runDirectorTool: () => Promise<void>;
@@ -1455,10 +1456,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ wsRightWidth: Math.round(Math.max(WS_RIGHT_MIN, Math.min(WS_RIGHT_MAX, px))) });
   },
   saveWsWidths() {
-    try { localStorage.setItem(WIDTH_KEY, String(get().wsRightWidth)); } catch { /* Storage unavailable. */ }
+    const width = get().wsRightWidth;
+    try {
+      if (width === null) localStorage.removeItem(WIDTH_KEY);
+      else localStorage.setItem(WIDTH_KEY, String(width));
+    } catch { /* Storage unavailable. */ }
   },
   resetWsWidths() {
-    set({ wsRightWidth: WS_RIGHT_DEFAULT });
+    set({ wsRightWidth: null });
     get().saveWsWidths();
   },
 
@@ -1761,6 +1766,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if (loadRevision !== workbenchLoadRevision) return;
     if (result.ok && result.image) {
+      // A mode change adopts the saved original, never its embedded recipe or transient stream frame.
+      // A source chosen or painted while the file was being read always wins.
+      if (options?.adoptCurrent) {
+        const current = get();
+        if (current.workbenchImage || current.inpaintMask || current.currentImage?.filePath !== filePath) return;
+        const source: WorkingImage = { ...result.image, origin: { kind: "canvas" } };
+        set({ workbenchImage: source, i2iOriginalImage: source });
+        return;
+      }
       // History metadata may update prompts. Never let a delayed selection do
       // that after generation has begun; the paid request already owns a fixed
       // parameter snapshot and the editor must keep the user's current prompt.
@@ -2108,24 +2122,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const count = Math.max(1, state.batchCount);
     const intervalSeconds = count > 1 ? normalizeBatchIntervalSeconds(state.batchIntervalSeconds) : 0;
-    const sourceImage = state.i2iSourceMode === "original"
+    const enhance = options?.enhance;
+    const sourceImage = !enhance && state.i2iSourceMode === "original"
       ? state.i2iOriginalImage ?? state.workbenchImage
       : state.workbenchImage;
     const extras = buildExtras(state);
-    const i2i = { ...state.i2iParams, ...(options?.enhance?.max ? { upscaledEnhance: true } : {}) };
-    const outputSize = state.i2iSizeMode === "adaptive"
+    const i2i = enhance ? enhanceI2I(enhance, state.i2iParams.extraNoiseSeed) : { ...state.i2iParams };
+    const outputSize = enhance ? { width: enhance.width, height: enhance.height } : state.i2iSizeMode === "adaptive"
       ? adaptiveNAIImageSize(sourceImage.width, sourceImage.height, state.params)
       : { width: state.params.width, height: state.params.height };
     const params: GenerateParams = { ...state.params, ...outputSize };
     // Enhance runs on High (the V5 Full Effort toggle is a txt2img, img2img and inpaint setting).
-    if (options?.enhance) delete params.effort;
+    if (enhance) delete params.effort;
     workbenchLoadRevision += 1;
     // Every image of this click starts from the image of the click (its source is frozen with it).
     await queueManualClick(set, get, {
-      quote: (account) => ({ feature: "i2i", params, extras, batchCount: count, i2iParams: i2i, account }),
+      quote: (account) => ({ feature: "i2i", params, extras, batchCount: count, i2iParams: i2i, image: { width: sourceImage.width, height: sourceImage.height }, account }),
       actionLabel: count > 1 ? storeFormat(state.settings, "action.batchGenerate", { count }) : storeText(state.settings, "action.i2i"),
       request: { mode: "i2i", count, intervalSeconds, params, extras, i2i, ...withInputOrigins(state, sourceImage) },
-      options: { compareBefore: sourceImage, comparisonSurface: state.activeCanvasSurface, loadWorkbench: state.i2iSourceMode === "latest" },
+      options: { compareBefore: sourceImage, comparisonSurface: state.activeCanvasSurface, loadWorkbench: !enhance && state.i2iSourceMode === "latest" },
       sourcePath: sourceImage.filePath,
     });
   },

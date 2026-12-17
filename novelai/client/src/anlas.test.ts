@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateDirectorAnlas,
+  calculateFeatureAnlasQuote,
   calculateImageGenerationAnlas,
   calculateUpscaleAnlas,
 } from "./anlas";
@@ -122,6 +123,17 @@ describe("official Anlas pricing", () => {
     expect(quote("nai-diffusion-4-5-full", ["character", "costume"]).amount).toBe(10);
     expect(quote("nai-diffusion-4-5-full", ["costume"]).details?.join("\n")).not.toContain("Precise reference");
     expect(quote("nai-diffusion-4-full", ["character"]).details?.join("\n")).not.toContain("Precise reference");
+  });
+
+  it.each([false, true])("multiplies Img2Img including Enhance by the requested count (Max: %s)", upscaledEnhance => {
+    const quote = (batchCount: number) => calculateFeatureAnlasQuote({
+      feature: "i2i", params: DEFAULT_PARAMS, account: paidAccount, batchCount,
+      i2iParams: { strength: 0.7, noise: 0, extraNoiseSeed: 0, upscaledEnhance },
+    });
+    const single = quote(1).amount!;
+    expect(single).toBeGreaterThan(0);
+    expect(quote(3).amount).toBe(3 * single);
+    expect(quote(999).insufficient).toBe(true);
   });
 
   it("uses the official upscale pixel tier", () => {

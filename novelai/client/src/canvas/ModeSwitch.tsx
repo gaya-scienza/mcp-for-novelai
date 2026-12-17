@@ -1,5 +1,6 @@
 import { Icon, MenuButton, Seg } from '../ui';
 import { useUiText } from '../ui/i18n';
+import { returnToCanvas } from './proof-intent';
 import { useAppStore } from '../store';
 import { creativeMode, selectCreativeMode, useWorkbenchNavigation, type CreativeMode } from '../app/workbench-navigation';
 
@@ -17,11 +18,12 @@ export function useCanvasMode(): CreativeMode {
 export function ModeSwitch() {
   const mode = useCanvasMode();
   const { t } = useUiText();
-  const tools = POST.map(id => ({ id, label: t(`cv.post.${id}`), checked: mode === id, onSelect: () => selectCreativeMode(id) }));
+  const choose = (next: CreativeMode) => { returnToCanvas(); selectCreativeMode(next); };
+  const tools = POST.map(id => ({ id, label: t(`cv.post.${id}`), checked: mode === id, onSelect: () => choose(id) }));
   const selected = tools.find(tool => tool.checked);
   return <header className="cv-modes" data-testid="canvas-mode-switch">
     <h1 id="cv-heading">{t(selected ? 'cv.print' : 'cv.manuscript')}</h1>
-    <Seg<CreativeMode> label={t('cv.mode.label')} value={mode} onChange={selectCreativeMode} options={[
+    <Seg<CreativeMode> label={t('cv.mode.label')} value={mode} onChange={choose} options={[
       { value: 't2i', label: t('cv.mode.t2i') }, { value: 'i2i', label: t('cv.mode.i2i') }, { value: 'inpaint', label: t('cv.mode.inpaint') },
     ]} />
     <MenuButton entries={tools} label={t('cv.mode.post')} placement="bottom-end" minWidth={140}>

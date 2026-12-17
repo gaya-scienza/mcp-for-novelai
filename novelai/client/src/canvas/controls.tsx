@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import clsx from 'clsx';
 import { Icon, MenuButton, UiPortal, type IconName, type MenuEntry } from '../ui';
 import { localizedDesktopOptionLabel } from '../i18n';
@@ -9,8 +9,15 @@ import { localizedDesktopOptionLabel } from '../i18n';
  * built on the UI kit's menu, and an anchored popover. Text comes from the callers (src/ui/canvas.strings.ts).
  */
 
+/** Only the five manuscript headings register jump targets. Inpaint and the drawer are independent. */
+export type ParagraphId = 'cv-prompt' | 'cv-style' | 'cv-characters' | 'cv-neg' | 'cv-references';
+export const ParagraphIndex = createContext<Map<string, () => void> | null>(null);
+
 interface SectionProps {
   title?: ReactNode;
+  /** Supply a summary for a foldable section; compact sections start folded only while empty. */
+  summary?: string;
+  compact?: boolean;
   badge?: ReactNode;
   headerControl?: ReactNode;
   actions?: ReactNode;
@@ -20,15 +27,37 @@ interface SectionProps {
   testId?: string;
 }
 
-export function Section({ title, badge, headerControl, actions, children, className, changed, testId }: SectionProps) {
-  return <section className={clsx('cv-sec', changed && 'cv-changed', className)} data-testid={testId}>
+export function Section({ title, badge, headerControl, actions, children, className, changed, testId, summary, compact }: SectionProps) {
+  const node = useRef<HTMLElement>(null);
+  const index = useContext(ParagraphIndex);
+  const [fold, setFold] = useState<boolean>();
+  const canFold = summary !== undefined;
+  const folded = canFold && (fold ?? (!!compact && !summary.trim() && !changed));
+  useLayoutEffect(() => {
+    if (!index || !testId) return;
+    index.set(testId, () => {
+      if (canFold) setFold(false);
+      requestAnimationFrame(() => {
+        const behavior = document.documentElement.classList.contains('motion-reduced') ? 'instant' : 'smooth';
+        node.current?.scrollIntoView({ behavior, block: 'start', inline: 'nearest' });
+      });
+    });
+    return () => { index.delete(testId); };
+  }, [index, testId, canFold]);
+  const preview = folded && summary.trim();
+  return <section ref={node} onFocusCapture={compact ? event => { if (event.target instanceof HTMLTextAreaElement) setFold(false); } : undefined} className={clsx('cv-sec', changed && 'cv-changed', folded && 'is-folded', className)} data-testid={testId}>
     {title !== undefined || badge || headerControl || actions ? <div className="cv-sh">
-      {title !== undefined && <h2 className="cv-sh-t">{title}</h2>}
+      {title !== undefined && <h2 className="cv-sh-t">{canFold
+        ? <button className="cv-fold" type="button" aria-expanded={!folded} onClick={() => setFold(!folded)}>
+          <Icon name={folded ? 'right' : 'down'} size={13} />{title}
+        </button> : title}</h2>}
       {badge}
-      {headerControl}
-      {actions && <div className="cv-sh-a">{actions}</div>}
+      {preview ? <button className="cv-summary" type="button" onClick={() => setFold(false)}>{summary.slice(0, 120)}</button> : <>
+        {!folded && headerControl}
+        {actions && <div className="cv-sh-a" onClickCapture={folded ? () => setFold(false) : undefined}>{actions}</div>}
+      </>}
     </div> : null}
-    {children}
+    {!folded && children}
   </section>;
 }
 
@@ -59,7 +88,7 @@ export function NumberField({ value, onCommit, normalize = next => next, min, ma
     onChange={event => setDraft(event.target.value)} onBlur={event => commit(event.currentTarget.value)}
     onKeyDown={event => {
       if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
-      else if (event.key === 'Escape') { event.currentTarget.value = show(value); event.currentTarget.blur(); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); event.currentTarget.value = show(value); event.currentTarget.blur(); }
     }} />;
 }
 
@@ -114,7 +143,7 @@ export function HeadAction({ icon, children, onClick, title, disabled, testId, p
 
 /**
  * A panel anchored under (or above) a trigger, in the shared portal: closes on Escape, on a pointer press outside it
- * and its trigger, and when the window is resized. Used where a menu's plain items are not enough (preview images).
+ * and its trigger. It repositions on resize. Used where a menu's plain items are not enough (preview images).
  */
 export function Popover({ open, onClose, anchor, children, label, width = 320, className, placement = 'bottom-start' }: {
   open: boolean; onClose(): void; anchor: RefObject<HTMLElement | null>; children: ReactNode; label: string; width?: number; className?: string; placement?: 'bottom-start' | 'bottom-end';
@@ -123,40 +152,69 @@ export function Popover({ open, onClose, anchor, children, label, width = 320, c
   return <UiPortal><PopoverSurface onClose={onClose} anchor={anchor} label={label} width={width} className={className} placement={placement}>{children}</PopoverSurface></UiPortal>;
 }
 
+/** Place material pickers to the left of the binding, not over the words being edited. */
+export function popoverPosition(rect: Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>, width: number, height: number,
+  viewport: { width: number; height: number }, placement: 'bottom-start' | 'bottom-end', binding?: number) {
+  const margin = 8;
+  const available = Math.max(0, viewport.width - margin * 2);
+  const clampLeft = (left: number, size: number) => Math.max(margin, Math.min(left, viewport.width - size - margin));
+  if (binding !== undefined) {
+    const size = Math.min(available, Math.max(280, binding - margin * 2), Math.min(380, width));
+    const maxHeight = Math.min(560, viewport.height - margin * 2);
+    const top = Math.max(margin, Math.min(rect.top - 12, viewport.height - margin - maxHeight));
+    return { top, left: clampLeft(binding - size - margin, size), width: size, maxHeight };
+  }
+  const size = Math.min(width, available);
+  const below = viewport.height - rect.bottom - margin - 4, above = rect.top - margin - 4;
+  const up = height > below && above > below;
+  const maxHeight = Math.max(0, up ? above : below);
+  const top = up ? Math.max(margin, rect.top - 4 - Math.min(height, maxHeight)) : rect.bottom + 4;
+  return { top, left: clampLeft(placement === 'bottom-end' ? rect.right - size : rect.left, size), width: size, maxHeight };
+}
+
 function PopoverSurface({ onClose, anchor, children, label, width, className, placement }: { onClose(): void; anchor: RefObject<HTMLElement | null>; children: ReactNode; label: string; width: number; className?: string; placement: 'bottom-start' | 'bottom-end' }) {
   const panel = useRef<HTMLDivElement | null>(null);
-  const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+  const [position, setPosition] = useState<ReturnType<typeof popoverPosition> | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const place = useCallback(() => {
-    const rect = anchor.current?.getBoundingClientRect();
+    const trigger = anchor.current;
     const node = panel.current;
-    if (!rect || !node) return;
-    const margin = 8, height = node.offsetHeight;
-    const below = window.innerHeight - rect.bottom - margin - 4, above = rect.top - margin - 4;
-    const up = height > below && above > below;
-    const maxHeight = Math.max(160, up ? above : below);
-    const top = up ? Math.max(margin, rect.top - 4 - Math.min(height, maxHeight)) : rect.bottom + 4;
-    const preferred = placement === 'bottom-end' ? rect.right - width : rect.left;
-    const left = Math.min(Math.max(margin, preferred), window.innerWidth - width - margin);
-    setPosition(previous => previous && previous.top === top && previous.left === left && previous.maxHeight === maxHeight ? previous : { top, left, maxHeight });
+    if (!trigger || !node) return;
+    const binding = trigger.closest('.cv-right')?.getBoundingClientRect().left;
+    const next = popoverPosition(trigger.getBoundingClientRect(), width, node.offsetHeight,
+      { width: window.innerWidth, height: window.innerHeight }, placement, binding);
+    setPosition(previous => previous && previous.top === next.top && previous.left === next.left && previous.maxHeight === next.maxHeight && previous.width === next.width ? previous : next);
   }, [anchor, placement, width]);
-  useLayoutEffect(() => { place(); });
+  useLayoutEffect(() => {
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel.current!);
+    return () => observer.disconnect();
+  }, [place]);
   useEffect(() => {
     const down = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target || panel.current?.contains(target) || anchor.current?.contains(target)) return;
+      const target = event.target;
+      if (!(target instanceof Element) || panel.current?.contains(target) || anchor.current?.contains(target)) return;
+      if (target.closest('.ui-menu, [data-ui-portal]')) return;
       closeRef.current();
     };
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); anchor.current?.focus(); } };
-    const resize = () => closeRef.current();
+    // MenuButton's React handler handles and stops Escape before this document bubble listener.
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('.ui-menu, [data-ui-portal]')) return;
+      event.preventDefault(); closeRef.current(); anchor.current?.focus({ preventScroll: true });
+    };
     document.addEventListener('pointerdown', down, true);
-    document.addEventListener('keydown', key, true);
-    window.addEventListener('resize', resize);
-    return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); window.removeEventListener('resize', resize); };
-  }, [anchor]);
+    document.addEventListener('keydown', key);
+    window.addEventListener('resize', place);
+    return () => {
+      document.removeEventListener('pointerdown', down, true);
+      document.removeEventListener('keydown', key);
+      window.removeEventListener('resize', place);
+    };
+  }, [anchor, place]);
   return <div ref={panel} role="dialog" aria-label={label} className={clsx('cv-pop', className)}
-    style={{ position: 'fixed', width, top: position?.top ?? 0, left: position?.left ?? 0, maxHeight: position?.maxHeight, visibility: position ? undefined : 'hidden' }}>
+    style={{ position: 'fixed', width, ...position, visibility: position ? undefined : 'hidden' }}>
     {children}
   </div>;
 }

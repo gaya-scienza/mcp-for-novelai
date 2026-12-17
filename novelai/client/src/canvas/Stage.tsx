@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { Icon, IconButton, MenuButton, showToast, type MenuEntry } from '../ui';
 import { useUiText } from '../ui/i18n';
@@ -14,9 +14,10 @@ import { openInLibrary } from '../library/intent';
 import type { GenerationSourceMode } from '../workspace/source-selection';
 import type { GenerationPreviewEvent, HistoryItem } from '../types';
 import { ImageView } from './ImageView';
-import { I2ISourceSection, imageName, shownName } from './sections/source';
+import { SourceControl, imageName, shownName } from './sections/source';
 import { useCanvasMode, isPostMode } from './ModeSwitch';
 import { DraftUndoChip } from './DraftReview';
+import { useProofIntent } from './proof-intent';
 import { ProofStrip, useProofBrowser } from './ProofStrip';
 import { CurrentHandoff, HandoffStatus, PlateInfo, PlateTitle, ProofViewport } from './ProofViewport';
 import { PositionOverlay } from './PositionOverlay';
@@ -66,7 +67,12 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
   const browser = useProofBrowser(shown && { id: shownHistory?.id, name, fileUrl: shown.fileUrl, width: shown.width, height: shown.height });
   const proof = browser.state;
   const proofOpen = proof.kind !== 'idle';
-  const dropEnabled = superDrop || activeTab === 'generate' || activeTab === 'postprocess';
+  const dropEnabled = superDrop || inpaint || activeTab === 'generate' || activeTab === 'postprocess';
+  const returnToWork = useProofIntent(state => state.returnToWork);
+  // Close on transitions, never when the reader deliberately opens a new proof in the same mode.
+  useLayoutEffect(() => {
+    if (proofOpen) browser.close();
+  }, [mode, source?.filePath, returnToWork]);
 
   const stage = (image: ActionImage, target: GenerationSourceMode) => () => void stageImageInput(image, target, { kind: 'canvas' }).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' }));
   const actionImage: ActionImage | null = shown ? { id: shownHistory?.id, filePath: shown.filePath, fileUrl: shown.fileUrl, width: shown.width, height: shown.height, name } : null;
@@ -97,24 +103,29 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
     <div className={clsx('cv-binding', proof.kind === 'pair' && 'is-spread')}>
       <ProofStrip browser={browser} />
       <div className="cv-paper">
-        <div className="cv-vhost">
-          <div className={clsx('cv-viewport', dropOver && 'is-over', (inpaint || proofOpen) && 'is-hidden')} aria-hidden={inpaint || proofOpen || undefined} inert={inpaint || proofOpen} data-image-paste="drop" tabIndex={-1}
-            onDragOver={event => { if (!dropEnabled || !hasDraggedFiles(event.dataTransfer)) return; event.preventDefault(); setDropOver(true); }}
-            onDragLeave={() => setDropOver(false)}
-            onDrop={event => {
-              event.preventDefault(); setDropOver(false);
-              if (!dropEnabled) return;
-              void droppedImagePath(event.dataTransfer).then(filePath => { if (filePath) void stageImageInput({ filePath }, undefined, fileOrigin(filePath)).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' })); });
-            }}>
-            {dropOver && <div className="cv-drop"><span>{t('cv.drop')}</span></div>}
-            {!inpaint && <GenerationOverlay />}
+        <div className="cv-vhost" data-image-paste="drop" tabIndex={-1}
+          onDragOver={event => { if (!dropEnabled || !hasDraggedFiles(event.dataTransfer)) return; event.preventDefault(); setDropOver(true); }}
+          onDragLeave={() => setDropOver(false)}
+          onDrop={event => {
+            event.preventDefault(); setDropOver(false);
+            if (!dropEnabled || !hasDraggedFiles(event.dataTransfer)) return;
+            if (proofOpen) browser.close();
+            void droppedImagePath(event.dataTransfer).then(filePath => {
+              if (filePath) void stageImageInput({ filePath }, mode === 't2i' ? 'i2i' : mode, fileOrigin(filePath))
+                .catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' }));
+            });
+          }}>
+          {dropOver && <div className="cv-drop"><span>{t('cv.drop')}</span></div>}
+          {!proofOpen && <GenerationOverlay />}
+          <div className={clsx('cv-viewport', (inpaint || proofOpen) && 'is-hidden')} aria-hidden={inpaint || proofOpen || undefined} inert={inpaint || proofOpen}>
             {!inpaint && (shown ? <ImageView image={shown} before={currentImage ? before : null} alt={t('cv.img.alt')}
               title={<PlateTitle browser={browser} image={browser.shown!} current />}
-              meta={<><PlateInfo browser={browser} image={shown} history={shownHistory} />
+              meta={<>{imageMode && mode !== 't2i' && <SourceControl key={mode} mode={mode} />}
+                {shownHistory && <PlateInfo browser={browser} image={shown} history={shownHistory} showSize={shownHistory.filePath !== source?.filePath} />}
                 {match !== null && <span className="cv-match" data-testid="cv-match">{t(match ? 'cv.matches' : 'cv.changed')}</span>}
                 {!proofOpen && shownHistory && <CurrentHandoff key={shownHistory.id} historyId={shownHistory.id} />}</>}
               tools={<>{!before && browser.compareCurrent && <IconButton icon="compare" label={t('cv.proof.compare')} onClick={browser.compareCurrent} data-testid="cv-compare" />}{menu}</>} />
-              : <EmptyStage post={imageMode} />)}
+              : <EmptyStage mode={mode} />)}
           </div>
           {inpaintVisited && <div className={clsx('cv-viewport cv-viewport--inpaint', (!inpaint || proofOpen) && 'is-hidden')} aria-hidden={!inpaint || proofOpen || undefined} inert={!inpaint || proofOpen}>{inpaintStage}</div>}
           {proofOpen && <ProofViewport key={proof.kind} browser={browser} proof={proof} />}
@@ -122,9 +133,9 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
         {!proofOpen && <div className="cv-page-marks">
           <DraftUndoChip />
           <HandoffStatus browser={browser} />
+          {inpaint && source && <SourceControl mode="inpaint" />}
           {inpaint && menu}
         </div>}
-        {mode === 'i2i' && <I2ISourceSection />}
       </div>
     </div>
     <PositionOverlay image={proofOpen ? null : shown} />
@@ -134,13 +145,14 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
   </section>;
 }
 
-function EmptyStage({ post }: { post: boolean }) {
+function EmptyStage({ mode }: { mode: ReturnType<typeof useCanvasMode> }) {
   const { t } = useUiText();
   const isGenerating = useAppStore(state => state.isGenerating);
   if (isGenerating) return null;
   return <div className="cv-empty" data-testid="cv-empty">
     <span className="cv-empty-mark"><Icon name="sparkle" size={22} /></span>
-    <b>{post ? t('cv.empty.post') : t('cv.empty.title')}</b>
+    <b>{t(mode === 't2i' ? 'cv.empty.title' : 'cv.empty.post')}</b>
+    {mode !== 't2i' && <SourceControl mode={mode} empty />}
     <span className="ui-muted">{t('cv.empty.hint')}</span>
   </div>;
 }

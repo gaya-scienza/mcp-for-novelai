@@ -11,7 +11,7 @@ export function useProofData(): ProofData {
 }
 
 type ProofIntent = { seq: number; batchId?: string; historyId: string };
-export const useProofIntent = create<{ intent: ProofIntent | null }>(() => ({ intent: null }));
+export const useProofIntent = create<{ intent: ProofIntent | null; returnToWork: number }>(() => ({ intent: null, returnToWork: 0 }));
 let sequence = 0;
 export function openProofInCanvas(target: Omit<ProofIntent, 'seq'>) {
   useProofIntent.setState({ intent: { ...target, seq: ++sequence } });
@@ -22,4 +22,9 @@ export function consumeProofIntent(seq: number) {
   if (useProofIntent.getState().intent?.seq !== seq) return false;
   useProofIntent.setState({ intent: null });
   return true;
+}
+
+/** Only a new user action dismisses the proof, not a render or a change of prompt text. */
+export function returnToCanvas() {
+  useProofIntent.setState({ intent: null, returnToWork: ++sequence });
 }

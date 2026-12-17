@@ -1,12 +1,10 @@
-import { plainErrorMessage } from './host-errors/bridge';
-import { stageImageInput } from './app/ImageActions';
-import { fileOrigin } from './asset-library/reference-input';
 import { useShellRoute } from './shell/route';
 import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import { Icon } from "./ui";
 import { uiLangOf, uiText, useUiText } from "./ui/i18n";
-import { droppedImagePath, hasDraggedFiles } from "./drag-drop";
+import { SourceControl } from './canvas/sections/source';
+import { generationSource } from './canvas/scope';
 import {
   INPAINT_BRUSH_DIRECT_MAX,
   INPAINT_BRUSH_SLIDER_MAX,
@@ -60,7 +58,7 @@ const MASK_COLORS = ["#ffffff", "#000000", "#ef4444", "#7c3aed", "#06b6d4", "#22
  * 8×8-cell brush, the mask export, undo/redo, zoom, pan and compare are the old InpaintCanvas, unchanged.
  */
 export function InpaintCanvas() {
-  const workbenchImage = useAppStore((state) => state.workbenchImage);
+  const workbenchImage = useAppStore(state => generationSource(state, 'inpaint'));
   const currentImage = useAppStore((state) => state.currentImage);
   const comparisonBeforeImage = useAppStore((state) => state.comparisonBeforeImage);
   const comparisonSurface = useAppStore((state) => state.comparisonSurface);
@@ -107,7 +105,6 @@ export function InpaintCanvas() {
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const [compareEnabled, setCompareEnabled] = useState(Boolean(comparisonBeforeImage));
-  const [dropOver, setDropOver] = useState(false);
   const [brushSizeDraft, setBrushSizeDraft] = useState(String(brushSize));
   const [cells, setCells] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -150,7 +147,7 @@ export function InpaintCanvas() {
         () => decodeWorkspaceImage(savedMask),
         () => {
           const current = useAppStore.getState();
-          return !drawingRef.current && current.inpaintMask === savedMask && current.maskRevision === maskRevision && current.workbenchImage === workbenchImage;
+          return !drawingRef.current && current.inpaintMask === savedMask && current.maskRevision === maskRevision && generationSource(current, 'inpaint') === workbenchImage;
         },
         (image) => {
           ctx.drawImage(image, 0, 0);
@@ -547,32 +544,13 @@ export function InpaintCanvas() {
     }
   }
 
-  function handleImageDragOver(event: React.DragEvent<HTMLElement>) {
-    if (!hasDraggedFiles(event.dataTransfer)) return;
-    event.preventDefault();
-    setDropOver(true);
-  }
-
-  async function handleImageDrop(event: React.DragEvent<HTMLElement>) {
-    if (!hasDraggedFiles(event.dataTransfer)) return;
-    event.preventDefault();
-    setDropOver(false);
-    const filePath = await droppedImagePath(event.dataTransfer);
-    if (filePath) void stageImageInput({ filePath }, "inpaint", fileOrigin(filePath)).catch(error => useAppStore.getState().setToast(plainErrorMessage(error)));
-  }
-
-  const dropProps = {
-    onDragOver: handleImageDragOver,
-    onDragLeave: () => setDropOver(false),
-    onDrop: handleImageDrop,
-  };
   if (!workbenchImage) {
     return (
-      <div className="cv-ip cv-ip--empty" data-testid="cv-inpaint-stage" {...dropProps}>
-        {dropOver && <div className="cv-drop"><span>{t("cv.drop")}</span></div>}
+      <div className="cv-ip cv-ip--empty" data-testid="cv-inpaint-stage">
         <div className="cv-empty">
           <span className="cv-empty-mark"><Icon name="brush" size={22} /></span>
           <b>{t("cv.ip.empty")}</b>
+          <SourceControl mode="inpaint" empty />
           <span className="ui-muted">{t("cv.ip.emptyHint")}</span>
         </div>
       </div>
@@ -582,8 +560,7 @@ export function InpaintCanvas() {
   const minimumSize = brushShape === "round" ? 2 : 1;
   const tool = (on: boolean) => clsx("cv-tbtn", on && "is-on");
   return (
-    <div className="cv-ip" data-testid="cv-inpaint-stage" {...dropProps}>
-      {dropOver && <div className="cv-drop"><span>{t("cv.drop")}</span></div>}
+    <div className="cv-ip" data-testid="cv-inpaint-stage">
       <div className="cv-floattools" role="toolbar" aria-label={t("cv.ip.brush")} data-testid="cv-mask-tools">
         <button type="button" className={tool(brushMode === "paint")} aria-pressed={brushMode === "paint"} title={`${t("cv.ip.brush")} · B`} onClick={() => setBrushMode("paint")} data-testid="cv-tool-brush">
           <Icon name="brush" size={15} /><span className="cv-tb-label">{t("cv.ip.brush")}</span>

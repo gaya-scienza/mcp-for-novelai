@@ -285,7 +285,7 @@ export function calculateFeatureAnlasQuote({
       // Enhance Max✨: priced at the size it returns (about 2×, more than 1024×1024), so Opus pays for it too.
       const output = maxEnhanceOutputSize(positiveInt(params.width, 512), positiveInt(params.height, 512));
       const quote = calculateImageGenerationAnlas({
-        params: { ...params, ...output }, account, extras, alreadyEncodedVibes, batchCount: 1, action: "img2img", strength: i2iParams.strength ?? 1, forcePaid: true, executionModel: "",
+        params: { ...params, ...output }, account, extras, alreadyEncodedVibes, batchCount, action: "img2img", strength: i2iParams.strength ?? 1, forcePaid: true, executionModel: "",
       });
       return quote.ok ? { ...quote, details: [...(quote.details ?? []), `Enhance Max✨ is priced at its expected ${output.width}x${output.height} result and costs Anlas on Opus too.`] } : quote;
     }
@@ -294,7 +294,7 @@ export function calculateFeatureAnlasQuote({
       account,
       extras,
       alreadyEncodedVibes,
-      batchCount: 1,
+      batchCount,
       action: "img2img",
       strength: i2iParams?.strength ?? 1,
     });

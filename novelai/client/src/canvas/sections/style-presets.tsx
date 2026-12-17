@@ -10,7 +10,8 @@ import type { StylePromptPreset } from '../../types';
 import { Popover, Select } from '../controls';
 import type { RecipeScope } from '../scope';
 import { stylePresetAppliedStyle, stylePresetHas } from '../../style-preset';
-import { applyStylePresetToCanvas, stylePresetApplyOptions } from '../style-preset-apply';
+import { applyStylePresetToCanvas, stylePresetApplyOptions, type LockableField } from '../style-preset-apply';
+import { showStepToast } from '../guarded-undo';
 
 const EMPTY: StylePromptPreset[] = [];
 const EMPTY_GROUPS: string[] = [];
@@ -43,7 +44,13 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
   const [imagesFor, setImagesFor] = useState('');
   const [saving, setSaving] = useState(false);
   const settings = useAppStore(state => state.settings);
-  const options = stylePresetApplyOptions(settings);
+  // The picker keeps a locked Style or negative prompt (the library's apply takes the preset's text into a locked field).
+  const options = { ...stylePresetApplyOptions(settings), keepLocked: true };
+  // The locks only hold the base recipe (the separate inpaint recipe has none).
+  const lockedStyle = useAppStore(state => !(scope === 'inpaint' && state.inpaintRecipe) && !!state.settings?.lockStylePrompt);
+  const lockedNegative = useAppStore(state => !(scope === 'inpaint' && state.inpaintRecipe) && !!state.settings?.lockNegativePrompt);
+  const partName = (field: LockableField) => t(field === 'stylePrompt' ? 'cv.style.part.style' : 'cv.style.part.negative');
+  const lockedParts = [...(lockedStyle ? ['stylePrompt' as const] : []), ...(lockedNegative ? ['negativePrompt' as const] : [])].map(partName).join(t('c.listSep'));
   // The preset in use: the one whose style (artists and prompt) is the current Style.
   const inUse = (preset: StylePromptPreset) => stylePresetAppliedStyle(preset, options.allowText) === current.trim() && current.trim() !== '';
   const shown = presets.find(preset => preset.id === hovered) ?? presets.find(inUse);
@@ -56,8 +63,16 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
       if (written.params.includes('model')) await useAppStore.getState().refreshSettings();
     } catch (error) { showToast({ message: hostErrorText(error, language), tone: 'danger' }); return; }
     onClose();
-    const parts = [t('cv.style.part.style'), ...(written.negative ? [t('cv.style.part.negative')] : []), ...(written.params.length ? [t('cv.style.part.params')] : []), ...(written.character ? [t('cv.style.part.character')] : [])];
-    showToast({ message: parts.length > 1 ? t('cv.style.appliedParts', { name: preset.name, parts: parts.join(t('c.listSep')) }) : t('cv.style.applied', { name: preset.name }) });
+    const kept = written.kept.map(partName).join(t('c.listSep'));
+    // Nothing changed: every part it has is locked, or the recipe already holds all of it.
+    if (!written.step) {
+      showToast(written.kept.length ? { message: t('cv.style.lockedNothing', { name: preset.name, parts: kept }), tone: 'warn' } : { message: t('cv.style.unchanged', { name: preset.name }) });
+      return;
+    }
+    const parts = [...(written.style ? [t('cv.style.part.style')] : []), ...(written.negative ? [t('cv.style.part.negative')] : []), ...(written.params.length ? [t('cv.style.part.params')] : []), ...(written.character ? [t('cv.style.part.character')] : [])];
+    const message = parts.length === 1 && written.style ? t('cv.style.applied', { name: preset.name }) : t('cv.style.appliedParts', { name: preset.name, parts: parts.join(t('c.listSep')) });
+    // One step: 撤销 puts the settings and the first character from before back, unless they were edited since.
+    showStepToast(t, written.kept.length ? message + t('cv.style.keptLocked', { parts: kept }) : message, written.step);
   }
   async function setOption(key: 'stylePresetApplyParams' | 'stylePresetAllowText', value: boolean) {
     const state = useAppStore.getState();
@@ -85,6 +100,7 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
         })}
       </div>
       {shown && (shown.previewImages ?? []).length > 0 && <div className="cv-pop-preview">{(shown.previewImages ?? []).map(image => <img key={image.id} src={image.fileUrl} title={image.label || undefined} alt={`${shown.name} · ${image.label || image.name}`} />)}</div>}
+      {lockedParts && <div className="cv-note" data-testid="cv-style-locked"><Icon name="lock" size={13} /><span>{t('cv.style.lockNote', { parts: lockedParts })}</span></div>}
       <div className="cv-pop-opts" data-testid="cv-style-options">
         <label className="cv-inline-toggle cv-inline-toggle--row" title={t('cv.style.withParamsTip')}><span>{t('cv.style.withParams')}</span><Toggle checked={options.withParams} label={t('cv.style.withParams')} onChange={value => void setOption('stylePresetApplyParams', value)} /></label>
         <label className="cv-inline-toggle cv-inline-toggle--row" title={t('cv.style.allowTextTip')}><span>{t('cv.style.allowText')}</span><Toggle checked={options.allowText} label={t('cv.style.allowText')} onChange={value => void setOption('stylePresetAllowText', value)} /></label>

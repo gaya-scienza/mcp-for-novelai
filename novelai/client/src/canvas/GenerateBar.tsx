@@ -7,7 +7,9 @@ import { useQueueView } from '../workspace/queue-monitor';
 import { imagesAhead } from '../workspace/manual-batches';
 import { navigate } from '../shell/route';
 import type { AnlasQuoteFeature, AnlasQuoteResult } from '../types';
-import { useAnlasQuote, type QuoteOverride } from './anlas-quote';
+import { useAnlasQuote } from './anlas-quote';
+import type { EnhanceRequest } from '../workspace/generation-postprocess';
+import { returnToCanvas } from './proof-intent';
 import { NumberField } from './controls';
 
 const MAX_COUNT = 999;
@@ -33,8 +35,7 @@ export function costText(t: UiText, quote: AnlasQuoteResult | null, loading: boo
 
 export function GenerateBar({ feature, label, onRun, disabled = false, disabledReason = '', showCount = true, quoteOverride }: {
   feature: AnlasQuoteFeature; label?: string; onRun(): void; disabled?: boolean; disabledReason?: string; showCount?: boolean;
-  /** Enhance Max✨: the size and strength its click sends (quoted at the about-2× result, paid on Opus too). */
-  quoteOverride?: QuoteOverride;
+  quoteOverride?: EnhanceRequest;
 }) {
   const { t } = useUiText();
   const account = useAppStore(state => state.account);
@@ -49,7 +50,7 @@ export function GenerateBar({ feature, label, onRun, disabled = false, disabledR
   const cancel = useAppStore(state => state.cancel);
   const view = useQueueView();
   const ahead = imagesAhead(view.batches);
-  const { quote, loading } = useAnlasQuote(feature, quoteOverride);
+  const { quote, loading } = useAnlasQuote(feature, quoteOverride, disabled);
   const lastClick = useRef(0);
   const [resting, setResting] = useState(false);
   // A click the rest swallows is acknowledged on the button (已收到) until the rest ends: it was seen, not lost.
@@ -65,6 +66,7 @@ export function GenerateBar({ feature, label, onRun, disabled = false, disabledR
     if (preparing) return;
     lastClick.current = now;
     setResting(true);
+    returnToCanvas();
     onRun();
   };
   const current = batches.find(batch => batch.batchId === activeId) ?? batches[0];
@@ -73,8 +75,8 @@ export function GenerateBar({ feature, label, onRun, disabled = false, disabledR
   const estimate = quote?.source === 'estimate-formula' || quote?.source === 'estimate-fixed';
   const costTip = quote?.ok && typeof quote.amount === 'number' ? t(estimate ? 'cv.gen.costTip.estimate' : 'cv.gen.costTip.official', { b: balance }) : t('cv.gen.costTip.none', { b: balance });
   const tip = [ahead > 0 && t('cv.gen.ahead', { n: ahead }), costTip, quote?.insufficient && t('cv.gen.insufficient')].filter(Boolean).join(' · ');
-  const cost = costText(t, quote, loading);
-  const buttonLabel = swallowed && resting ? t('cv.gen.received') : preparing ? t('cv.gen.preparing') : ahead > 0 ? t('cv.gen.enqueue') : label;
+  const cost = disabled ? '' : costText(t, quote, loading);
+  const buttonLabel = swallowed && resting ? t('cv.gen.received') : preparing ? t('cv.gen.preparing') : ahead > 0 ? t('cv.gen.enqueue', { action: label ?? t('cv.gen') }) : label;
 
   return <div className="cv-genbar" data-testid="cv-genbar">
     {current && <div className="cv-gnote" data-testid="cv-manual-status">
@@ -84,7 +86,7 @@ export function GenerateBar({ feature, label, onRun, disabled = false, disabledR
       <button type="button" className="cv-hact" onClick={() => void togglePause()} data-testid="cv-manual-pause"><Icon name={current.status === 'paused' ? 'play' : 'pause'} size={12} />{t(current.status === 'paused' ? 'cv.gen.resume' : 'cv.gen.pause')}</button>
       <button type="button" className="cv-hact cv-hact--danger" title={t('cv.gen.stopTip')} onClick={() => void cancel()} data-testid="cv-manual-stop"><Icon name="stop" size={12} />{t('cv.gen.stop')}</button>
     </div>}
-    {disabled && disabledReason && cost !== disabledReason && <div className="cv-gnote cv-gnote--warn">{disabledReason}</div>}
+    {disabled && disabledReason && <div className="cv-gnote cv-gnote--warn">{disabledReason}</div>}
     <div className="cv-gn">
       {showCount && <div className="cv-stepper" role="group" aria-label={t('cv.gen.countLabel')}>
         <button type="button" aria-label={t('cv.gen.fewer')} disabled={count <= 1} onClick={() => setCount(count - 1)}><Icon name="minus" size={14} /></button>
@@ -92,8 +94,8 @@ export function GenerateBar({ feature, label, onRun, disabled = false, disabledR
         <button type="button" aria-label={t('cv.gen.more')} disabled={count >= MAX_COUNT} onClick={() => setCount(count + 1)}><Icon name="plus" size={14} /></button>
       </div>}
       {account.hasToken
-        ? <><small data-testid="cv-cost" className="cv-cost ui-num" title={tip}>{cost}</small>
-          <Tooltip content={tip}><button type="button" className={clsx('cv-genbtn', resting && 'is-resting', swallowed && resting && 'is-received')} data-testid="cv-generate" disabled={disabled || preparing} aria-busy={preparing || undefined} aria-disabled={resting || undefined}
+        ? <><small data-testid="cv-cost" className="cv-cost ui-num" title={disabled ? disabledReason : tip}>{cost}</small>
+          <Tooltip content={disabled ? disabledReason : tip}><button type="button" className={clsx('cv-genbtn', resting && 'is-resting', swallowed && resting && 'is-received')} data-testid="cv-generate" disabled={disabled || preparing} aria-busy={preparing || undefined} aria-disabled={resting || undefined}
           data-quote-amount={quote?.ok && typeof quote.amount === 'number' ? quote.amount : ''} data-quote-source={quote?.source ?? ''} data-ahead={ahead}
           onClick={run}>
           <Icon name="sparkle" size={17} />{buttonLabel ?? <><span className="cv-gen-default">{t('cv.gen')}</span><span className="cv-gen-draft">{t('cv.gen.draft')}</span></>}

@@ -43,6 +43,9 @@ afterEach(() => {
 describe('proof adoption controls', () => {
   it('adopts in one click on equal locked prompts, replacing only the adopted B action with one persistent undo', () => {
     const button = renderToStaticMarkup(<AdoptProofButton item={image} />);
+    const preview = renderToStaticMarkup(<AdoptProofButton item={image} preview />);
+    expect(preview).toContain('采用此稿参数');
+    expect(preview).not.toContain('采用 B');
     for (const token of ['proof-adopt', 'ui-btn--sm', 'ui-btn--agent', '采用 B 的参数']) expect(button).toContain(token);
     expect(setSetting).not.toHaveBeenCalled();
     useAppStore.setState({ params: { ...DEFAULT_PARAMS, positivePrompt: 'last edit' }, isGenerating: true, activeTab: 'inpaint' });
@@ -52,6 +55,7 @@ describe('proof adoption controls', () => {
     expect(getToasts()).toHaveLength(0);
     const actions = (id: string) => renderToStaticMarkup(<DraftUndoChip candidateId={id}><AdoptProofButton item={{ ...image, id }} /></DraftUndoChip>);
     expect(actions(image.id)).toContain('已采用 B 的参数');
+    expect(renderToStaticMarkup(<DraftUndoChip candidateId={image.id} preview />)).toContain('已采用此稿参数');
     expect(actions(image.id)).not.toContain('proof-adopt');
     const next = actions('next');
     expect(next).toContain('撤销采用');

@@ -8,7 +8,7 @@ import { adaptiveNAIImageSize, maxEnhanceInputSize, maxEnhanceOutputSize, NAI_MA
 import { Labeled, Section, Select, SliderField } from '../controls';
 import { useDraftGroups } from '../draft-model';
 import { DraftBadge } from '../DraftBadge';
-import { SourceCard } from './source';
+import { enhanceSampling, type EnhanceRequest } from '../../workspace/generation-postprocess';
 import { PromptTextarea } from '../PromptTextarea';
 import { setPromptField } from '../scope';
 
@@ -20,32 +20,17 @@ export function fitSizeWithinPixels(width: number, height: number, maxPixels: nu
   return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)), resized: true };
 }
 
-/**
- * Enhance, as the old EnhancePanel ran it (unchanged): the output size and the conservative strength and noise of the
- * magnitude are set for this click only, generateI2I freezes them into the manual batch, and the previous size,
- * strength, noise and size mode come back right after.
- */
+/** Never stage temporary output dimensions in the manuscript: the click may await a slow balance read. */
 export async function runEnhance() {
   const state = useAppStore.getState();
-  const { workbenchImage, params, i2iParams, i2iSizeMode, enhanceMagnitude: magnitude, enhanceScale } = state;
-  if (!workbenchImage) return;
-  const target = enhanceRequestSize(workbenchImage, enhanceScale, params);
+  const target = enhanceRequest(state);
   if (!target) return;
-  const previous = { width: params.width, height: params.height, strength: i2iParams.strength, noise: i2iParams.noise, sizeMode: i2iSizeMode };
-  state.setI2ISizeMode('custom');
-  state.applyParams({ width: target.width, height: target.height });
-  // Official Enhance is prompt-aware, but conservative defaults must keep the source pose/composition.
-  state.setI2IParam('strength', Math.min(0.48, 0.10 + magnitude * 0.034));
-  state.setI2IParam('noise', Math.min(0.22, 0.018 + magnitude * 0.014));
-  try {
-    await state.generateI2I({ enhance: { max: enhanceScale === 'max' } });
-  } finally {
-    const after = useAppStore.getState();
-    after.applyParams({ width: previous.width, height: previous.height });
-    after.setI2IParam('strength', previous.strength);
-    after.setI2IParam('noise', previous.noise);
-    after.setI2ISizeMode(previous.sizeMode);
-  }
+  await state.generateI2I({ enhance: target });
+}
+
+export function enhanceRequest({ workbenchImage, enhanceScale, enhanceMagnitude, params }: Pick<ReturnType<typeof useAppStore.getState>, 'workbenchImage' | 'enhanceScale' | 'enhanceMagnitude' | 'params'>): EnhanceRequest | null {
+  const size = workbenchImage && enhanceRequestSize(workbenchImage, enhanceScale, params);
+  return size && { width: size.width, height: size.height, ...enhanceSampling(enhanceMagnitude), max: enhanceScale === 'max' };
 }
 
 /**
@@ -65,17 +50,19 @@ export function useEnhanceTarget() {
   const source = useAppStore(state => state.workbenchImage);
   const params = useAppStore(state => state.params);
   const scale = useAppStore(state => state.enhanceScale);
+  const magnitude = useAppStore(state => state.enhanceMagnitude);
+  const request = enhanceRequest({ workbenchImage: source, enhanceScale: scale, enhanceMagnitude: magnitude, params });
   if (scale === 'max') {
     const available = supportsNAIMaxEnhance(params.model);
-    const input = source && available ? maxEnhanceInputSize(source.width, source.height) : null;
+    const input = request;
     const target = input ? maxEnhanceOutputSize(input.width, input.height) : null;
-    return { source, target, input, max: true, tooLarge: !available, limit: '', reason: available ? '' : t('cv.pp.maxV5') };
+    return { source, target, input, request, max: true, tooLarge: !available, limit: '', reason: available ? '' : t('cv.pp.maxV5') };
   }
   const requested = source ? resolveNAIEnhanceOutputSize(source.width, source.height, scale, params) : null;
   const tooLarge = Boolean(scale > 1 && requested?.exceedsLimit);
-  const target = source && requested ? tooLarge ? requested : adaptiveNAIImageSize(source.width * scale, source.height * scale, params) : null;
+  const target = tooLarge ? requested : request;
   const limit = tooLarge && target ? t('cv.pp.enhanceLimit', { size: `${target.width}×${target.height}`, pixels: (target.width * target.height).toLocaleString(), limit: NAI_MAX_PIXEL_AREA.toLocaleString() }) : '';
-  return { source, target, input: null, max: false, tooLarge, limit, reason: tooLarge ? t('cv.pp.enhanceFix') : '' };
+  return { source, target, input: null, request, max: false, tooLarge, limit, reason: tooLarge ? t('cv.pp.enhanceFix') : '' };
 }
 
 export function EnhanceSettings() {
@@ -89,8 +76,7 @@ export function EnhanceSettings() {
   const { source, target, input, max, limit, reason } = useEnhanceTarget();
   const marked = useDraftGroups().has('enhance');
   return <>
-    <Section testId="cv-pp-source" className="cv-source-section"><SourceCard mode="enhance" /></Section>
-    <Section testId="cv-pp-enhance" title={t('cv.post.enhance')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
+    <Section className="cv-print" testId="cv-pp-enhance" title={t('cv.post.enhance')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
       <div className="cv-row cv-enhance-size">
         <Seg<'1' | '2' | 'max'> size="sm" label={t('cv.pp.scale')} value={String(scale) as '1' | '2' | 'max'} onChange={value => useAppStore.setState({ enhanceScale: value === 'max' ? 'max' : Number(value) as 1 | 2 })} options={[
           { value: '1', label: '1×', title: t('cv.pp.keep') }, { value: '2', label: '2×', title: t('cv.pp.double') },
@@ -99,12 +85,12 @@ export function EnhanceSettings() {
         {source && target && <span className="ui-num" data-testid="cv-pp-size"><span className="cv-enhance-from">{source.width}×{source.height} → </span>{max && '≈'}{target.width}×{target.height}</span>}
       </div>
       {limit && <p className="cv-note cv-note--warn">{limit}</p>}
-      {source && target && input?.resized && <small className="cv-hint ui-muted">{t('cv.pp.outMaxResized', { from: `${source.width}×${source.height}`, mid: `${input.width}×${input.height}`, to: `${target.width}×${target.height}` })}</small>}
+      {source && target && input && (input.width !== source.width || input.height !== source.height) && <small className="cv-hint ui-muted">{t('cv.pp.outMaxResized', { from: `${source.width}×${source.height}`, mid: `${input.width}×${input.height}`, to: `${target.width}×${target.height}` })}</small>}
       {max && !reason && <small className="cv-hint cv-hint--warn" data-testid="cv-pp-max-note">{t('cv.pp.maxNote')}</small>}
       <SliderField inline label={t('cv.pp.magnitude')} value={magnitude} min={1} max={10} step={1} normalize={value => Math.min(10, Math.max(1, Math.round(value)))} onChange={value => useAppStore.setState({ enhanceMagnitude: value })} testId="cv-pp-magnitude" />
       <small className="cv-hint ui-faint">{t('cv.pp.magnitudeTip')}</small>
     </Section>
-    <Section testId="cv-pp-prompt" title={t('cv.prompt')} actions={<button type="button" className="cv-link" onClick={() => selectCreativeMode('t2i')}>{t('cv.pp.editPrompt')} →</button>}>
+    <Section className="cv-print" testId="cv-pp-prompt" title={t('cv.prompt')} actions={<button type="button" className="cv-link" onClick={() => selectCreativeMode('t2i')}>{t('cv.pp.editPrompt')} →</button>}>
       <small className="cv-hint ui-muted">{t('cv.pp.usesPrompt')}</small>
       <PromptTextarea value={prompt} onChange={next => setPromptField('base', 'positivePrompt', next)} model={model} enabled={autoComplete} rows={3} testId="cv-positive"
           ariaLabel={t('cv.tab.pos')} placeholder={t('cv.posPlaceholder')} />
@@ -136,8 +122,7 @@ export function UpscaleSettings() {
     return <button key={value} type="button" className={clsx('cv-size', scale === value && 'is-on')} aria-pressed={scale === value} data-testid={`cv-pp-upscale-${value}`} onClick={() => setScale(value)}><b>{value}×</b>{size ? <span className="ui-num">{size}</span> : null}</button>;
   };
   return <>
-    <Section testId="cv-pp-source" className="cv-source-section"><SourceCard mode="upscale" /></Section>
-    <Section testId="cv-pp-upscale" title={t('cv.post.upscale')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
+    <Section className="cv-print" testId="cv-pp-upscale" title={t('cv.post.upscale')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
       <div className="cv-sizes" role="group" aria-label={t('cv.pp.scale')}>{option(2)}{option(4)}</div>
       {source && output && <p className={clsx('cv-note', limit && 'cv-note--warn')} data-testid="cv-pp-size">{limit || (prepared?.resized
         ? t('cv.pp.outResized', { from: `${source.width}×${source.height}`, mid: `${prepared.width}×${prepared.height}`, to: `${output.width}×${output.height}` })
@@ -161,8 +146,7 @@ export function DirectorSettings() {
   const prepared = source ? fitSizeWithinPixels(source.width, source.height, MAX_NAI_DIRECTOR_INPUT_PIXELS) : null;
   const marked = useDraftGroups().has('director');
   return <>
-    <Section testId="cv-pp-source" className="cv-source-section"><SourceCard mode="director" /></Section>
-    <Section testId="cv-pp-director" title={t('cv.pp.tool')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
+    <Section className="cv-print" testId="cv-pp-director" title={t('cv.pp.tool')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
       <div className="cv-tools" role="radiogroup" aria-label={t('cv.pp.tool')} onKeyDown={event => {
         const next = segNextValue(DIRECTOR_TOOLS, tool, event.key);
         if (!next) return;
@@ -177,9 +161,9 @@ export function DirectorSettings() {
       {tool === 'colorize' && <Labeled label={t('cv.pp.colorize')}><TextInput value={options.colorizePrompt} placeholder={t('cv.pp.colorizePlaceholder')} aria-label={t('cv.pp.colorize')} data-testid="cv-pp-colorize" onChange={event => setOption('colorizePrompt', event.target.value)} /></Labeled>}
       {tool === 'emotion' && <>
         <Labeled label={t('cv.pp.emotion')}><Select<EmotionValue> label={t('cv.pp.emotion')} value={options.emotion} onChange={value => setOption('emotion', value)} options={EMOTION_OPTIONS.map(item => ({ value: item.value, label: t(`cv.pp.emotion.${item.value}` as never) }))} /></Labeled>
-        <SliderField label={t('cv.pp.emotionLevel')} value={options.emotionLevel} min={0} max={5} step={1} normalize={value => Math.min(5, Math.max(0, Math.round(value)))} onChange={value => setOption('emotionLevel', value)} />
+        <SliderField inline label={t('cv.pp.emotionLevel')} value={options.emotionLevel} min={0} max={5} step={1} normalize={value => Math.min(5, Math.max(0, Math.round(value)))} onChange={value => setOption('emotionLevel', value)} />
       </>}
-      <SliderField label={t('cv.pp.defry')} value={options.defry} min={0} max={5} step={1} normalize={value => Math.min(5, Math.max(0, Math.round(value)))} onChange={value => setOption('defry', value)} testId="cv-pp-defry" />
+      <SliderField inline label={t('cv.pp.defry')} value={options.defry} min={0} max={5} step={1} normalize={value => Math.min(5, Math.max(0, Math.round(value)))} onChange={value => setOption('defry', value)} testId="cv-pp-defry" />
       {source && prepared?.resized && <p className="cv-note" data-testid="cv-pp-size">{t('cv.pp.protect', { prepared: `${prepared.width}×${prepared.height}` })}</p>}
     </Section>
   </>;

@@ -14,12 +14,13 @@ import { useAppStore } from '../store';
 import { CanvasPage } from './CanvasPage';
 import { DEFAULT_PARAMS } from '../types';
 import { uiText } from '../ui/i18n';
+import * as monitor from '../workspace/queue-monitor';
 import { setWorkspaceRuntime } from '../workspace/runtime';
 import type { WorkspaceController, WorkspaceView } from '../workspace/controller';
 import { InpaintSettings, useInpaintBlock } from './sections/inpaint';
 import { ModelSection, PromptSection, StyleSection } from './sections/prompt';
 import { ParamsSection, ParamStrip } from './sections/params';
-import { I2ISourceSection } from './sections/source';
+import { I2ISettings, SourceControl } from './sections/source';
 import { Section } from './controls';
 import { CharactersSection } from './sections/characters';
 import { ReferencesSection } from './sections/references';
@@ -140,11 +141,48 @@ describe('manuscript rail', () => {
       ]);
       expect(html).toMatch(/01<.*sailor,  blue shirt.*02<.*fisher, green coat.*base negative.*cv-references.*cv-param-strip.*cv-genbar/s);
       expect(html).not.toMatch(/cv-ip-source|cv-i2i-source|cv-params"|cv-model-select/);
+      expect(html).toMatch(/cv-paragraphs.*jump-cv-prompt.*jump-cv-style.*jump-cv-characters.*jump-cv-neg.*jump-cv-references.*cv-scroll/s);
+      expect(html.includes('cv-i2i-settings')).toBe(generateMode === 'i2i');
     }
     const enhance = renderToStaticMarkup(<EnhanceSettings />);
     expect(inputs(enhance)).toEqual([expect.stringMatching(/rows="3".*data-testid="cv-positive"/)]);
     expect(enhance).toContain('>base composition</textarea>');
     expect(enhance).not.toContain('base negative');
+  });
+
+  it('folds empty unlocked paragraphs to their headings without hiding a locked or nonempty field', () => {
+    useAppStore.setState({ settings: { ...useAppStore.getState().settings!, lockStylePrompt: false, lockNegativePrompt: false }, params: { ...DEFAULT_PARAMS, stylePrompt: '', negativePrompt: '' } });
+    const empty = renderToStaticMarkup(<CanvasPage />);
+    expect(empty.match(/class="cv-fold" type="button" aria-expanded="false"/g)).toHaveLength(2);
+    expect(empty).toContain('cv-style-presets');
+    expect(empty).toContain('cv-negative-library');
+    expect(inputs(empty).map(input => input.match(/data-testid="([^"]+)"/)?.[1])).toEqual(['cv-positive', 'cv-char-prompt-1']);
+    useAppStore.setState({ settings: { ...useAppStore.getState().settings!, lockStylePrompt: true }, params: { ...DEFAULT_PARAMS, stylePrompt: '', negativePrompt: 'A long paragraph. '.repeat(140) } });
+    const full = renderToStaticMarkup(<CanvasPage />);
+    expect(full).toContain('data-testid="cv-negative"');
+    expect(full).toContain('data-testid="cv-style-input"');
+    expect(full).not.toContain('cv-weights');
+  });
+
+  it('keeps a single local/gallery chooser on the plate, not another one on the settings sheet', () => {
+    useAppStore.setState({ workbenchImage: null });
+    for (const mode of ['inpaint', 'i2i', 'upscale', 'enhance', 'director'] as const) {
+      const html = renderToStaticMarkup(<SourceControl mode={mode} empty />);
+      expect(html).toContain('cv-source-pick');
+      expect(html).toContain('cv-source-library');
+      expect(html.match(/type="file"/g)).toHaveLength(1);
+    }
+    expect(renderToStaticMarkup(<><I2ISettings /><InpaintSettings /><EnhanceSettings /><UpscaleSettings /><DirectorSettings /></>)).not.toMatch(/cv-source-pick|cv-source-replace|cv-pp-source|cv-ip-source/);
+  });
+
+  it.each(['inpaint', 'i2i', 'upscale', 'enhance', 'director'] as const)('states why %s is disabled and shows no price when no input exists', mode => {
+    useAppStore.setState({ workbenchImage: null, account: { hasToken: true },
+      ...(mode === 'director' || mode === 'upscale' ? { activeTab: 'postprocess', postprocessMode: mode }
+        : mode === 'inpaint' ? { activeTab: 'inpaint' } : { activeTab: 'generate', generateMode: mode }) });
+    const html = renderToStaticMarkup(<CanvasPage />);
+    expect(html).toContain(en('cv.gen.noImage'));
+    expect(html).toMatch(/data-testid="cv-generate"[^>]+disabled=""[^>]+data-quote-amount=""/);
+    expect(html).toMatch(/data-testid="cv-cost"[^>]*><\/small>/);
   });
 
   it('exposes model, size, sampling, schedule and output only inside the desk', () => {
@@ -153,7 +191,8 @@ describe('manuscript rail', () => {
       expect(desk).toContain(`data-testid="${id}"`);
       expect(strip('t2i')).not.toContain(`data-testid="${id}"`);
     }
-    expect(text(strip('t2i'))).toContain('V4.5 Full · Anime 832×1216 #111');
+    expect(text(strip('t2i'))).toMatch(/V4.5 Full · Anime 832×1216 .*steps · CFG .*#111/);
+    for (const part of ['model', 'size', 'sampling', 'seed', 'seed-mode']) expect(strip('t2i')).toContain(`data-testid="cv-strip-${part}"`);
   });
 
   it('shows the execution steps at Medium, preserving the editable negative for High', () => {
@@ -173,7 +212,10 @@ describe('manuscript rail', () => {
   it('uses the same original/latest image for the thumbnail, adaptive settings and index; noise seed stays in settings', () => {
     useAppStore.setState({ i2iSourceMode: 'original', i2iSizeMode: 'adaptive', i2iOriginalImage: { ...source, width: 512, height: 768 },
       params: { ...DEFAULT_PARAMS, width: 1024, height: 1024 }, charCaptions: [{ id: 'a', prompt: 'one', useCoords: true, x: 0, y: 1 }] });
-    const card = renderToStaticMarkup(<I2ISourceSection />);
+    const card = renderToStaticMarkup(<SourceControl mode="i2i" />);
+    expect(card).toContain('cv-source-replace');
+    expect(card).not.toContain('cv-i2i-strength');
+    expect(renderToStaticMarkup(<I2ISettings />)).toContain('cv-i2i-strength');
     expect(text(card)).toContain('512×768');
     expect(text(card)).not.toContain(en('cv.i2i.noiseSeed'));
     expect(text(renderToStaticMarkup(<ParamsSection imageToImage />))).toContain(en('cv.i2i.noiseSeed'));
@@ -181,7 +223,8 @@ describe('manuscript rail', () => {
     const characters = renderToStaticMarkup(<CharactersSection />);
     expect(characters).toContain('data-testid="cv-char-position"');
     expect(characters).not.toContain('cv-pad');
-    expect(characters).toMatch(/Character 1 · Left–right.*value="0".*Character 1 · Top–bottom.*value="1"/s);
+    expect(characters).not.toMatch(/cv-char-xy|type="number"/);
+    expect(characters).toContain('0.00, 1.00');
     useAppStore.setState({ i2iSourceMode: 'latest' });
     expect(strip('i2i')).toContain('1216×832');
     useAppStore.setState({ i2iSizeMode: 'custom' });
@@ -218,6 +261,16 @@ describe('post tools', () => {
 });
 
 describe('cost beside the generate button', () => {
+  it('keeps the concrete action name when another batch is already running', () => {
+    const queue = vi.spyOn(monitor, 'useQueueView').mockReturnValue({ loaded: true, error: '', batches: [{ batchId: 'running-batch', status: 'running', items: [{ status: 'running' }] } as never] });
+    try {
+      useAppStore.setState({ account: { hasToken: true }, activeTab: 'generate', generateMode: 't2i' });
+      expect(renderToStaticMarkup(<CanvasPage />)).toContain('Generate · Queue');
+      useAppStore.setState({ activeTab: 'postprocess', postprocessMode: 'upscale', upscaleScale: 2 });
+      expect(renderToStaticMarkup(<CanvasPage />)).toContain('Upscale 2× · Queue');
+    } finally { queue.mockRestore(); }
+  });
+
   it('reads free, estimated, official, loading and the reasons', () => {
     const t = (key: Parameters<typeof uiText>[1], params?: Record<string, string | number>) => en(key, params);
     expect(costText(t, { ok: true, amount: 0, source: 'official-api' } as never, false)).toBe(en('cv.gen.free'));
