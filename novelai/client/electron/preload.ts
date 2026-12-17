@@ -155,6 +155,8 @@ contextBridge.exposeInMainWorld("naiDesktop", bridgeSafeApi({
   },
   suggestTags: (model: string, prompt: string) =>
     ipcRenderer.invoke("nai:suggestTags", model, prompt),
+  lookupTags: (names: string[]) =>
+    ipcRenderer.invoke("nai:lookupTags", names),
   readClipboardImageFiles: () => ipcRenderer.invoke("imageInput:readClipboard"),
   savePastedImageFiles: (images: Array<{name:string;bytes:Uint8Array}>) => ipcRenderer.invoke("imageInput:save", images),
   loadImage: () => ipcRenderer.invoke("nai:loadImage"),

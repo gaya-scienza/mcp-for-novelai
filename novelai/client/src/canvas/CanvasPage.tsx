@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import clsx from 'clsx';
+import { Seg } from '../ui';
 import { useUiText } from '../ui/i18n';
 import { useAppStore, WS_RIGHT_DEFAULT, WS_RIGHT_MAX, WS_RIGHT_MIN } from '../store';
 import { ModeSwitch, useCanvasMode } from './ModeSwitch';
@@ -13,6 +15,8 @@ import { ParagraphIndex, type ParagraphId } from './controls';
 import { ParamStrip } from './sections/params';
 import { InpaintSettings, useInpaintBlock } from './sections/inpaint';
 import { DirectorSettings, EnhanceSettings, UpscaleSettings, runEnhance, useEnhanceTarget, useUpscaleTarget } from './sections/post';
+import { ProofCherryPick } from './ProofCherryPick';
+import { usePromptView, type PromptViewMode } from './prompt-view';
 import './canvas.css';
 
 export interface CanvasPageProps {
@@ -28,6 +32,7 @@ export function CanvasPage({ inpaintStage }: CanvasPageProps) {
   const [open, setOpen] = useState(false);
   const [index] = useState(() => new Map<string, () => void>());
   const manuscript = mode === 't2i' || mode === 'i2i';
+  const hasPromptEditor = manuscript || mode === 'inpaint' || mode === 'enhance';
   const sheet = manuscript ? 'manuscript' : mode;
   useLayoutEffect(() => { setOpen(false); scroll.current?.scrollTo(0, 0); }, [sheet]);
   useLayoutEffect(() => { if (mode !== 't2i') void prepareCanvasSource(); }, [mode]);
@@ -36,10 +41,11 @@ export function CanvasPage({ inpaintStage }: CanvasPageProps) {
     <Binding column={page} />
     <aside ref={page} className="cv-right" aria-labelledby="cv-heading" data-testid="cv-right" style={{ width: width ?? undefined }}>
       <ModeSwitch />
-      {manuscript && <ManuscriptNav onJump={id => index.get(id)?.()} />}
+      {hasPromptEditor && <RecipeToolbar showNav={manuscript} onJump={id => index.get(id)?.()} />}
       {mode === 'i2i' && <I2ISettings />}
       <div className="cv-leaf">
         <div ref={scroll} className="cv-scroll" data-testid="cv-scroll">
+          {manuscript && <ProofCherryPick />}
           {manuscript ? <ParagraphIndex.Provider value={index}>
             <PromptSection />
             <StyleSection />
@@ -58,23 +64,47 @@ export function CanvasPage({ inpaintStage }: CanvasPageProps) {
   </div>;
 }
 
-/** The navigation stays put above the scrolling manuscript. Count code points as in the field footer. */
-function ManuscriptNav({ onJump }: { onJump(id: ParagraphId): void }) {
-  const { t } = useUiText();
-  const positive = useAppStore(state => Array.from(state.params.positivePrompt).length);
-  const style = useAppStore(state => Array.from(state.params.stylePrompt).length);
+/** Self-evident view switch (`Tags | Text` + `Gloss`) paired with compact section anchors. */
+function RecipeToolbar({ showNav, onJump }: { showNav: boolean; onJump(id: ParagraphId): void }) {
+  const { t, lang } = useUiText();
+  const viewMode = usePromptView(state => state.mode);
+  const gloss = usePromptView(state => state.gloss);
+  const setMode = usePromptView(state => state.setMode);
+  const toggleGloss = usePromptView(state => state.toggleGloss);
   const chars = useAppStore(state => state.charCaptions.length);
-  const negative = useAppStore(state => Array.from(state.params.negativePrompt).length);
   const references = useAppStore(state => state.vibeImages.length + state.preciseReferences.length);
-  const entries: [ParagraphId, string, number][] = [
-    ['cv-prompt', t('cv.tab.pos'), positive], ['cv-style', t('cv.style'), style], ['cv-characters', t('cv.chars'), chars],
-    ['cv-neg', t('cv.tab.neg'), negative], ['cv-references', t('cv.nav.refs'), references],
+  const entries: [ParagraphId, string, number | null][] = [
+    ['cv-prompt', t('cv.tab.pos'), null],
+    ['cv-style', t('cv.style'), null],
+    ['cv-characters', t('cv.chars'), chars > 0 ? chars : null],
+    ['cv-neg', t('cv.tab.neg'), null],
+    ['cv-references', t('cv.nav.refs'), references > 0 ? references : null],
   ];
-  return <nav className="cv-paragraphs" aria-label={t('cv.nav.label')} data-testid="cv-paragraphs">
-    {entries.map(([id, label, count]) => <button type="button" key={id} onClick={() => onJump(id)} data-testid={`jump-${id}`}>
-      {label}<small className="ui-num">{count}</small>
-    </button>)}
-  </nav>;
+  return <div className="cv-toolbar" data-testid="cv-toolbar">
+    <div className="cv-viewbar">
+      <Seg<PromptViewMode> size="sm" label={t('cv.view.label')} value={viewMode} onChange={setMode} options={[
+        { value: 'blocks', label: t('cv.view.blocks') },
+        { value: 'text', label: t('cv.view.text') },
+      ]} />
+      {viewMode === 'blocks' && lang === 'zh' && (
+        <button
+          type="button"
+          className={clsx('cv-gloss-btn', gloss && 'is-on')}
+          aria-pressed={gloss}
+          title={t('cv.view.glossTip')}
+          data-testid="cv-toggle-gloss"
+          onClick={toggleGloss}
+        >
+          {t('cv.view.gloss')}
+        </button>
+      )}
+    </div>
+    {showNav && <nav className="cv-paragraphs" aria-label={t('cv.nav.label')} data-testid="cv-paragraphs">
+      {entries.map(([id, label, count]) => <button type="button" key={id} onClick={() => onJump(id)} data-testid={`jump-${id}`}>
+        {label}{count !== null && <small className="ui-num">{count}</small>}
+      </button>)}
+    </nav>}
+  </div>;
 }
 
 /** The right sheet grows to the left. Read its rendered width, including the responsive default. */

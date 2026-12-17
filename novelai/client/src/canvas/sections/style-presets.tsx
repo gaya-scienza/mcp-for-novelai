@@ -11,6 +11,7 @@ import { Popover, Select } from '../controls';
 import type { RecipeScope } from '../scope';
 import { stylePresetAppliedStyle, stylePresetHas } from '../../style-preset';
 import { applyStylePresetToCanvas, stylePresetApplyOptions, type LockableField } from '../style-preset-apply';
+export { stylePresetAppliedStyle, stylePresetApplyOptions };
 import { showStepToast } from '../guarded-undo';
 
 const EMPTY: StylePromptPreset[] = [];

@@ -8,6 +8,7 @@ import { useUiText } from '../ui/i18n';
 import { useCanvasMode } from './ModeSwitch';
 import { returnToCanvas, useProofData } from './proof-intent';
 import { useCanvasSize } from './scope';
+import { CHAR_COLOR_VARS } from './sections/characters';
 import './position.css';
 
 type Point = { x: number; y: number };
@@ -111,7 +112,8 @@ function PositionPlate({ mode, image, selected }: { mode: 't2i' | 'i2i'; image: 
       <div className="cv-pad" style={{ width: `min(100cqw, ${100 * width / height}cqh)`, aspectRatio: width / height }}>
         {image && image.width * height === image.height * width && <img alt="" draggable={false} src={image.fileUrl} />}
         {captions.map(({ id, x, y }, i) => <button type="button" className="cv-pad-marker" key={id} ref={active.id === id ? marker : undefined}
-          data-selected={active.id === id || undefined} data-testid={`cv-char-marker-${i + 1}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+          data-selected={active.id === id || undefined} data-testid={`cv-char-marker-${i + 1}`}
+          style={{ left: `${x * 100}%`, top: `${y * 100}%`, ['--cv-char-ink' as string]: CHAR_COLOR_VARS[i % CHAR_COLOR_VARS.length] }}
           aria-label={`${t('cv.chars.marker', { n: i + 1 })} · ${t('cv.char.at', { x: x.toFixed(2), y: y.toFixed(2) })}`}
           onFocus={() => { if (active.id !== id) openPosition(id); }}
           onPointerDown={e => {

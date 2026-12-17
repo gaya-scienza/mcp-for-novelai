@@ -42,8 +42,16 @@ async function main(argv) {
     await page.captureConsole();
 
     const draft = '1girl, lighthouse, night sky, dev-tools smoke';
+    const adder = '[data-testid="cv-positive-blocks"] [data-testid="cv-tag-adder"]';
     const positive = 'textarea[data-testid="cv-positive"]';
     const checkDraft = async () => {
+      const chips = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-testid="cv-positive-blocks"] [data-testid="cv-tag-chip"]')].map(n => n.dataset.tag).join(', ')
+      );
+      if (chips) {
+        if (chips !== draft) throw new ToolError('draft_changed', 'Read-only preview changed the tag blocks.', { chips });
+        return;
+      }
       const value = await page.evaluate(selector => document.querySelector(selector)?.value, positive);
       if (value !== draft) throw new ToolError('draft_changed', 'Read-only preview changed the manuscript.', { value });
     };
@@ -60,7 +68,8 @@ async function main(argv) {
       const top = await page.evaluate(selector => document.querySelector(selector).scrollTop, track);
       if (top <= 0 || Math.abs(position.top - top) > 1) throw new ToolError('proof_scroll', 'The vertical proof strip did not scroll.', position);
       await page.scroll(track, { deltaY: -position.height, settleMs: 300 });
-      await page.type(positive, draft, { clear: true });
+      await page.type(adder, draft, { clear: true });
+      await page.key('Enter');
       await checkDraft();
     });
     const gallery = '[data-testid="library-page"]';

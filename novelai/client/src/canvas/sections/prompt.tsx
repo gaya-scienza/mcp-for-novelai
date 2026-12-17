@@ -9,6 +9,9 @@ import { normalizePrompt, DEFAULT_NORMALIZE_OPTIONS, NORMALIZE_LABELS, type Norm
 import { DEFAULT_MODEL_FOR_MODE, NAI_MODELS, supportsNAIModelMode, type GenerateParams, type ModelMode, type PromptTemplate } from '../../types';
 import { naiEffortOf, supportsNAIEffort, type NAIEffort } from '../../nai-effort';
 import { PromptTextarea } from '../PromptTextarea';
+import { PromptBlockEditor } from '../PromptBlockEditor';
+import { usePromptView } from '../prompt-view';
+import { stylePresetAppliedStyle, stylePresetApplyOptions } from './style-presets';
 import { HeadAction, Section, Select, optionLabel } from '../controls';
 import { StylePresetPicker } from './style-presets';
 import { setPromptField, useRecipe, type PositiveOverride, type RecipeScope } from '../scope';
@@ -122,6 +125,8 @@ export function PromptSection({ scope = 'base', positive, negative = false, effo
   const lastPicker = useRef(picker);
   if (picker) lastPicker.current = picker;
   const related = useMemo(() => relatedTags(value, 8), [value]);
+  const viewMode = usePromptView(state => state.mode);
+  const isText = viewMode === 'text';
   const tagCount = useMemo(() => value.trim().split(',').filter(part => part.trim().length > 0).length, [value]);
   const charCount = useMemo(() => Array.from(value).length, [value]);
 
@@ -149,20 +154,28 @@ export function PromptSection({ scope = 'base', positive, negative = false, effo
   }
 
   return <Section testId={negative ? 'cv-neg' : 'cv-prompt'} title={title} className="cv-manuscript" changed={marked} summary={negative ? value : undefined} compact={negative && !locked} badge={marked ? <DraftBadge /> : undefined}
-    headerControl={<span className="cv-count ui-faint" title={t('cv.wildcard')}>{t('cv.counts', { n: tagCount, c: charCount })}</span>}
+    headerControl={isText ? <span className="cv-count ui-faint" title={t('cv.wildcard')}>{t('cv.counts', { n: tagCount, c: charCount })}</span> : undefined}
     actions={<>
       {negative && scope === 'base' && <FieldLock which="neg" />}
+      {!isText && value.trim() && <button type="button" className="cv-iconbtn" title={t('cv.tidy')} aria-label={t('cv.tidy')} onClick={() => setTidyOpen(true)}><Icon name="wand" size={13} /></button>}
+      {!isText && related.length > 0 && <button type="button" className={clsx('cv-iconbtn', relatedOpen && 'is-on')} title={t('cv.related')} aria-label={t('cv.related')} aria-pressed={relatedOpen} onClick={() => setRelatedOpen(!relatedOpen)}><Icon name="tag" size={13} /></button>}
       <HeadAction buttonRef={presetsButton} icon="preset" pressed={picker === 'presets'} title={t('cv.presetsTip')} onClick={() => setPicker(open => open === 'presets' ? '' : 'presets')} testId={`${id}-presets`}>{t('cv.presets')}</HeadAction>
       <HeadAction buttonRef={libraryButton} icon="library" pressed={picker === 'library'} title={t('cv.fromLibTip')} onClick={() => setPicker(open => open === 'library' ? '' : 'library')} testId={`${id}-library`}>{t('cv.fromLib')}</HeadAction>
     </>}>
-    <PromptTextarea value={value} onChange={setValue} caret={caret} model={params.model} enabled={autoComplete} rows={negative ? 1 : 3} testId={negative ? 'cv-negative' : 'cv-positive'}
-      ariaLabel={title} placeholder={t(negative ? 'cv.negPlaceholder' : 'cv.posPlaceholder')} />
-    <div className="cv-pfoot">
-      <PromptWeight value={value} caret={caret} onChange={setValue} />
-      <HeadAction icon="wand" onClick={() => setTidyOpen(true)} disabled={!value.trim()}>{t('cv.tidy')}</HeadAction>
-      {related.length > 0 && <HeadAction icon="tag" pressed={relatedOpen} onClick={() => setRelatedOpen(!relatedOpen)}>{t('cv.related')}</HeadAction>}
-      <HeadAction pressed={autoComplete} title={t('cv.ac.tip')} onClick={() => void toggleAutoComplete()}>{t(autoComplete ? 'cv.ac.on' : 'cv.ac.off')}</HeadAction>
-    </div>
+    {isText ? <>
+      <PromptTextarea value={value} onChange={setValue} caret={caret} model={params.model} enabled={autoComplete} rows={negative ? 1 : 3} testId={negative ? 'cv-negative' : 'cv-positive'}
+        ariaLabel={title} placeholder={t(negative ? 'cv.negPlaceholder' : 'cv.posPlaceholder')} />
+      <div className="cv-pfoot">
+        <PromptWeight value={value} caret={caret} onChange={setValue} />
+        <HeadAction icon="wand" onClick={() => setTidyOpen(true)} disabled={!value.trim()}>{t('cv.tidy')}</HeadAction>
+        {related.length > 0 && <HeadAction icon="tag" pressed={relatedOpen} onClick={() => setRelatedOpen(!relatedOpen)}>{t('cv.related')}</HeadAction>}
+        <HeadAction pressed={autoComplete} title={t('cv.ac.tip')} onClick={() => void toggleAutoComplete()}>{t(autoComplete ? 'cv.ac.on' : 'cv.ac.off')}</HeadAction>
+      </div>
+    </> : (
+      <PromptBlockEditor value={value} onChange={setValue} caret={caret} model={params.model} autoComplete={autoComplete}
+        testId={negative ? 'cv-negative' : 'cv-positive'} ariaLabel={title}
+        placeholder={t(negative ? 'cv.block.addNeg' : 'cv.block.add')} allowProse={isPositive} />
+    )}
     {medium && !isPositive && <p className="cv-note cv-note--warn" data-testid="cv-effort-neg">{t('cv.effort.negIgnored')}</p>}
     {relatedOpen && related.length > 0 && <div className="cv-chips">{related.map(item => <button key={item.tag} type="button" className="cv-chip" aria-label={t('cv.relatedAdd', { tag: item.tag })} title={`${item.tag}: ${localizedTagLabel(item.tag, item.zh, language)}`} onClick={() => insertChip(item.tag)}>
         <span>{item.tag}</span><small>{localizedTagLabel(item.tag, item.zh, language)}</small>
@@ -194,18 +207,40 @@ export function StyleSection({ scope = 'base' }: { scope?: RecipeScope } = {}) {
   const { t } = useUiText();
   const { params } = useRecipe(scope);
   const autoComplete = useAppStore(state => state.settings?.autoComplete ?? true);
+  const viewMode = usePromptView(state => state.mode);
+  const isText = viewMode === 'text';
+  const settings = useAppStore(state => state.settings);
+  const presets = settings?.stylePromptPresets;
+  const allowText = stylePresetApplyOptions(settings).allowText;
+  const activePreset = useMemo(() => {
+    const trimmed = params.stylePrompt.trim();
+    if (!trimmed || !presets?.length) return undefined;
+    return presets.find(p => stylePresetAppliedStyle(p, allowText) === trimmed);
+  }, [params.stylePrompt, presets, allowText]);
+  const sampleThumb = activePreset?.previewImages?.[0]?.fileUrl;
   const marked = useDraftGroups().has(scope === 'inpaint' ? 'inpaintStyle' : 'style');
   const presetsButton = useRef<HTMLButtonElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const caret = usePromptCaret();
   const locked = useAppStore(state => scope !== 'inpaint' && (state.settings?.lockStylePrompt ?? false));
   const setStyle = (next: string) => setPromptField(scope, 'stylePrompt', next);
-  return <Section testId="cv-style" title={t('cv.style')} summary={params.stylePrompt} compact={!locked} changed={marked} badge={marked ? <DraftBadge /> : undefined} actions={<>
-    {scope === 'base' && <FieldLock which="style" />}
-    <HeadAction buttonRef={presetsButton} icon="preset" pressed={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)} testId="cv-style-presets">{t('cv.presets')}</HeadAction>
-  </>}>
-    <PromptTextarea value={params.stylePrompt} caret={caret} model={params.model} enabled={autoComplete} rows={1} ariaLabel={t('cv.style')} placeholder={t('cv.stylePlaceholder')} testId="cv-style-input" onChange={setStyle} />
-    <div className="cv-pfoot"><PromptWeight value={params.stylePrompt} caret={caret} onChange={setStyle} /></div>
+  return <Section testId="cv-style" title={t('cv.style')} summary={params.stylePrompt} compact={!locked} changed={marked} badge={marked ? <DraftBadge /> : undefined}
+    headerControl={activePreset ? <button type="button" className="cv-style-pill" onClick={() => setPickerOpen(true)}>
+      {sampleThumb && <img src={sampleThumb} alt="" />}
+      <span>{activePreset.name}</span>
+    </button> : undefined}
+    actions={<>
+      {scope === 'base' && <FieldLock which="style" />}
+      <HeadAction buttonRef={presetsButton} icon="preset" pressed={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)} testId="cv-style-presets">{t('cv.presets')}</HeadAction>
+    </>}>
+    {isText ? <>
+      <PromptTextarea value={params.stylePrompt} caret={caret} model={params.model} enabled={autoComplete} rows={1} ariaLabel={t('cv.style')} placeholder={t('cv.stylePlaceholder')} testId="cv-style-input" onChange={setStyle} />
+      <div className="cv-pfoot"><PromptWeight value={params.stylePrompt} caret={caret} onChange={setStyle} /></div>
+    </> : (
+      <PromptBlockEditor value={params.stylePrompt} caret={caret} model={params.model} autoComplete={autoComplete}
+        ariaLabel={t('cv.style')} placeholder={t('cv.block.addStyle')} testId="cv-style-input"
+        extractArtists allowProse={false} onChange={setStyle} />
+    )}
     <StylePresetPicker scope={scope} open={pickerOpen} anchor={presetsButton} onClose={() => setPickerOpen(false)} />
   </Section>;
 }

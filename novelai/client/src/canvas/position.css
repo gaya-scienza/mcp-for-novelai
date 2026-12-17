@@ -4,8 +4,8 @@
 .cv-pad { position: relative; background: var(--ui-bg-0); outline: 1px solid var(--ui-line-2); }
 .cv-pad img { display: block; width: 100%; height: 100%; object-fit: contain; opacity: .72; }
 .cv-pad::before { content: ''; position: absolute; inset: 0; z-index: var(--ui-z-base); background: linear-gradient(90deg, var(--ui-text-1) 1px, transparent 1px), linear-gradient(var(--ui-text-1) 1px, transparent 1px); background-size: 20% 20%; opacity: .25; }
-.cv-pad-marker { position: absolute; z-index: var(--ui-z-raised); transform: translate(-50%, -50%); display: grid; place-items: center; height: 32px; width: 32px; padding: 0; cursor: grab; touch-action: none; border: 2px solid var(--ui-bg-0); border-radius: var(--ui-r-round); color: var(--ui-on-accent); background: var(--ui-accent-strong); box-shadow: var(--ui-shadow-float); font: 600 14px var(--ui-mono); }
-.cv-pad-marker[data-selected], .cv-pad-marker:focus, .cv-pad-marker:active { z-index: var(--ui-z-dropdown); background: var(--ui-accent-hi); }
+.cv-pad-marker { position: absolute; z-index: var(--ui-z-raised); transform: translate(-50%, -50%); display: grid; place-items: center; height: 32px; width: 32px; padding: 0; cursor: grab; touch-action: none; border: 2px solid var(--ui-bg-0); border-radius: var(--ui-r-round); color: var(--ui-on-accent); background: var(--ui-accent-strong); box-shadow: 0 0 0 2.5px var(--cv-char-ink, var(--ui-accent)), var(--ui-shadow-float); font: 600 14px var(--ui-mono); }
+.cv-pad-marker[data-selected], .cv-pad-marker:focus, .cv-pad-marker:active { z-index: var(--ui-z-dropdown); background: var(--ui-accent-hi); box-shadow: 0 0 0 3.5px var(--cv-char-ink, var(--ui-accent)), var(--ui-shadow-pop); }
 .cv-pad-marker:active { cursor: grabbing; }
 .cv-position footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 20px 0 12px; min-width: 0; }
 .cv-position-guide { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; width: 100%; font-size: 12px; }

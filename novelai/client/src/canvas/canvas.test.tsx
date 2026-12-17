@@ -8,6 +8,18 @@ vi.mock('../store', async (importOriginal) => {
   const select = (selector: (state: ReturnType<typeof store.getState>) => unknown) => selector(store.getState());
   return { ...actual, useAppStore: Object.assign(select, store) };
 });
+vi.mock('./prompt-view', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./prompt-view')>();
+  const wrap = <TState, S extends { getState(): TState }>(store: S) => {
+    const select = <T,>(selector?: (state: TState) => T) => selector ? selector(store.getState()) : store.getState();
+    return Object.assign(select, store);
+  };
+  return {
+    ...actual,
+    usePromptView: wrap(actual.usePromptView),
+    useActiveProofCandidate: wrap(actual.useActiveProofCandidate),
+  };
+});
 
 vi.mock('./Stage', () => ({ Stage: () => <main data-testid="plate" /> }));
 import { useAppStore } from '../store';
@@ -28,6 +40,8 @@ import { DirectorSettings, EnhanceSettings, UpscaleSettings, fitSizeWithinPixels
 import { DraftLayer, valueText } from './DraftReview';
 import { costText } from './GenerateBar';
 import { draftGroup, elide, promptDiff, reviewRows } from './draft-model';
+import { usePromptView } from './prompt-view';
+import { useActiveProofCandidate } from './ProofCherryPick';
 
 const en = (key: Parameters<typeof uiText>[1], params?: Record<string, string | number>) => uiText('en', key, params);
 const text = (html: string) => html.replace(/<!-- -->/g, '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
@@ -35,6 +49,8 @@ const source = { filePath: 'fixture.png', fileUrl: 'local-media://fixture.png', 
 
 beforeEach(() => {
   vi.stubGlobal('window', { naiDesktop: { setSetting: vi.fn().mockResolvedValue(undefined) } });
+  usePromptView.setState({ mode: 'blocks', gloss: true });
+  useActiveProofCandidate.setState(null);
   useAppStore.setState(useAppStore.getInitialState(), true);
   useAppStore.setState({
     settings: { language: 'en-US', autoComplete: false, lockNegativePrompt: true, lockStylePrompt: true } as never,
@@ -51,12 +67,12 @@ afterEach(() => { setWorkspaceRuntime(null); vi.unstubAllGlobals(); });
 describe('inpaint settings of the rebuilt canvas (step 4b3; the old independent-recipe editor checks)', () => {
   it('shows the separate recipe: its positive prompt, Style and seed, and the source size; no base-only sections', () => {
     const html = renderToStaticMarkup(<><InpaintSettings /><ParamStrip mode="inpaint" open setOpen={vi.fn()} /></>);
-    expect(html).toContain('small silver brooch');
-    expect(html).toContain('>local shading</textarea>');
+    expect(html).toContain('data-tag="small silver brooch"');
+    expect(html).toContain('data-tag="local shading"');
     expect(html).toContain('value="222"');
     expect(text(html)).toContain(en('cv.size.locked', { size: '1216×832' }));
     expect(html).not.toContain('base composition');
-    expect(html).not.toContain('>base style</textarea>');
+    expect(html).not.toContain('data-tag="base style"');
     expect(html).not.toContain('data-testid="cv-characters"');
     expect(html).not.toContain('data-testid="cv-references"');
     expect(html).toContain('aria-checked="true"'); // the separate-settings switch is on
@@ -90,9 +106,10 @@ describe('inpaint settings of the rebuilt canvas (step 4b3; the old independent-
 describe('base sections', () => {
   it('render the base recipe with characters, references and locks', () => {
     const html = renderToStaticMarkup(<><ModelSection /><PromptSection /><StyleSection /><CharactersSection /><ReferencesSection /><ParamsSection /></>);
-    expect(html).toContain('base composition');
-    expect(html).toContain('>base style</textarea>');
-    expect(html).toContain('adult woman');
+    expect(html).toContain('data-tag="base composition"');
+    expect(html).toContain('data-tag="base style"');
+    expect(html).toContain('data-tag="adult woman"');
+    expect(html).toContain('data-testid="cv-char-radar"');
     expect(html).toContain('data-testid="cv-references"');
     expect(html).toContain('value="111"');
     expect(html).toContain('data-testid="cv-size-832x1216"');
@@ -127,30 +144,67 @@ describe('manuscript rail', () => {
     expect(html).toContain('class="cv-sh-a"><button>Go</button>');
   });
 
-  it('keeps the plate first and every writing field directly editable in the same order in both modes', () => {
-    useAppStore.setState({ activeTab: 'generate', charCaptions: [
-      { id: 'a', prompt: 'sailor,  blue shirt', negativePrompt: 'red shirt', useCoords: false, x: .2, y: .3 },
-      { id: 'b', prompt: 'fisher, green coat', useCoords: false, x: .8, y: .3 },
+  it('keeps the plate first, defaults to structured block chips, and switches losslessly to raw textareas', () => {
+    useAppStore.setState({ activeTab: 'generate', params: {
+      ...useAppStore.getState().params,
+      positivePrompt: '2girls, {{snowfall}}\nTwo friends wait at the snowy platform.',
+      stylePrompt: '1.2::artist:ciloranko::, soft watercolor',
+    }, charCaptions: [
+      { id: 'a', prompt: 'sailor,  blue shirt', negativePrompt: 'red shirt', useCoords: true, x: .2, y: .3 },
+      { id: 'b', prompt: 'fisher, green coat', useCoords: true, x: .8, y: .3 },
     ] });
     for (const generateMode of ['t2i', 'i2i'] as const) {
       useAppStore.setState({ generateMode });
+      usePromptView.setState({ mode: 'blocks', gloss: true });
+      const blocksHtml = renderToStaticMarkup(<CanvasPage />);
+      expect(blocksHtml).toMatch(/data-testid="plate".*cv-resizer.*cv-right.*cv-toolbar.*cv-scroll/s);
+      expect(blocksHtml).toContain('data-testid="cv-positive-blocks"');
+      expect(blocksHtml).toContain('data-testid="cv-prose-block"');
+      expect(blocksHtml).toContain('data-testid="cv-artist-mixer"');
+      expect(blocksHtml).toContain('data-artist="ciloranko"');
+      expect(blocksHtml).toContain('data-testid="cv-char-radar"');
+      expect(blocksHtml).not.toMatch(/cv-ip-source|cv-i2i-source|cv-params"|cv-model-select/);
+      expect(blocksHtml).toMatch(/cv-paragraphs.*jump-cv-prompt.*jump-cv-style.*jump-cv-characters.*jump-cv-neg.*jump-cv-references.*cv-scroll/s);
+      expect(blocksHtml.includes('cv-i2i-settings')).toBe(generateMode === 'i2i');
+
+      usePromptView.setState({ mode: 'text' });
       const html = renderToStaticMarkup(<CanvasPage />);
-      expect(html).toMatch(/data-testid="plate".*cv-resizer.*cv-right.*cv-scroll/s);
       expect(inputs(html).map(input => input.match(/data-testid="([^"]+)"/)?.[1])).toEqual([
         'cv-positive', 'cv-style-input', 'cv-char-prompt-1', 'cv-char-negative-1', 'cv-char-prompt-2', 'cv-negative',
       ]);
       expect(html).toMatch(/01<.*sailor,  blue shirt.*02<.*fisher, green coat.*base negative.*cv-references.*cv-param-strip.*cv-genbar/s);
-      expect(html).not.toMatch(/cv-ip-source|cv-i2i-source|cv-params"|cv-model-select/);
-      expect(html).toMatch(/cv-paragraphs.*jump-cv-prompt.*jump-cv-style.*jump-cv-characters.*jump-cv-neg.*jump-cv-references.*cv-scroll/s);
-      expect(html.includes('cv-i2i-settings')).toBe(generateMode === 'i2i');
     }
+    usePromptView.setState({ mode: 'text' });
     const enhance = renderToStaticMarkup(<EnhanceSettings />);
     expect(inputs(enhance)).toEqual([expect.stringMatching(/rows="3".*data-testid="cv-positive"/)]);
-    expect(enhance).toContain('>base composition</textarea>');
+    expect(enhance).toContain('2girls, {{snowfall}}');
     expect(enhance).not.toContain('base negative');
   });
 
+  it('renders Chinese glosses in zh-CN block mode and exposes single-click cherry-picking when a proof differs', () => {
+    useAppStore.setState({
+      activeTab: 'generate',
+      settings: { ...useAppStore.getState().settings!, language: 'zh-CN', lockStylePrompt: false, lockNegativePrompt: false } as never,
+      params: { ...DEFAULT_PARAMS, positivePrompt: '2girls, snowfall', stylePrompt: '1.2::artist:aaa::' },
+    });
+    useActiveProofCandidate.setState({
+      id: 'h2',
+      label: '02',
+      recipe: {
+        params: { positivePrompt: '2girls, {{snowfall}}, shared red scarf', stylePrompt: '0.85::artist:aaa::' },
+        seed: 1234,
+        characters: null,
+      },
+    });
+    const html = renderToStaticMarkup(<CanvasPage />);
+    expect(html).toContain('cv-btag-zh');
+    expect(html).toContain('data-testid="cv-proof-cherrypick"');
+    expect(html).toContain('shared red scarf');
+    expect(html).toContain('0.85×');
+  });
+
   it('folds empty unlocked paragraphs to their headings without hiding a locked or nonempty field', () => {
+    usePromptView.setState({ mode: 'text' });
     useAppStore.setState({ settings: { ...useAppStore.getState().settings!, lockStylePrompt: false, lockNegativePrompt: false }, params: { ...DEFAULT_PARAMS, stylePrompt: '', negativePrompt: '' } });
     const empty = renderToStaticMarkup(<CanvasPage />);
     expect(empty.match(/class="cv-fold" type="button" aria-expanded="false"/g)).toHaveLength(2);
@@ -200,6 +254,8 @@ describe('manuscript rail', () => {
     expect(strip('t2i')).toContain('14 steps');
     expect(renderToStaticMarkup(<ParamsSection />)).toContain('data-testid="cv-effort-fixed"');
     expect(renderToStaticMarkup(<PromptSection negative />)).toContain('data-testid="cv-effort-neg"');
+    expect(renderToStaticMarkup(<PromptSection negative />)).toContain('data-tag="saved UC"');
+    usePromptView.setState({ mode: 'text' });
     expect(renderToStaticMarkup(<PromptSection negative />)).toContain('>saved UC</textarea>');
     expect(text(strip('t2i'))).toContain('V5 Full · Anime · Medium');
     expect(useAppStore.getState().params.steps).toBe(31);

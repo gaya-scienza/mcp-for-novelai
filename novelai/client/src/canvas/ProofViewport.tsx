@@ -20,6 +20,7 @@ import { useProofData } from './proof-intent';
 import { machineName, proofOriginal, type FixedImage, type OpenProof } from './proof-model';
 import { draftRecipe, historyRecipe, type RecipeSide } from './proof-recipe';
 import { ProofRecipe } from './ProofRecipe';
+import { useActiveProofCandidate } from './ProofCherryPick';
 import { FIT, pixelScale, useZoomSurface, type ZoomView } from './zoom';
 import { useAppStore } from '../store';
 import { folio, type ProofBrowser } from './ProofStrip';
@@ -115,7 +116,7 @@ export function PlateInfo({ browser, image, history, showSize = true }: { browse
 export function proofShortcut(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Escape', 'x'].includes(event.key) || event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
   const target = event.target instanceof Element ? event.target : null;
-  if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="slider"],[role="separator"]')) return null;
+  if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="slider"],[role="separator"],[data-block-chip]')) return null;
   if (document.querySelector(`${SHORTCUT_BLOCKERS}, :popover-open, .cv-pop, .cv-sheet, .cv-position, [data-mask-drawing="true"]`)) return null;
   const arrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
   if ((!arrow || target?.closest('.cv-param-desk')) && document.querySelector('.cv-param-desk')) return null;
@@ -200,6 +201,15 @@ export function ProofViewport({ browser, proof }: { browser: ProofBrowser; proof
   const reserved = useRef(1);
   const bAspect = ratio(image) || ratio(browser.shelf?.rows.get(bId)) || reserved.current;
   reserved.current = bAspect;
+  const candidateTag = a ? 'B' : (folio(index) || 'B');
+  useEffect(() => {
+    if (!active || !original || failed) {
+      useActiveProofCandidate.setState(null);
+      return;
+    }
+    useActiveProofCandidate.setState({ id: bId, label: candidateTag, recipe: bRecipe });
+    return () => { useActiveProofCandidate.setState(null); };
+  }, [active, original, failed, bId, candidateTag, bRecipe]);
   useEffect(() => {
     if (!active) return;
     const key = (event: KeyboardEvent) => {

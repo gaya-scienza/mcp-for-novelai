@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { useAppStore } from "../store";
 import { fmtCount, wordAtCursor } from "../text-utils";
 import { localizedCategoryLabel, tagDescription } from "../prompt-data";
+import { rememberTagSuggestions } from "../tag-gloss";
 import type { TagSuggestion } from "../types";
 import { sourceOffset, usePromptCaret, type PromptCaret } from "./prompt-caret";
 
@@ -158,6 +159,7 @@ export function PromptTextarea({
         anchorRef.current = anchor;
         setPlacement(completionPlacement(field, cursor));
         setActiveIdx(0);
+        rememberTagSuggestions(res);
         setSuggestions(res.slice(0, 8));
       } catch {
         if (seq === seqRef.current) clearSuggestions();

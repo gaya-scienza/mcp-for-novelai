@@ -1362,6 +1362,7 @@ export interface NaiDesktopApi {
   isFirstRun: () => Promise<boolean>;
   completeSetup: () => Promise<{ ok: boolean }>;
   suggestTags: (model: string, prompt: string) => Promise<TagSuggestion[]>;
+  lookupTags?: (names: string[]) => Promise<Record<string, { zh?: string; category: number; count?: number }>>;
   /** A manual check for a newer release (Settings › About), whatever autoCheckUpdates says. */
   checkUpdate: () => Promise<UpdateInfo>;
   /** The last result of the main process's checks; null before the first one. */

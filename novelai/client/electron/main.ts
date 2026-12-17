@@ -772,7 +772,8 @@ function registerIpc() {
     return queueUi(method, args);
   });
   // Danbooru tag search, single-tag samples and covers of the material library.
-  const danbooru = createDanbooruService({ dictionary: createTagDictionary(dataPaths.runtime) });
+  const localTagDict = createTagDictionary(dataPaths.runtime);
+  const danbooru = createDanbooruService({ dictionary: localTagDict });
   const materials = createMaterialLibraryService({
     repository,
     directory: dataPaths.library,
@@ -840,6 +841,29 @@ function registerIpc() {
   ipcMain.handle("nai:suggestTags", (_event, model: string, prompt: string) =>
     suggestTags(model, prompt),
   );
+  ipcMain.handle("nai:lookupTags", async (_event, names: unknown) => {
+    if (!Array.isArray(names)) return {};
+    const wanted = [...new Set(names.filter((n): n is string => typeof n === "string" && n.length > 0 && n.length <= 160).slice(0, 200))];
+    const out: Record<string, { zh?: string; category: number; count?: number }> = {};
+    const { TAG_DICTIONARY: builtin } = await import("./data/tag-dictionary.js");
+    for (const entry of builtin) {
+      const key = entry.tag.toLowerCase().replace(/_/g, " ");
+      out[key] = { zh: entry.zh, category: entry.category, count: entry.count };
+    }
+    const external = await localTagDict.lookup(wanted.map(n => n.trim().toLowerCase().replace(/\s+/g, "_"))).catch(() => null);
+    if (external) {
+      for (const [rawName, item] of external.entries()) {
+        const key = rawName.toLowerCase().replace(/_/g, " ");
+        out[key] = { zh: item.translation || out[key]?.zh, category: item.category, count: item.postCount };
+      }
+    }
+    const filtered: Record<string, { zh?: string; category: number; count?: number }> = {};
+    for (const raw of wanted) {
+      const key = raw.trim().toLowerCase().replace(/[_\s]+/g, " ");
+      if (out[key]) filtered[key] = out[key];
+    }
+    return filtered;
+  });
 
   ipcMain.handle(
     "storage:getHistory",

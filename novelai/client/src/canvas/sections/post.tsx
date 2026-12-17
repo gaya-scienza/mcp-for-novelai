@@ -10,6 +10,8 @@ import { useDraftGroups } from '../draft-model';
 import { DraftBadge } from '../DraftBadge';
 import { enhanceSampling, type EnhanceRequest } from '../../workspace/generation-postprocess';
 import { PromptTextarea } from '../PromptTextarea';
+import { PromptBlockEditor } from '../PromptBlockEditor';
+import { usePromptView } from '../prompt-view';
 import { setPromptField } from '../scope';
 
 /** The old fitSizeWithinPixels of App.tsx (the size a post tool's input is shrunk to), unchanged. */
@@ -72,6 +74,7 @@ export function EnhanceSettings() {
   const prompt = useAppStore(state => state.params.positivePrompt);
   const model = useAppStore(state => state.params.model);
   const autoComplete = useAppStore(state => state.settings?.autoComplete ?? true);
+  const viewMode = usePromptView(state => state.mode);
   const v5 = supportsNAIMaxEnhance(model);
   const { source, target, input, max, limit, reason } = useEnhanceTarget();
   const marked = useDraftGroups().has('enhance');
@@ -92,8 +95,11 @@ export function EnhanceSettings() {
     </Section>
     <Section className="cv-print" testId="cv-pp-prompt" title={t('cv.prompt')} actions={<button type="button" className="cv-link" onClick={() => selectCreativeMode('t2i')}>{t('cv.pp.editPrompt')} →</button>}>
       <small className="cv-hint ui-muted">{t('cv.pp.usesPrompt')}</small>
-      <PromptTextarea value={prompt} onChange={next => setPromptField('base', 'positivePrompt', next)} model={model} enabled={autoComplete} rows={3} testId="cv-positive"
-          ariaLabel={t('cv.tab.pos')} placeholder={t('cv.posPlaceholder')} />
+      {viewMode === 'text'
+        ? <PromptTextarea value={prompt} onChange={next => setPromptField('base', 'positivePrompt', next)} model={model} enabled={autoComplete} rows={3} testId="cv-positive"
+            ariaLabel={t('cv.tab.pos')} placeholder={t('cv.posPlaceholder')} />
+        : <PromptBlockEditor value={prompt} onChange={next => setPromptField('base', 'positivePrompt', next)} model={model} autoComplete={autoComplete} testId="cv-positive"
+            ariaLabel={t('cv.tab.pos')} placeholder={t('cv.block.add')} />}
     </Section>
   </>;
 }
