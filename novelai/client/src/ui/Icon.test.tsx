@@ -37,32 +37,23 @@ describe('Icon', () => {
 });
 
 describe('BrandMark', () => {
-  const gradientIds = (html: string) => [...html.matchAll(/linearGradient id="([^"]+)"/g)].map((match) => match[1]);
-
-  it('gives each instance its own gradient id that the star references', () => {
-    const html = renderToStaticMarkup(
-      <>
-        <BrandMark size={18} />
-        <BrandMark size={64} full />
-      </>,
-    );
-    const ids = gradientIds(html);
-    expect(ids).toHaveLength(2);
-    expect(ids[0]).not.toBe(ids[1]);
-    for (const id of ids) {
-      expect(id).toMatch(/^[a-zA-Z0-9_-]+$/);
-      expect(html).toContain(`fill="url(#${id})"`);
-    }
+  it('renders independent monochrome silhouettes without shared paint servers', () => {
+    const html = renderToStaticMarkup(<><BrandMark size={18} /><BrandMark size={64} full /></>);
+    expect(html.match(/<svg /g)).toHaveLength(2);
+    expect(html).not.toMatch(/Gradient|url\(|\bid=|#[a-f0-9]{6}/i);
+    expect(html.match(/aria-hidden="true"/g)).toHaveLength(2);
+    expect(html.match(/focusable="false"/g)).toHaveLength(2);
   });
 
-  it('draws the dark tile and cyan plug only in the full variant', () => {
+  it('only the full variant reverses the star and connector out of a solid tile', () => {
     const star = renderToStaticMarkup(<BrandMark size={18} />);
     const full = renderToStaticMarkup(<BrandMark size={96} full />);
-    expect(star).toContain('aria-hidden="true"');
-    expect(star).not.toContain('<rect');
-    expect(star).not.toContain('#22d3ee"/><circle');
-    expect(full).toContain('<rect width="512" height="512" rx="116" fill="#13111d"');
-    expect(full).toContain('stroke="#22d3ee"');
+    expect(star).toContain('fill="currentColor"');
+    expect(star).not.toMatch(/<rect|<circle/);
+    expect(full).toMatch(/<rect [^>]*fill="currentColor"/);
+    expect(full).toContain('fill="var(--ui-on-accent)"');
+    expect(full).toContain('stroke="var(--ui-on-accent)"');
+    expect(full).toContain('<circle');
     expect(full).toContain('width="96"');
   });
 });

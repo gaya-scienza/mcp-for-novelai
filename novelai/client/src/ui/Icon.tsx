@@ -1,5 +1,3 @@
-import { useId } from 'react';
-
 // 24×24 line icons, 1.6 stroke, round caps (from the step-4 prototype icons.js).
 // The bodies are static constants; nothing user-supplied is ever injected.
 const ICON_BODIES = {
@@ -118,40 +116,31 @@ export function Icon({ name, size = 16, className, title }: IconProps) {
 
 export interface BrandMarkProps {
   size: number;
-  /** Full app icon: dark rounded square plus the cyan plug. */
+  /** Reverse the star and connector out of a solid ink block. */
   full?: boolean;
   className?: string;
 }
 
-/** Purple-to-cyan four-pointed star; the full variant is the app icon. */
+/** The small mark is a single silhouette; no per-instance SVG paint servers. */
 export function BrandMark({ size, full = false, className }: BrandMarkProps) {
-  const gradientId = `ui-bm-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const ink = full ? 'var(--ui-on-accent)' : 'currentColor';
   return (
     <svg
       className={className ? `ui-brandmark ${className}` : 'ui-brandmark'}
       width={size}
       height={size}
-      viewBox="0 0 512 512"
+      viewBox={full ? '0 0 512 512' : '80 76 324 324'}
       aria-hidden="true"
       focusable="false"
     >
-      <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#8b5cf6" />
-          <stop offset="1" stopColor="#22d3ee" />
-        </linearGradient>
-      </defs>
-      {full ? <rect width="512" height="512" rx="116" fill="#13111d" /> : null}
-      <path
-        d="M242 88 C275 205 275 205 392 238 C275 271 275 271 242 388 C209 271 209 271 92 238 C209 205 209 205 242 88Z"
-        fill={`url(#${gradientId})`}
-      />
-      {full ? (
-        <>
-          <path d="M330 330 L378 378" stroke="#22d3ee" strokeWidth="26" strokeLinecap="round" />
-          <circle cx="392" cy="392" r="34" fill="none" stroke="#22d3ee" strokeWidth="22" />
-        </>
-      ) : null}
+      {full && <rect width="512" height="512" rx="16" fill="currentColor" />}
+      <path d="M242 88 C275 205 275 205 392 238 C275 271 275 271 242 388 C209 271 209 271 92 238 C209 205 209 205 242 88Z" fill={ink} />
+      {full && (
+        <g stroke={ink} fill="none">
+          <path d="M330 330 L378 378" strokeWidth="26" strokeLinecap="round" />
+          <circle cx="392" cy="392" r="34" strokeWidth="22" />
+        </g>
+      )}
     </svg>
   );
 }

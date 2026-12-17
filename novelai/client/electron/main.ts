@@ -311,8 +311,7 @@ function createWindow() {
     minHeight: 720,
     show: false,
     frame: false,
-    // Dark only (step 4b1): the window background matches the interface, so a start never flashes a light frame.
-    backgroundColor: "#0b0a10",
+    backgroundColor: "#ffffff",
     title: APP_NAME,
     icon: iconPath,
     webPreferences: {
@@ -372,11 +371,6 @@ function createWindow() {
           })()`);
           await new Promise((resolve) => setTimeout(resolve, 1200));
           await new Promise((resolve) => setTimeout(resolve, 450));
-          if (normalizedUiCapturePath.includes("/dark/")) {
-            await mainWindow?.webContents.executeJavaScript(
-              "document.documentElement.classList.add('theme-dark')",
-            );
-          }
           if (normalizedUiCapturePath.includes("settings-") && normalizedUiCapturePath.includes("-bottom")) {
             const scrollSettingsBottom = () => mainWindow?.webContents.executeJavaScript(`new Promise((resolve) => {
               const startedAt = Date.now();
@@ -515,9 +509,6 @@ function createWindow() {
   if (isDev) {
     void mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL!);
   } else {
-    const captureTheme = normalizedUiCapturePath.includes("/dark/")
-      ? "dark"
-      : "light";
     const captureTab = [
       ["01-generate", "generate"],
       ["02-inpaint", "inpaint"],
@@ -552,7 +543,7 @@ function createWindow() {
     ].find((section) => normalizedUiCapturePath.includes(`settings-${section}`));
     void mainWindow.loadFile(
       path.join(__dirname, "../../dist/index.html"),
-      uiCaptureLoadOptions(uiCapturePath, { uiCapture: captureSurface, uiTheme: captureTheme, uiSettingsSection: captureSettingsSection ?? "", uiPresetPicker: normalizedUiCapturePath.includes("preset-picker") ? "1" : "0", uiPresetCreate: normalizedUiCapturePath.includes("preset-create") ? "1" : "0", uiStylePresetOpen: normalizedUiCapturePath.includes("style-preset-menu") || normalizedUiCapturePath.includes("style-preset-images") ? "1" : "0", uiStylePresetActions: normalizedUiCapturePath.includes("style-preset-actions") ? "1" : "0", uiStylePresetImages: normalizedUiCapturePath.includes("style-preset-images") ? "1" : "0", uiTokenGuide: normalizedUiCapturePath.includes("token-guide") ? "1" : "0", uiLegal: normalizedUiCapturePath.includes("legal-notices") ? "notices" : normalizedUiCapturePath.includes("legal-license") ? "license" : "" }),
+      uiCaptureLoadOptions(uiCapturePath, { uiCapture: captureSurface, uiSettingsSection: captureSettingsSection ?? "", uiPresetPicker: normalizedUiCapturePath.includes("preset-picker") ? "1" : "0", uiPresetCreate: normalizedUiCapturePath.includes("preset-create") ? "1" : "0", uiStylePresetOpen: normalizedUiCapturePath.includes("style-preset-menu") || normalizedUiCapturePath.includes("style-preset-images") ? "1" : "0", uiStylePresetActions: normalizedUiCapturePath.includes("style-preset-actions") ? "1" : "0", uiStylePresetImages: normalizedUiCapturePath.includes("style-preset-images") ? "1" : "0", uiTokenGuide: normalizedUiCapturePath.includes("token-guide") ? "1" : "0", uiLegal: normalizedUiCapturePath.includes("legal-notices") ? "notices" : normalizedUiCapturePath.includes("legal-license") ? "license" : "" }),
     );
   }
 }

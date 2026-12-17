@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import clsx from 'clsx';
-import { BrandMark, Dot, Icon, IconButton, MenuButton, Tooltip, type IconName } from '../ui';
+import { BrandMark, Dot, Icon, IconButton, MenuButton, Tooltip } from '../ui';
 import { formatNumber, useUiText, type UiLang } from '../ui/i18n';
 import type { UiStringKey } from '../ui/strings';
 import { useAppStore } from '../store';
@@ -32,10 +32,10 @@ export function useAgentDraftPending() {
   return !!view?.draft && view.draft.origin !== 'client';
 }
 
-const NAV: Array<{ page: ShellPage; icon: IconName; label: UiStringKey }> = [
-  { page: 'library', icon: 'library', label: 'nav.library' },
-  { page: 'canvas', icon: 'canvas', label: 'nav.canvas' },
-  { page: 'queue', icon: 'queue', label: 'nav.queue' },
+const NAV: Array<{ page: ShellPage; label: UiStringKey }> = [
+  { page: 'library', label: 'nav.library' },
+  { page: 'canvas', label: 'nav.canvas' },
+  { page: 'queue', label: 'nav.queue' },
 ];
 
 export interface TopBarProps {
@@ -81,7 +81,6 @@ export function TopBar({ route, onNavigate, onOpenAccount, monitor, capture = fa
       {NAV.map(item => {
         const current = route === item.page;
         const button = <button key={item.page} type="button" className={clsx('as-nav-item', current && 'is-on')} aria-current={current ? 'page' : undefined} onClick={() => onNavigate(item.page)}>
-          <Icon name={item.icon} size={16} />
           <span>{t(item.label)}</span>
           {item.page === 'canvas' && draftPending && <i className="as-nav-badge" aria-label={t('top.draftTip')} />}
           {item.page === 'queue' && queue.active > 0 && <span className="as-live-pill" data-testid="queue-live"><Dot tone="agent" live={queue.running} />{t('top.queueProgress', { done: queue.done, total: queue.total })}</span>}

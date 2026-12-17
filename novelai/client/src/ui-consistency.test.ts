@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-
-
+import { customPropertyValues, readClientStylesheets } from "./test-support/css-source";
+import { styles, token, tokens } from "./test-support/ui-tokens";
 
 const projectRoot = process.cwd();
 
@@ -168,66 +168,67 @@ describe("desktop UI consistency guards", () => {
       .toContain("currentImage!.fileUrl");
   });
 
-  it("keeps muted text AA-safe", () => {
+  it("loads the single light root before global and component styles", () => {
+    const main = fs.readFileSync(path.join(projectRoot, "src", "main.tsx"), "utf8");
+    const imports = [...main.matchAll(/^import\s+["']([^"']+\.css)["']/gm)].map(match => match[1]);
+    expect(imports.slice(0, 3)).toEqual(["./ui/tokens.css", "./styles.css", "./ui/components.css"]);
+    const roots = styles.filter(rule => rule.selectors.some(selector => /:root\b/.test(selector)));
+    expect(roots.map(rule => rule.file)).toEqual(["src/ui/tokens.css"]);
+    expect(roots[0].selectors).toEqual([":root"]);
+    expect(roots[0].declarations).toContainEqual({ property: "color-scheme", value: "light", important: false });
+    for (const { file, css } of readClientStylesheets()) {
+      expect(css, file).not.toMatch(/\.theme-dark\b|data-theme|prefers-color-scheme|prefers-reduced-motion/);
+    }
+  });
+
+  it("defines each UI variable once at the root and resolves custom properties across stylesheets", () => {
+    const defined = customPropertyValues(styles);
+    for (const [name, values] of defined) {
+      if (!name.startsWith("--ui-")) continue;
+      expect(tokens.has(name), name).toBe(true);
+      expect(values, name).toHaveLength(1);
+    }
+    // ImageGrid supplies --ar inline on each tile. Canvas dimensions have CSS fallbacks.
+    const missing = new Set<string>();
+    for (const { file, declarations } of styles) {
+      for (const { property, value } of declarations) {
+        for (const [, name, end] of value.matchAll(/var\(\s*(--[\w-]+)\s*([,)])/g)) {
+          if (defined.has(name) || (name === "--ar" && file === "src/library/library.css")) continue;
+          if (end === ")" || name.startsWith("--ui-") || property === "font" || property === "animation") {
+            missing.add(`${file}: ${name}`);
+          }
+        }
+      }
+    }
+    expect([...missing]).toEqual([]);
+  });
+
+  it("keeps the four local font stacks and tabular figures", () => {
+    const stacks = {
+      font: "-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei UI, Noto Sans CJK SC, system-ui, sans-serif",
+      title: "Source Han Serif SC, Noto Serif CJK SC, Songti SC, STSong, SimSun, serif",
+      prose: "Newsreader, Georgia, Iowan Old Style, Times New Roman, Songti SC, serif",
+      mono: "IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, Liberation Mono, monospace",
+    };
+    for (const [name, stack] of Object.entries(stacks)) {
+      expect(token(name).replace(/["']/g, "").split(/\s*,\s*/), name).toEqual(stack.split(", "));
+    }
     const css = fs.readFileSync(path.join(projectRoot, "src", "styles.css"), "utf8");
-    expect(css.match(/--text-muted\s*:/g)).toHaveLength(2);
-    expect(css).toContain("--text-muted:     #736a82");
+    expect(css).toMatch(/html, html body, html body #root\s*\{[^}]*font-family:\s*var\(--ui-font\)/);
+    expect(css).toMatch(/html body #root\s*\{[^}]*font-variant-numeric:\s*tabular-nums/);
     expect(css).toContain("select:not(:disabled) { cursor: pointer; }");
   });
 
-  it("defines every custom property used without a fallback", () => {
-    const css = fs.readFileSync(path.join(projectRoot, "src", "styles.css"), "utf8");
-    const usedWithoutFallback = new Set(
-      [...css.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((match) => match[1]),
-    );
-    const defined = new Set(
-      [...css.matchAll(/^\s*(--[\w-]+)\s*:/gm)].map((match) => match[1]),
-    );
-    const injected = new Set([
-      "--ws-left",
-      "--ws-right",
-      "--reference-preset-columns",
-    ]);
-    expect([...usedWithoutFallback].filter((token) => !defined.has(token) && !injected.has(token))).toEqual([]);
-    expect(css).not.toMatch(/font:\s*[^;]*var\(--font-sans/);
-    expect(css).not.toMatch(/animation:\s*[^;]*var\(--ease-in-out/);
-    expect(css.match(/^:root\s*\{/gm)).toHaveLength(1);
-    expect(css.match(/^\.theme-dark\s*\{/gm)).toHaveLength(1);
-  });
-
-  it("keeps shorthand variables defined and theme tokens unique per scope", () => {
-    const css = fs.readFileSync(path.join(projectRoot, "src", "styles.css"), "utf8");
-    const defined = new Set(
-      [...css.matchAll(/^\s*(--[\w-]+)\s*:/gm)].map((match) => match[1]),
-    );
-    for (const shorthand of css.matchAll(/\b(font|animation)\s*:\s*([^;{}]*)/g)) {
-      for (const variable of shorthand[2].matchAll(/var\(\s*(--[\w-]+)\s*(?:,|\))/g)) {
-        expect(defined.has(variable[1]), `${shorthand[1]} references ${variable[1]}`).toBe(true);
-      }
-    }
-
-    for (const selector of [":root", ".theme-dark"]) {
-      const pattern = selector === ":root"
-        ? /^:root\s*\{([^}]*)\}/gm
-        : /^\.theme-dark\s*\{([^}]*)\}/gm;
-      const blocks = [...css.matchAll(pattern)];
-      expect(blocks, selector).toHaveLength(1);
-      const names = [...blocks[0][1].matchAll(/^\s*(--[\w-]+)\s*:/gm)].map((match) => match[1]);
-      expect(new Set(names).size, `${selector} contains duplicate tokens`).toBe(names.length);
-    }
-  });
-
-  it("keeps motion explicit, typography owned by the app, and active theme selectors live", () => {
-    const css = fs.readFileSync(path.join(projectRoot, "src", "styles.css"), "utf8");
+  it("keeps reduced motion global and controlled by the app", () => {
     const app = fs.readFileSync(path.join(projectRoot, "src", "App.tsx"), "utf8");
     // Step 4c2: the reference preset manager was rebuilt in src/library (its own tests: reference-presets.test.tsx).
     const presets = fs.readFileSync(path.join(projectRoot, "src", "library", "ReferencePresets.tsx"), "utf8");
 
-    expect(css).not.toContain("prefers-reduced-motion");
-    expect(css).not.toContain('[data-theme=');
-    expect(css).toMatch(/html, html body, html body #root\s*\{[^}]*font-family:\s*var\(--font-sans\)/s);
-    expect(css).toMatch(/--font-sans:[^;]*"Microsoft YaHei UI"[^;]*"PingFang SC"/);
-    expect(css).toContain("html.motion-reduced *");
+    expect(app).not.toContain("theme-dark");
+    const reduced = styles.find(rule => rule.file === "src/styles.css" && rule.selectors.includes("html.motion-reduced *"));
+    for (const property of ["animation", "transition"]) {
+      expect(reduced?.declarations).toContainEqual({ property, value: "none", important: true });
+    }
     // The reduce-motion switch is the app's own setting on the settings page (step 4b2), not the system preference.
     const appearance = fs.readFileSync(path.join(projectRoot, "src", "settings", "sections", "AppearanceSection.tsx"), "utf8");
     expect(appearance).toContain("update('reduceMotion', value)");
@@ -339,19 +340,21 @@ describe("desktop UI consistency guards", () => {
       expect(match[1], match[0]).not.toMatch(/\d+(?:\.\d+)?(?:px|%)/);
     }
     const zValues = [...css.matchAll(/z-index:\s*([^;{}]+)/g)].map((match) => match[1].trim());
-    // Save notifications require one semantic layer above fullscreen previews. (Step 4c2: the layers only the removed
-    // pages used are gone.)
-    const allowed = new Set(["base", "behind", "dropdown", "floating", "overlay", "overlay-raised", "overlay-top", "raised", "sticky", "notification"].map(name => `var(--z-${name})`));
-    for (const value of zValues) expect(allowed.has(value), value).toBe(true);
-    expect(zValues).toContain("var(--z-notification)");
+    for (const value of zValues) expect(value).toMatch(/^var\(--ui-z-[\w-]+\)$/);
+    expect(css).toMatch(/\.image-save-feedback\s*\{[^}]*z-index:\s*var\(--ui-z-notification\)/);
     const breakpoints = [...css.matchAll(/@media\s*\([^)]*max-width:\s*(\d+)px/g)].map((match) => Number(match[1]));
     for (const value of breakpoints) expect([480, 640, 768, 960, 1200]).toContain(value);
   });
 
-  it("names high stacking layers by height instead of misleading dialog semantics", () => {
-    const css = fs.readFileSync(path.join(projectRoot, "src", "styles.css"), "utf8");
-    expect(css).toContain("--z-notification: 21000");
-    expect(css).not.toMatch(/--z-(?:dialog|popover|modal)\b/);
+  it("orders layers by height and keeps save notifications above fullscreen previews", () => {
+    const layers = ["base", "raised", "dropdown", "overlay", "overlay-raised", "overlay-top", "notification"];
+    const heights = layers.map(name => Number(token(`z-${name}`)));
+    for (const [index, height] of heights.entries()) {
+      expect(Number.isInteger(height), layers[index]).toBe(true);
+      expect(height, layers[index]).toBeGreaterThan(index ? heights[index - 1] : 0);
+    }
+    expect(heights.at(-1)).toBe(21000);
+    expect([...tokens.keys()].join(" ")).not.toMatch(/--ui-z-(?:dialog|popover|modal)\b/);
   });
 
   it("keeps large-image comparison scoped and compositor-driven", () => {

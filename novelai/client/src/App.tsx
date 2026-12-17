@@ -8,7 +8,7 @@ import { selectCreativeMode, useWorkbenchNavigation } from './app/workbench-navi
 import { useAppStore } from "./store";
 import { CanvasPage } from "./canvas/CanvasPage";
 import { collectPortableWorkspaceData } from "./features/settings/data-backup-workspace";
-import { Button } from "./ui";
+import { BrandMark, Button } from "./ui";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { AppShell } from "./shell/AppShell";
 import { windowCaptureRequest } from "./shell/capture";
@@ -17,49 +17,22 @@ import { isActiveTab } from "./app/navigation";
 import { useUiText } from "./ui/i18n";
 import { APP_NAME, PROJECT_HOMEPAGE_URL, APP_VERSION } from "./types";
 
-const appIconUrl = "./icon.png";
-
-// ── Splash ────────────────────────────────────────────────────────────────────
 function SplashPage() {
-  // Show a custom entrance image when public/splash.png exists; otherwise fall
-  // back to the built-in animated orbs. The <img> hides itself on load error.
-  const [hasCustom, setHasCustom] = useState(true);
   const { t } = useUiText();
   const bootError = useAppStore((state) => state.bootError);
   const load = useAppStore((state) => state.load);
   return (
-    <div className="splash-page splash-animate">
-      {hasCustom && (
-        <img
-          className="splash-custom"
-          src="./splash.png"
-          alt=""
-          onError={() => setHasCustom(false)}
-        />
-      )}
-      {!hasCustom && (
-        <div className="splash-art">
-          <div className="splash-orb splash-orb-a" />
-          <div className="splash-orb splash-orb-b" />
-          <div className="splash-logo-mark">
-            <div className="logo-gem" />
-            <div className="logo-ring" />
-          </div>
-        </div>
-      )}
+    <div className="splash-page">
       <div className="splash-title">
-        <div className="splash-brand">
-          <img className="brand-icon-img" src={appIconUrl} alt="" />
-          <h1>{APP_NAME}</h1>
+        <BrandMark size={44} />
+        <h1>{APP_NAME}</h1>
+        <div className="splash-caption">
+          <p className="splash-sub">{t('app.splashSub')}</p>
+          <p className="splash-ver">v{APP_VERSION}</p>
         </div>
-        <div className="splash-divider" />
-        <p className="splash-sub">{t('app.splashSub')}</p>
-        <p className="splash-ver">v{APP_VERSION}</p>
         {bootError && (
           <>
-            <p className="splash-sub" style={{ color: "var(--danger)" }}>
-              {bootError}
-            </p>
+            <p className="splash-error" role="alert">{bootError}</p>
             <Button variant="primary" onClick={() => void load()}>
               {t('c.retry')}
             </Button>
@@ -123,11 +96,6 @@ function MainPage() {
       selectCreativeMode(useWorkbenchNavigation.getState().lastCreative);
     }
   }, [activeTab]);
-
-  // Dark only (user decision 1, step 4b1): the existing pages use their dark theme, and the settings offer no theme.
-  useEffect(() => {
-    document.documentElement.classList.add("theme-dark");
-  }, []);
 
   // Motion is an explicit in-app accessibility choice. Do not inherit Windows'
   // broad "Animation effects" performance flag: on this machine it is off for

@@ -87,7 +87,11 @@ describe('the frame of the new interface (step 4b1)', () => {
     expect(shell).not.toMatch(/page === 'canvas' && \{canvas\}|page === 'canvas' \? canvas/);
     const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
     expect(app).toContain('<WorkspaceBridge />');
-    expect(app).toContain('document.documentElement.classList.add("theme-dark")');
+    expect(app).not.toContain('theme-dark');
+    expect(app).not.toContain('./splash.png');
+    const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8');
+    expect(main).toContain('backgroundColor: "#ffffff"');
+    expect(main).not.toMatch(/theme-dark|uiTheme/);
     expect(app).not.toContain('settingsSectionText.appearance.themeLight');
   });
 

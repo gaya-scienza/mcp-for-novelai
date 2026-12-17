@@ -3,7 +3,7 @@ import { appLanguageOf, uiText, useUiText, type UiLang } from '../../ui/i18n';
 import { SettingsGroup, SettingsRow, useSettingWriter, useSettings } from './common';
 
 /**
- * Settings › Appearance & language (prototype 28, without theme and thumbnail size: dark only, user decision 1):
+ * Settings › Appearance & language:
  * the interface language (中文 / English, user decision 10) and the app's own reduce-motion switch.
  */
 export function AppearanceSection() {

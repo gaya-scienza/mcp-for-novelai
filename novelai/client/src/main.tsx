@@ -1,9 +1,11 @@
+import "./ui/tokens.css";
+import "./styles.css";
+import "./ui/components.css";
 import { ImagePasteSupport } from "./image-paste";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
-import "./styles.css";
 
 window.addEventListener("unhandledrejection", (event) => {
   console.error("[unhandledrejection]", event.reason);

@@ -1,74 +1,57 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { contrast, styles, token, tokens } from '../test-support/ui-tokens';
 
-const css = readFileSync(resolve(process.cwd(), 'src/ui/tokens.css'), 'utf8');
-const root = css.slice(css.indexOf(':root'), css.indexOf('}', css.indexOf(':root')));
+describe('Kado UI tokens (WCAG 2.x)', () => {
+  it('resolves the paper, ink, jade and risk palette', () => {
+    const palette = {
+      'bg-0': '#ffffff', 'bg-1': '#ffffff', 'bg-2': '#f5f8f6', 'bg-3': '#ecf0ed', line: '#dfe5e1',
+      'control-edge': '#78867e', mat: '#eff7f2', lightbox: '#1c201e', scrim: 'rgba(28, 32, 30, 0.22)',
+      'text-1': '#1c1c1a', copy: '#3b3b38', 'text-2': '#4f5b55', 'text-3': '#656e68',
+      accent: '#087463', 'accent-hi': '#005948', 'accent-soft': '#e0f3ec', 'on-accent': '#ffffff',
+      warn: '#80451c', danger: '#a13831',
+    };
+    for (const [name, value] of Object.entries(palette)) expect(token(name), name).toBe(value);
+    for (const alias of ['accent-strong', 'accent-text', 'agent', 'ok']) expect(token(alias), alias).toBe(token('accent'));
+    expect(token('danger-strong')).toBe(token('danger'));
+  });
 
-function token(name: string): string {
-  const match = root.match(new RegExp(`--ui-${name}:\\s*(#[0-9a-fA-F]{6})\\s*;`));
-  if (!match) throw new Error(`missing hex token --ui-${name}`);
-  return match[1];
-}
+  it.each(['bg-0', 'bg-1', 'bg-2', 'bg-3', 'mat', 'accent-soft'])('keeps text and controls legible on %s', bg => {
+    for (const fg of ['text-1', 'copy', 'text-2', 'text-3', 'accent-text', 'agent', 'warn', 'danger']) {
+      expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast('control-edge', bg)).toBeGreaterThanOrEqual(3);
+  });
 
-function luminance(hex: string): number {
-  const channel = (offset: number) => {
-    const value = parseInt(hex.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-}
-
-function contrast(a: string, b: string): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-describe('ui tokens contrast (WCAG 2.x)', () => {
-  it('keeps body and secondary text at AA on the window, sidebar and panel backgrounds', () => {
-    for (const text of ['text-1', 'text-2']) {
-      for (const bg of ['bg-0', 'bg-1', 'bg-2']) {
-        expect(contrast(token(text), token(bg)), `${text} on ${bg}`).toBeGreaterThanOrEqual(4.5);
-      }
+  it('keeps status tags, solid buttons and lightbox controls at AA', () => {
+    for (const status of ['agent', 'ok', 'warn', 'danger']) {
+      expect(contrast(status, `${status}-soft`), status).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const bg of ['accent-strong', 'accent-hi', 'text-1', 'danger-strong', 'danger-hi', 'lightbox']) {
+      expect(contrast('on-accent', bg), bg).toBeGreaterThanOrEqual(4.5);
     }
   });
 
-  it('keeps white primary-button text at AA on accent-strong', () => {
-    expect(contrast('#ffffff', token('accent-strong'))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it('keeps the agent colour and accent text readable on the sidebar background', () => {
-    expect(contrast(token('agent'), token('bg-1'))).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(token('accent-text'), token('bg-1'))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it('defines the prototype values for the core palette', () => {
-    expect(token('bg-0')).toBe('#0b0a10');
-    expect(token('accent')).toBe('#8b5cf6');
-    expect(token('accent-hi')).toBe('#9f78f8');
-    expect(token('accent-strong')).toBe('#7c3aed');
-    expect(token('agent')).toBe('#22d3ee');
-    expect(token('danger-strong')).toBe('#ef4444');
-  });
-
-  it('prefixes every variable and has no light theme', () => {
-    const declared = [...css.matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)].map((match) => match[1]);
-    expect(declared.length).toBeGreaterThan(30);
-    for (const name of declared) expect(name.startsWith('--ui-')).toBe(true);
-    expect(css).not.toMatch(/data-theme|prefers-color-scheme/);
-    expect(css).toContain('html.motion-reduced .ui-scope *');
+  it('prefixes every token with --ui-', () => {
+    expect(tokens.size).toBeGreaterThan(30);
+    for (const rule of styles.filter(rule => rule.file === 'src/ui/tokens.css')) {
+      for (const { property } of rule.declarations) {
+        if (property.startsWith('--')) expect(property).toMatch(/^--ui-/);
+      }
+    }
   });
 });
 
 describe('components.css hygiene', () => {
-  const components = readFileSync(resolve(process.cwd(), 'src/ui/components.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  it('only defines ui- prefixed classes and never uses the legacy ui-icon class', () => {
-    const classes = [...components.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((match) => match[1]);
-    for (const name of classes) expect(name.startsWith('ui-'), name).toBe(true);
-    expect(components).not.toMatch(/\.ui-icon\b/);
-    expect(components).not.toMatch(/details\s*>\s*summary/);
+  const components = styles.filter(rule => rule.file === 'src/ui/components.css');
+  it('only defines ui- classes and never styles legacy icons or native disclosures', () => {
+    const selectors = components.flatMap(rule => rule.selectors).join(', ');
+    expect(selectors).not.toMatch(/\.ui-icon\b|details > summary/);
+    for (const [, name] of selectors.matchAll(/\.([\w-]+)/g)) expect(name).toMatch(/^ui-/);
   });
-  it('uses only --ui- variables', () => {
-    for (const match of components.matchAll(/var\((--[\w-]+)/g)) expect(match[1].startsWith('--ui-'), match[1]).toBe(true);
+
+  it('uses only variables from the UI palette', () => {
+    for (const { value } of components.flatMap(rule => rule.declarations)) {
+      for (const [, name] of value.matchAll(/var\(\s*(--[\w-]+)/g)) expect(tokens.has(name), name).toBe(true);
+    }
   });
 });

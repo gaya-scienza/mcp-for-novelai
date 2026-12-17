@@ -1,6 +1,3 @@
-import './tokens.css';
-import './components.css';
-
 export { Icon, BrandMark, ICON_NAMES, type IconName, type IconProps, type BrandMarkProps } from './Icon';
 export { UiPortal, uiPortalRoot } from './Portal';
 export { Button, IconButton, type ButtonProps, type ButtonVariant, type ButtonSize, type IconButtonProps } from './components/Button';

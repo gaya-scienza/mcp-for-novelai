@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ChangeEvent } fro
 import clsx from "clsx";
 import { useAppStore } from "../store";
 import { fmtCount, wordAtCursor } from "../text-utils";
-import { CAT_COLOR, localizedCategoryLabel, tagDescription } from "../prompt-data";
+import { localizedCategoryLabel, tagDescription } from "../prompt-data";
 import type { TagSuggestion } from "../types";
 
 /* Moved unchanged from App.tsx (step 4b3): the prompt textarea with Danbooru tag completion, used by the new canvas
@@ -171,7 +171,7 @@ export function PromptTextarea({
       />
       {suggestions.length > 0 && (
         <div
-          className={clsx("ac-dropdown", acTop != null && "ac-dropdown-caret")}
+          className="ac-dropdown"
           style={acTop != null ? { top: acTop } : undefined}
         >
           {suggestions.map((s, i) => (
@@ -181,7 +181,6 @@ export function PromptTextarea({
               onMouseDown={(e) => { e.preventDefault(); applyTag(s.tag); }}
               onMouseEnter={() => setActiveIdx(i)}
             >
-              <span className="ac-dot" style={{ background: CAT_COLOR[s.category] ?? "#94a3b8" }} />
               <span className="ac-main">
                 <span className="ac-tag">{s.tag}</span>
                 <span className="ac-desc">{tagDescription(s, language)}</span>

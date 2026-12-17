@@ -1,15 +1,6 @@
-// Tag-autocomplete data: category colors/labels, Chinese tag glosses and the
+// Tag-autocomplete data: category labels, Chinese tag glosses and the
 // top-level tab list. Pure data + helpers, extracted from App.tsx for clarity.
 import type { TagSuggestion } from "./types";
-
-/** CSS color per Danbooru tag category */
-export const CAT_COLOR: Record<number, string> = {
-  0: "#4ade80", // general
-  1: "#fb923c", // artist
-  3: "#a78bfa", // copyright
-  4: "#60a5fa", // character
-  5: "#94a3b8", // meta
-};
 
 export const CAT_LABEL: Record<number, string> = {
   0: "通用",

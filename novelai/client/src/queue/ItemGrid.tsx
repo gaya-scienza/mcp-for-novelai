@@ -54,7 +54,6 @@ export const ItemCell = memo(function ItemCell({ api, batchId, mode, item, t, la
   }
   if (item.status === 'running' || item.status === 'submitting') {
     return <div {...common} className="qp-cell is-running">
-      <i className="qp-shimmer" aria-hidden="true" />
       <span className="qp-cell-lbl"><Spinner size={18} />{t(ITEM_TEXT[item.status])}</span>
     </div>;
   }
