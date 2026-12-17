@@ -68,7 +68,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
 export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   icon: IconName;
-  /** Used as both aria-label and title. */
+  /** Also used for the native title unless a custom tooltip overrides it. */
   label: string;
   size?: 'sm' | 'md';
   /** Toggle state; sets aria-pressed. */
@@ -77,7 +77,7 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon, label, size = 'md', active, tone = 'plain', className, type = 'button', ...rest },
+  { icon, label, title = label, size = 'md', active, tone = 'plain', className, type = 'button', ...rest },
   ref,
 ) {
   return (
@@ -86,7 +86,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       ref={ref}
       type={type}
       aria-label={label}
-      title={label}
+      title={title}
       aria-pressed={active === undefined ? undefined : active}
       className={clsx(
         'ui-iconbtn',

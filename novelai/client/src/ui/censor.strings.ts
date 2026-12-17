@@ -50,6 +50,7 @@ export const CENSOR_STRINGS = {
   'cz.cancel': ['取消', 'Cancel'],
   'cz.export': ['导出 JPG', 'Export JPG'],
   'cz.exportAll': ['导出 {n} 张 JPG', 'Export {n} JPGs'],
+  'cz.exportAll.one': ['导出 {n} 张 JPG', 'Export {n} JPG'],
   'cz.exporting': ['正在导出 {n} / {m}…', 'Exporting {n} of {m}…'],
   'cz.exported': ['已导出 {n} 张 JPG', 'Exported {n} JPGs'],
   'cz.exported.one': ['已导出 {n} 张 JPG', 'Exported {n} JPG'],

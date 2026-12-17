@@ -25,6 +25,13 @@ describe('Icon', () => {
     expect(new Set(ICON_NAMES).size).toBe(ICON_NAMES.length);
   });
 
+  it('separates the closed gear with a hub from the sun rays and crescent', () => {
+    const gear = renderToStaticMarkup(<Icon name="settings" />);
+    expect(gear).toMatch(/<path d="M[^M"]+[zZ]"\/><circle/);
+    expect(renderToStaticMarkup(<Icon name="sun" />).match(/M/g)).toHaveLength(8);
+    expect(renderToStaticMarkup(<Icon name="moon" />)).toMatch(/<path d="M[^"]+A[^"]+a[^"]+Z"/);
+  });
+
   it('applies size and className and exposes a label when titled', () => {
     const html = renderToStaticMarkup(<Icon name="info" size={20} className="extra" title="Information" />);
     expect(html).toContain('class="ui-glyph extra"');

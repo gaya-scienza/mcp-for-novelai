@@ -4,6 +4,7 @@
 .as-topbar button { -webkit-app-region: no-drag; }
 .as-masthead, .as-brand, .as-nav, .as-top-right { display: flex; align-items: center; }
 .as-masthead { gap: 18px; padding-left: 24px; }
+[data-platform="darwin"] .as-masthead { padding-left: 86px; }
 .as-brand { gap: 10px; font: 600 18px/1 var(--ui-prose); letter-spacing: -.025em; }
 .as-nav { gap: clamp(8px, 1.4vw, 24px); }
 .as-nav-item { position: relative; height: 34px; padding: 0 13px; font-size: 14px; font-weight: 500; letter-spacing: .035em; }
@@ -46,6 +47,10 @@
 .as-page:not(.is-active) *::before,
 .as-page:not(.is-active) *::after { animation-play-state: paused !important; }
 .as-canvas-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--ui-bg-0); }
+
+/* Toast portals live under body. Only the visible page can raise them above its bottom controls. */
+body:has(.as-page.is-active .lib-selbar) .ui-toast-stack { bottom: 88px; }
+body:has(.as-page.is-active .lib-tray, .as-page.is-active .is-spread .cv-proofs) .ui-toast-stack { bottom: 128px; }
 
 /* Leave the top bar reachable if the first-run guide fails. */
 .as-overlay-error { position: absolute; inset: 48px 0 0; z-index: var(--ui-z-overlay); display: flex; background: var(--ui-bg-0); }

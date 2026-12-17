@@ -41,6 +41,17 @@ describe('new interface copy: every key in both languages (step 4b1)', () => {
       }
     }
   });
+  it('distinguishes Gallery, Materials, the manuscript and agent drafts', () => {
+    for (const [key, [, en]] of entries) expect(en, key).not.toMatch(/\blibrary\b(?!-inbox)/i);
+    expect(uiText('en', 'cv.manuscript')).toBe('Manuscript');
+    expect(uiText('en', 'cv.gen.draft')).toContain('manuscript');
+    expect(uiText('en', 'cv.draft.badge')).toBe('Draft');
+    expect(uiText('zh', 'cv.proof.handed')).toBe('已指给 Agent');
+    for (const lang of ['en', 'zh'] as const) {
+      expect(uiText(lang, 'hp.adoptStale')).toContain(uiText(lang, 'cv.proof.adopt'));
+      expect(uiText(lang, 'hp.adopt')).toBe(uiText(lang, 'cv.proof.adopt'));
+    }
+  });
   it('fills placeholders and falls back to the key for an unknown key', () => {
     expect(uiText('zh', 'del.title', { n: 6 })).toBe('删除 6 项？');
     expect(uiText('en', 'del.title', { n: 1234 })).toBe('Delete 1,234 items?');
@@ -163,6 +174,10 @@ describe('no hard-coded Chinese in the new interface code', () => {
 
 describe('English singulars', () => {
   it('uses the .one form when n or f is 1, and every .one key has its base key', () => {
+    expect(uiText('en', 'cv.params.steps', { steps: 1 })).toBe('1 step');
+    expect(uiText('en', 'cv.params.steps', { steps: 28 })).toBe('28 steps');
+    expect(uiText('zh', 'cv.params.steps', { steps: 1 })).toBe('1 步');
+    expect(uiText('en', 'set.acc.opus', { percent: 0.1, images: 1 })).toContain('about 1 image)');
     expect(uiText('en', 'lib.count.items', { n: 1 })).toBe('1 item');
     expect(uiText('en', 'lib.count.items', { n: 2 })).toBe('2 items');
     expect(uiText('en', 'tr.purge.body', { f: 1, size: '1.0 MB' })).toBe('1 file (1.0 MB) will be permanently deleted. This can’t be undone.');

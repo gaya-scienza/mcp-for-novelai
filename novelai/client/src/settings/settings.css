@@ -55,6 +55,7 @@
 /* In-place notes. */
 .sp-note { display: flex; align-items: flex-start; gap: 8px; padding: 12px; background: var(--ui-bg-2); color: var(--ui-text-2); font-size: 13px; line-height: 1.5; }
 .sp-note .ui-glyph { flex: none; margin-top: 2px; }
+.sp-note--accent { background: var(--ui-accent-soft); color: var(--ui-accent-text); }
 .sp-note--ok .ui-glyph { color: var(--ui-ok); }
 .sp-note--warn { background: var(--ui-warn-soft); color: var(--ui-warn); }
 .sp-note--danger { background: var(--ui-danger-soft); color: var(--ui-danger); }

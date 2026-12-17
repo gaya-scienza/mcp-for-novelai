@@ -1,3 +1,4 @@
+export { isMacPlatform, modShortcut } from './platform';
 export { Icon, BrandMark, ICON_NAMES, type IconName, type IconProps, type BrandMarkProps } from './Icon';
 export { UiPortal, uiPortalRoot } from './Portal';
 export { Button, IconButton, type ButtonProps, type ButtonVariant, type ButtonSize, type IconButtonProps } from './components/Button';

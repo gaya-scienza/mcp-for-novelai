@@ -140,8 +140,8 @@ describe('settings sections render (SSR, both languages)', () => {
     const en = page('account');
     for (const text of ['Not connected to NovelAI', 'Verify &amp; save', 'How to get a token', 'Retry on the official address', 'Direct, no proxy']) expect(en, text).toContain(text);
     expect(en).not.toContain('Remove token');
-    // Proxy scope is disabled while the proxy is off.
-    expect(en.match(/role="switch"[^>]*disabled=""/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(en).not.toContain('Requests through the proxy');
+    expect(en).not.toContain('App updates (GitHub: check and download)');
   });
 
   it('queue: both limits with their ranges, no-limit switch and the fixed rules', () => {
@@ -208,18 +208,21 @@ describe('settings sections render (SSR, both languages)', () => {
     for (const text of ['Output folder', 'Automatic backup', 'Manual export', 'Export materials…', 'Open Recently deleted', 'Data folder', 'Logs']) expect(en, text).toContain(text);
   });
 
-  it('appearance & language: the two languages (each in its own language) and reduce motion, no theme', () => {
+  it('appearance & language: the two languages, three theme choices and reduce motion', () => {
     setup('en-US');
     const en = page('appearance');
     expect(en).toContain('role="radiogroup" aria-label="Interface language"');
     expect(en).toContain('中文');
     expect(en).toContain('English');
     expect(en).toContain('Reduce motion');
-    expect(en).not.toMatch(/Theme|Light|Thumbnail/);
-    setup('zh-CN');
+    expect(en).toContain('role="radiogroup" aria-label="Theme"');
+    expect(en).toContain('Follow system');
+    expect(en).toContain('Paper');
+    expect(en).toMatch(/role="radio"[^>]*aria-checked="true"[^>]*>Sumi<\/button>/);
+    setup('zh-CN', { theme: 'system' });
     const zh = page('appearance');
-    expect(zh).toContain('减少动效');
-    expect(zh).not.toContain('主题');
+    for (const label of ['减少动效', '主题', '纸白', '深墨']) expect(zh).toContain(label);
+    expect(zh).toMatch(/role="radio"[^>]*aria-checked="true"[^>]*>跟随系统<\/button>/);
   });
 
   it('about & updates: version, check, the newer release, auto check, links, license, credit and setup', () => {
@@ -311,7 +314,7 @@ describe('every setting of the old settings dialog has a place to change it', ()
     'apiBaseUrl', 'imageBaseUrl', 'allowCustomEndpoint', 'allowCustomEndpointFallback', 'proxyMode', 'proxyUrl', 'proxyForNai', 'proxyForUpdate',
     'queueMaxItemsPerEnqueue', 'queueMaxPendingItems', 'outputDir', 'keepImageMetadata', 'loggingEnabled', 'logDir', 'imageNameTemplate', 'superDrop',
     'streamPreviewEnabled', 'persistGenerateParams', 'persistI2IParams', 'persistInpaintParams', 'persistUpscaleParams', 'persistDirectorParams',
-    'autoCheckUpdates', 'reduceMotion', 'language', 'autoComplete', 'promptTemplates', 'autoBackupEnabled', 'autoBackupIntervalHours',
+    'autoCheckUpdates', 'reduceMotion', 'theme', 'language', 'autoComplete', 'promptTemplates', 'autoBackupEnabled', 'autoBackupIntervalHours',
     'autoBackupRetentionCount', 'autoBackupIncludeImages', 'backupDir',
   ];
   const source = settingsSource();

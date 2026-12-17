@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from 'react';
 import clsx from 'clsx';
 import { BrandMark, Icon, IconButton, MenuButton, Tooltip } from '../ui';
 import { formatNumber, useUiText } from '../ui/i18n';
+import { useEffectiveTheme } from '../ui/theme';
+import { useSettingWriter } from '../settings/sections/common';
 import { useAppStore } from '../store';
 import { getWorkspaceRuntime, subscribeWorkspaceRuntime } from '../workspace/runtime';
 import type { WorkspaceController } from '../workspace/controller';
@@ -45,6 +47,9 @@ export interface TopBarProps {
 
 export function TopBar({ route, onNavigate, onOpenAccount, monitor, capture = false }: TopBarProps) {
   const { t, lang } = useUiText();
+  const dark = useEffectiveTheme() === 'dark';
+  const themeLabel = t(dark ? 'top.switchLight' : 'top.switchDark');
+  const updateSetting = useSettingWriter();
   const account = useAppStore(state => state.account);
   const refreshAccount = useAppStore(state => state.refreshAccount);
   const updateInfo = useAppStore(state => state.updateInfo);
@@ -103,6 +108,10 @@ export function TopBar({ route, onNavigate, onOpenAccount, monitor, capture = fa
           <Icon name="bolt" size={14} />
           {account.hasToken ? <><b className="ui-num">{anlas}</b><span>Anlas</span></> : <span>{t('top.notConnected')}</span>}
         </button>
+      </Tooltip>
+      <Tooltip placement="bottom" content={themeLabel}>
+        <IconButton icon={dark ? 'sun' : 'moon'} label={themeLabel} title="" data-testid="theme-switch"
+          onClick={() => void updateSetting('theme', dark ? 'light' : 'dark')} />
       </Tooltip>
       <IconButton icon="settings" data-nav="settings" aria-current={route === 'settings' ? 'page' : undefined} label={t('nav.settings')} active={route === 'settings'} onClick={() => onNavigate('settings')} />
       <WindowControls />

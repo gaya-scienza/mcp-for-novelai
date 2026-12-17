@@ -19,14 +19,41 @@ export const settingsSectionOf = (value: unknown): SettingsSection => typeof val
 
 export const isShellRoute = (value: unknown): value is ShellRoute => typeof value === 'string' && (SHELL_ROUTES as readonly string[]).includes(value);
 
-interface ShellRouteState { page: ShellRoute; settingsSection: SettingsSection }
-export const useShellRoute = create<ShellRouteState>(() => ({ page: DEFAULT_SHELL_PAGE, settingsSection: DEFAULT_SETTINGS_SECTION }));
+interface ShellRouteState {
+  page: ShellRoute;
+  settingsSection: SettingsSection;
+  history: ShellRoute[];
+  /** Increments on a deliberate reselect. Only the currently active page should respond. */
+  resetNonce: number;
+}
+const HISTORY_LIMIT = 32;
+export const useShellRoute = create<ShellRouteState>(() => ({
+  page: DEFAULT_SHELL_PAGE, settingsSection: DEFAULT_SETTINGS_SECTION, history: [], resetNonce: 0,
+}));
 
 /** Opens a page of the frame; settings may name a section (an old dialog section name works too). */
 export function navigate(route: ShellRoute, section?: string) {
   const state = useShellRoute.getState();
   const settingsSection = route === 'settings' && section !== undefined ? settingsSectionOf(section) : state.settingsSection;
-  if (state.page !== route || state.settingsSection !== settingsSection) useShellRoute.setState({ page: route, settingsSection });
+  if (state.page !== route) {
+    const history = [...state.history, state.page].slice(-HISTORY_LIMIT);
+    useShellRoute.setState({ page: route, settingsSection, history });
+  } else if (state.settingsSection !== settingsSection) useShellRoute.setState({ settingsSection });
+}
+
+/** Programmatic same-page handoffs (open an image, review a draft) must not clear that page. */
+export function navigateFromTopBar(route: ShellRoute) {
+  const { page, resetNonce } = useShellRoute.getState();
+  if (page === route) useShellRoute.setState({ resetNonce: resetNonce + 1 });
+  else navigate(route);
+}
+
+export function navigateBack(): boolean {
+  const { history } = useShellRoute.getState();
+  const page = history.at(-1);
+  if (!page) return false;
+  useShellRoute.setState({ page, history: history.slice(0, -1) });
+  return true;
 }
 
 /** Opens the settings page at a section (the old openSettings(section) entries). */

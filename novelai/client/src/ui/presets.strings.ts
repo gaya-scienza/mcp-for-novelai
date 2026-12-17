@@ -184,7 +184,7 @@ export const PRESET_STRINGS = {
   'spd.sample.use': ['用「{name}」做样张', 'Use “{name}” as a sample'],
   'spd.error.artistName': ['画师名称不能为空', 'An artist needs a name'],
   'spd.error.weight': ['画师权重要是数字', 'An artist weight must be a number'],
-  'spd.error.steps': ['步数要是 1–50 的整数', 'Steps is a whole number from 1 to 50'],
+  'spd.error.steps': ['步数要是 1–50 的整数', 'Enter a whole number of steps from 1 to 50'],
   'spd.error.cfg': ['引导要在 0–10 之间', 'Guidance goes from 0 to 10'],
   'spd.error.rescale': ['引导缩放要在 0–1 之间', 'Guidance rescale goes from 0 to 1'],
   'spi.title': ['风格参考图', 'Style reference images'],

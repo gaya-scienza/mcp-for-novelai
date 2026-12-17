@@ -1,7 +1,7 @@
 import { WorkspaceBridge } from "./workspace/WorkspaceBridge";
 import { MaterialLibraryLauncher } from "./workspace/MaterialLibraryLauncher";
 import { ImageSaveFeedback } from "./components/ImageSaveFeedback";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react";
 const loadInpaintCanvas = () => import("./InpaintCanvas").then((m) => ({ default: m.InpaintCanvas }));
 const InpaintCanvas = lazy(loadInpaintCanvas);
 import { selectCreativeMode, useWorkbenchNavigation } from './app/workbench-navigation';
@@ -15,6 +15,7 @@ import { windowCaptureRequest } from "./shell/capture";
 import { navigate } from "./shell/route";
 import { isActiveTab } from "./app/navigation";
 import { useUiText } from "./ui/i18n";
+import { useEffectiveTheme } from "./ui/theme";
 import { APP_NAME, PROJECT_HOMEPAGE_URL, APP_VERSION } from "./types";
 
 function SplashPage() {
@@ -139,6 +140,12 @@ function MainPage() {
 // ── Root ──────────────────────────────────────────────────────────────────────
 export default function App() {
   const SPLASH_MIN_VISIBLE_MS = 700;
+  const theme = useEffectiveTheme();
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.platform = window.naiDesktop?.platform ?? "";
+  }, [theme]);
+
   const [splash, setSplash] = useState(true);
   const bootDone = useAppStore((state) => state.bootDone);
   const load = useAppStore((state) => state.load);

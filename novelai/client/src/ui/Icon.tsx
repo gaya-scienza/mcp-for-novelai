@@ -4,7 +4,9 @@ const ICON_BODIES = {
   library: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.5-4.5-8 8"/>',
   canvas: '<path d="M12 3.5c.9 3.9 1.4 4.4 5.3 5.3-3.9.9-4.4 1.4-5.3 5.3-.9-3.9-1.4-4.4-5.3-5.3 3.9-.9 4.4-1.4 5.3-5.3z"/><path d="M18 14.5c.4 1.7.7 2 2.4 2.4-1.7.4-2 .7-2.4 2.4-.4-1.7-.7-2-2.4-2.4 1.7-.4 2-.7 2.4-2.4z"/><path d="M6.5 15.5l-2 4"/>',
   queue: '<path d="M12 3.8l8.2 4.2-8.2 4.2-8.2-4.2z"/><path d="M3.8 12l8.2 4.2 8.2-4.2"/><path d="M3.8 16l8.2 4.2 8.2-4.2"/>',
-  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/>',
+  settings: '<path d="M10 2.5h4l.6 2.7 2 1.1 2.6-.8 2 3.5-2 1.9v2.2l2 1.9-2 3.5-2.6-.8-2 1.1-.6 2.7h-4l-.6-2.7-2-1.1-2.6.8-2-3.5 2-1.9v-2.2L2.8 9l2-3.5 2.6.8 2-1.1z"/><circle cx="12" cy="12" r="3.2"/>',
+  sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>',
+  moon: '<path d="M20.6 14.6A9 9 0 0 1 9.4 3.4a8.9 8.9 0 1 0 11.2 11.2Z"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   star: '<path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.8l-5.1 2.6 1-5.6-4.1-4 5.7-.8z"/>',
   starFill: '<path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.8l-5.1 2.6 1-5.6-4.1-4 5.7-.8z" fill="currentColor"/>',
@@ -15,8 +17,8 @@ const ICON_BODIES = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   down: '<path d="M7 10l5 5 5-5"/>',
-  right: '<path d="M10 7l5 5-5 5"/>',
-  left: '<path d="M14 7l-5 5 5 5"/>',
+  right: '<path d="M9 5.5l6.5 6.5L9 18.5"/>',
+  left: '<path d="M15 5.5L8.5 12l6.5 6.5"/>',
   more: '<circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/>',
   image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.5-4.5-8 8"/>',
   upload: '<path d="M12 15.5V4.5M7.5 9L12 4.5 16.5 9"/><path d="M4.5 15v3.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V15"/>',
@@ -123,7 +125,7 @@ export interface BrandMarkProps {
 
 export function BrandMark({ size, full = false, className }: BrandMarkProps) {
   const ink = full ? 'var(--ui-on-accent)' : 'currentColor';
-  return <svg className={className ? `ui-brandmark ${className}` : 'ui-brandmark'} width={size} height={size}
+  return <svg className={`ui-brandmark${full ? ' ui-brandmark--full' : ''}${className ? ` ${className}` : ''}`} width={size} height={size}
     viewBox={full ? '-6 -5 34 34' : '-1 0 24 24'} aria-hidden="true" focusable="false">
     {full && <rect x="-6" y="-5" width="34" height="34" rx="1" fill="currentColor" />}
     <path d="M0 0h12L0 12Z" fill={ink} />

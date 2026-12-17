@@ -22,8 +22,8 @@
 .cv-zoom-img--abs { position: absolute; inset: 0; }
 .cv-compare-clip { position: absolute; inset: 0; will-change: clip-path; contain: paint; }
 .cv-compare-divider { position: absolute; top: 0; bottom: 0; width: 24px; margin-left: -12px; border: 0; background: transparent; cursor: ew-resize; touch-action: none; }
-.cv-compare-divider span { position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--ui-bg-0); box-shadow: 0 0 0 1px var(--ui-lightbox); }
-.cv-compare-divider span::after { content: ""; position: absolute; top: 50%; left: -8px; width: 18px; height: 18px; margin-top: -9px; border-radius: var(--ui-r-round); background: var(--ui-bg-0); box-shadow: 0 0 0 1px var(--ui-lightbox); }
+.cv-compare-divider span { position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--ui-on-image); box-shadow: 0 0 0 1px var(--ui-lightbox); }
+.cv-compare-divider span::after { content: ""; position: absolute; top: 50%; left: -8px; width: 18px; height: 18px; margin-top: -9px; border-radius: var(--ui-r-round); background: var(--ui-on-image); box-shadow: 0 0 0 1px var(--ui-lightbox); }
 .cv-drop { position: absolute; inset: 12px; z-index: 6; display: grid; place-items: center; background: var(--ui-bg-2); color: var(--ui-text-1); font-weight: 600; pointer-events: none; }
 .cv-empty { margin: auto; max-width: 400px; text-wrap: balance; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; font-size: 12.5px; }
 .cv-empty b { font: 600 18px/1.5 var(--ui-title); letter-spacing: .04em; }
@@ -47,7 +47,7 @@
 /* Full screen */
 .cv-full { position: fixed; inset: 0; z-index: var(--ui-z-overlay-top); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 32px; background: var(--ui-lightbox); }
 .cv-full img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.cv-full-close { position: absolute; top: 16px; right: 16px; color: var(--ui-on-accent); }
+.cv-full-close { position: absolute; top: 16px; right: 16px; color: var(--ui-on-image); }
 .cv-full-close:hover { background: var(--ui-bg-0); color: var(--ui-text-1); }
 
 /* At fit, the line block follows the lower edge of the print, even for a panorama. */

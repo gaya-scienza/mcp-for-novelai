@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // SSR reads a zustand store's initial state; select from the live state instead (as the other SSR tests do).
 vi.mock('../store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../store')>();
@@ -11,14 +11,76 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BatchJob } from '../workspace/batch-types';
 import { capturePage, captureRequest } from './capture';
-import { DEFAULT_SHELL_PAGE, isShellRoute, navigate, openSettingsSection, settingsSectionOf, useShellRoute } from './route';
+import { DEFAULT_SHELL_PAGE, isShellRoute, navigate, navigateBack, navigateFromTopBar, openSettingsSection, settingsSectionOf, useShellRoute } from './route';
 import { queueSummary, TopBar } from './TopBar';
+import { handleBackShortcut } from './AppShell';
+import { isMacPlatform, modShortcut } from '../ui';
 import { ModeSwitch } from '../canvas/ModeSwitch';
 import { useAppStore } from '../store';
 
 const batch = (status: BatchJob['status'], statuses: string[], count = statuses.length): BatchJob => ({ batchId: Math.random().toString(36), status, count, items: statuses.map(value => ({ status: value })), createdAt: '', updatedAt: '' } as unknown as BatchJob);
 
 describe('the frame of the new interface (step 4b1)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useShellRoute.setState(useShellRoute.getInitialState());
+    useAppStore.setState({ settings: useAppStore.getInitialState().settings });
+  });
+
+  it('records spaces, not settings changes or same-page handoffs; reselect only signals a reset', () => {
+    expect(navigateBack()).toBe(false);
+    navigateFromTopBar('materials');
+    navigate('materials');
+    expect(useShellRoute.getState().resetNonce).toBe(0);
+    navigateFromTopBar('materials');
+    navigateFromTopBar('materials');
+    expect(useShellRoute.getState()).toMatchObject({ resetNonce: 2, history: ['library'] });
+    navigate('settings', 'about');
+    navigate('settings', 'appearance');
+    navigate('queue');
+    expect(navigateBack()).toBe(true);
+    expect(useShellRoute.getState()).toMatchObject({ page: 'settings', settingsSection: 'appearance' });
+    expect(navigateBack()).toBe(true);
+    expect(useShellRoute.getState().page).toBe('materials');
+    expect(navigateBack()).toBe(true);
+    expect(useShellRoute.getState().page).toBe('library');
+    expect(navigateBack()).toBe(false);
+    for (let i = 0; i < 100; i++) navigate(i % 2 ? 'canvas' : 'library');
+    expect(useShellRoute.getState().history).toHaveLength(32);
+  });
+
+  it.each(['darwin', 'win32', 'linux'])('adapts chrome, shortcuts and theme action to %s', platform => {
+    vi.stubGlobal('window', { naiDesktop: { platform } });
+    const mac = platform === 'darwin';
+    expect(isMacPlatform()).toBe(mac);
+    expect(modShortcut('K')).toBe(mac ? '⌘K' : 'Ctrl+K');
+    for (const theme of ['light', 'dark'] as const) {
+      useAppStore.setState({ settings: { language: 'en-US', theme } as never });
+      const html = renderToStaticMarkup(<TopBar route="canvas" onNavigate={navigateFromTopBar} onOpenAccount={() => undefined} monitor={null} />);
+      expect(html.includes('data-testid="window-controls"')).toBe(!mac);
+      expect(html).toContain(`aria-label="Switch to ${theme === 'dark' ? 'Paper (light)' : 'Sumi (dark)'}"`);
+      expect(html).toMatch(/as-anlas.*theme-switch.*data-nav="settings"/);
+    }
+    const focus = { editing: true, closest() { return this.editing; } };
+    vi.stubGlobal('HTMLElement', Object);
+    const blocked = vi.fn(() => true);
+    vi.stubGlobal('document', { activeElement: focus, querySelector: blocked });
+    const preventDefault = vi.fn();
+    const event = { key: mac ? '[' : 'ArrowLeft', metaKey: mac, altKey: !mac, preventDefault } as unknown as KeyboardEvent;
+    navigate('canvas');
+    handleBackShortcut(event);
+    expect(blocked).not.toHaveBeenCalled();
+    focus.editing = false;
+    handleBackShortcut(event);
+    expect(preventDefault).not.toHaveBeenCalled();
+    blocked.mockReturnValue(false);
+    handleBackShortcut({ ...event, shiftKey: true });
+    expect(useShellRoute.getState().page).toBe('canvas');
+    handleBackShortcut(event);
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(useShellRoute.getState().page).toBe('library');
+  });
+
   it('opens on the library; settings is a page with sections, and the old section names open the matching one (step 4b2)', () => {
     expect(DEFAULT_SHELL_PAGE).toBe('library');
     expect(useShellRoute.getState().page).toBe('library');
@@ -99,8 +161,13 @@ describe('the frame of the new interface (step 4b1)', () => {
     expect(app).not.toContain('theme-dark');
     expect(app).not.toContain('./splash.png');
     const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8');
-    expect(main).toContain('backgroundColor: "#ffffff"');
-    expect(main).not.toMatch(/theme-dark|uiTheme/);
+    expect(main).toContain('backgroundColor: windowBackground()');
+    expect(main).toContain('nativeTheme.shouldUseDarkColors ? "#1e2120" : "#ffffff"');
+    expect(main).toContain('nativeTheme.on("updated", syncWindowBackground)');
+    expect(main).toContain('if (key === "theme") applyWindowTheme()');
+    expect(main).toMatch(/process.platform === "darwin"\s*\? \{ titleBarStyle: "hiddenInset"[^\n]*trafficLightPosition: \{ x: 16, y: 16 \}[^\n]*\s*: \{ frame: false \}/);
+    expect(app).toContain('document.documentElement.dataset.theme = theme');
+    expect(app).toContain('document.documentElement.dataset.platform = window.naiDesktop?.platform');
     expect(app).not.toContain('settingsSectionText.appearance.themeLight');
   });
 

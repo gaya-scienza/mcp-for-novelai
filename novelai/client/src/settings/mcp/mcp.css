@@ -27,7 +27,7 @@
 .mc-clients { display: flex; flex-wrap: wrap; gap: 8px; }
 .mc-client { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border: 1px solid var(--ui-control-edge); border-radius: var(--ui-r-control); background: var(--ui-bg-0); color: var(--ui-text-1); transition: background-color var(--ui-t-fast), border-color var(--ui-t-fast); }
 .mc-client:hover { background: var(--ui-bg-3); }
-.mc-client.is-on { border-color: var(--ui-accent); background: var(--ui-accent-soft); color: var(--ui-accent-hi); font-weight: 600; }
+.mc-client.is-on { border-color: var(--ui-accent); background: var(--ui-accent-soft); color: var(--ui-accent-text); font-weight: 600; }
 .mc-client:active { background: var(--ui-bg-4); transition: none; }
 .mc-badge { display: grid; place-items: center; min-width: 20px; padding-right: 8px; border-right: 1px solid var(--ui-line-2); font: 700 13px/1.3 var(--ui-mono); }
 .mc-how { margin: 4px 0 0; font-weight: 500; font-size: 13px; }
@@ -50,7 +50,7 @@
 .mc-tool-group code { font: 12px/1.5 var(--ui-mono); color: var(--ui-text-2); overflow-wrap: anywhere; }
 
 /* Advanced */
-.mc-advanced { padding: 12px 0; }
+.mc-advanced .ui-disclosure { padding: 12px 0; }
 .mc-adv { display: flex; flex-direction: column; gap: 24px; padding: 12px 0; }
 .mc-adv-block { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .mc-adv-block b { font-weight: 600; font-size: 13px; }

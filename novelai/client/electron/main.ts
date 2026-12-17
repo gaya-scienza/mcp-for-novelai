@@ -37,6 +37,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   session,
   shell,
 } from "electron";
@@ -300,7 +301,18 @@ function attachEditContextMenu(win: BrowserWindow) {
   });
 }
 
+// Set the native source before the first web contents exists. Chromium's initial media query,
+// the traffic lights and the backing surface then agree even while settings load in the renderer.
+const windowBackground = () => nativeTheme.shouldUseDarkColors ? "#1e2120" : "#ffffff";
+const syncWindowBackground = () => mainWindow?.setBackgroundColor(windowBackground());
+function applyWindowTheme() {
+  const { theme } = getSettings();
+  nativeTheme.themeSource = theme === "light" || theme === "dark" ? theme : "system";
+  syncWindowBackground();
+}
+
 function createWindow() {
+  applyWindowTheme();
   const iconPath = isDev
     ? path.join(__dirname, "../../public/icon.png")
     : path.join(__dirname, "../../dist/icon.png");
@@ -310,8 +322,10 @@ function createWindow() {
     minWidth: 1120,
     minHeight: 720,
     show: false,
-    frame: false,
-    backgroundColor: "#ffffff",
+    ...(process.platform === "darwin"
+      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 16 } }
+      : { frame: false }),
+    backgroundColor: windowBackground(),
     title: APP_NAME,
     icon: iconPath,
     webPreferences: {
@@ -904,6 +918,7 @@ function registerIpc() {
   ipcMain.handle("settings:get", (_event, key) => getSetting(key));
   ipcMain.handle("settings:set", async (_event, key, value) => {
     const saved = setSetting(key, value);
+    if (key === "theme") applyWindowTheme();
     if (key === "queueRetentionDays") runQueueRetention?.();
     // The MCP server writes these two into the enqueue_recipes description (runtime/queue-limits.json).
     if (key === "queueMaxItemsPerEnqueue" || key === "queueMaxPendingItems") void publishQueueLimits();
@@ -1064,6 +1079,7 @@ app.whenReady().then(async () => {
   void publishQueueLimits();
   // Expired entries are purged now and every few hours while the app runs.
   trash.startAutoPurge();
+  nativeTheme.on("updated", syncWindowBackground);
   createWindow();
   // The first start after an update: the new version confirms it once its page has loaded (the helper then removes the
   // old version), and what the attempt left is removed a little later.

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import clsx from 'clsx';
 import { Icon, type IconName } from '../ui';
 import { useUiText } from '../ui/i18n';
@@ -34,6 +35,8 @@ export interface SettingsPageProps {
 /** The settings page (step 4b2, prototype 22–29): navigation on the left, one section at a time. */
 export function SettingsPage({ section, active, capture = null }: SettingsPageProps) {
   const { t } = useUiText();
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { content.current!.scrollTop = 0; }, [section]);
   const updateAvailable = useAppStore(state => !!state.updateInfo?.hasUpdate);
   return <div className="ui-scope sp-page" data-testid="settings-page" data-section={section}>
     <nav className="sp-nav" aria-label={t('set.nav')}>
@@ -42,7 +45,7 @@ export function SettingsPage({ section, active, capture = null }: SettingsPagePr
         <Icon name={NAV[value].icon} size={16} /><span>{t(NAV[value].label)}</span>{value === 'about' && updateAvailable ? <i className="sp-nav-dot" aria-hidden="true" /> : null}
       </button>)}
     </nav>
-    <div className="sp-content" data-testid="settings-content">
+    <div ref={content} className="sp-content" data-testid="settings-content">
       <div className="sp-inner">
         {section === 'mcp' ? <McpSection active={active} capture={capture} />
           : section === 'account' ? <AccountSection />

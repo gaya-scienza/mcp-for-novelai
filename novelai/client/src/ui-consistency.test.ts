@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { customPropertyValues, readClientStylesheets } from "./test-support/css-source";
-import { styles, token, tokens } from "./test-support/ui-tokens";
+import { palettes, styles, themeSelectors, themes, token } from "./test-support/ui-tokens";
 
 const projectRoot = process.cwd();
 
@@ -161,25 +161,34 @@ describe("desktop UI consistency guards", () => {
       .toContain("currentImage!.fileUrl");
   });
 
-  it("loads the single light root before global and component styles", () => {
+  it("loads the Paper and Sumi roots before global and component styles", () => {
     const main = fs.readFileSync(path.join(projectRoot, "src", "main.tsx"), "utf8");
     const imports = [...main.matchAll(/^import\s+["']([^"']+\.css)["']/gm)].map(match => match[1]);
     expect(imports.slice(0, 3)).toEqual(["./ui/tokens.css", "./styles.css", "./ui/components.css"]);
     const roots = styles.filter(rule => rule.selectors.some(selector => /:root\b/.test(selector)));
-    expect(roots.map(rule => rule.file)).toEqual(["src/ui/tokens.css"]);
-    expect(roots[0].selectors).toEqual([":root"]);
-    expect(roots[0].declarations).toContainEqual({ property: "color-scheme", value: "light", important: false });
+    expect(new Set(roots.map(rule => rule.file))).toEqual(new Set(["src/ui/tokens.css"]));
+    expect(new Set(roots.flatMap(rule => rule.selectors))).toEqual(new Set(Object.values(themeSelectors)));
+    for (const theme of themes) {
+      const schemes = roots.filter(rule => rule.selectors.includes(themeSelectors[theme]))
+        .flatMap(rule => rule.declarations).filter(d => d.property === "color-scheme");
+      expect(schemes).toEqual([{ property: "color-scheme", value: theme, important: false }]);
+    }
     for (const { file, css } of readClientStylesheets()) {
-      expect(css, file).not.toMatch(/\.theme-dark\b|data-theme|prefers-color-scheme|prefers-reduced-motion/);
+      expect(css, file).not.toMatch(/\.theme-dark\b|prefers-color-scheme|prefers-reduced-motion/);
+      if (file !== "src/ui/tokens.css") expect(css, file).not.toContain("data-theme");
     }
   });
 
-  it("defines each UI variable once at the root and resolves custom properties across stylesheets", () => {
+  it("defines every UI variable once per theme at the root and resolves custom properties across stylesheets", () => {
     const defined = customPropertyValues(styles);
-    for (const [name, values] of defined) {
+    for (const { file, selectors, declarations } of styles) {
+      if (!declarations.some(d => d.property.startsWith("--ui-"))) continue;
+      expect(file).toBe("src/ui/tokens.css");
+      for (const selector of selectors) expect(Object.values(themeSelectors)).toContain(selector);
+    }
+    for (const name of defined.keys()) {
       if (!name.startsWith("--ui-")) continue;
-      expect(tokens.has(name), name).toBe(true);
-      expect(values, name).toHaveLength(1);
+      for (const theme of themes) expect(palettes[theme].get(name), `${theme} ${name}`).toHaveLength(1);
     }
     // Inline measurements have CSS fallbacks.
     const missing = new Set<string>();
@@ -351,7 +360,7 @@ describe("desktop UI consistency guards", () => {
       expect(height, layers[index]).toBeGreaterThan(index ? heights[index - 1] : 0);
     }
     expect(heights.at(-1)).toBe(21000);
-    expect([...tokens.keys()].join(" ")).not.toMatch(/--ui-z-(?:dialog|popover|modal)\b/);
+    expect([...palettes.light.keys()].join(" ")).not.toMatch(/--ui-z-(?:dialog|popover|modal)\b/);
   });
 
   it("keeps large-image comparison scoped and compositor-driven", () => {

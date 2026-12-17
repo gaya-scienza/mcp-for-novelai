@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { Button, Icon } from '../../ui';
 import { useUiText, type UiText } from '../../ui/i18n';
@@ -27,8 +27,13 @@ export function clientHint(t: UiText, client: McpClientId, seconds: number, star
 export function CopyButton({ text, testId, size = 'sm' }: { text: string; testId?: string; size?: 'sm' | 'md' }) {
   const { t } = useUiText();
   const [state, setState] = useState<'' | 'copied' | 'failed'>('');
+  useEffect(() => {
+    if (state !== 'copied') return;
+    const timer = window.setTimeout(() => setState(''), 1800);
+    return () => window.clearTimeout(timer);
+  }, [state]);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(text); setState('copied'); setTimeout(() => setState(''), 1800); }
+    try { await navigator.clipboard.writeText(text); setState('copied'); }
     catch { setState('failed'); }
   };
   return <span className="mc-copy">
@@ -59,7 +64,7 @@ export function AgentConnect({ info, client, onClient, showTry = true }: { info:
       </button>)}
     </div>
     <p className="mc-how">{t(HOW[client])}</p>
-    <Snippet text={config.snippet} testId="mcp-snippet" />
+    <Snippet key={client} text={config.snippet} testId="mcp-snippet" />
     <p className="mc-hint">{config.format === 'command' || config.format === 'yaml' ? clientHint(t, client, info.toolTimeoutSeconds, info.startupTimeoutSeconds) : `${t(config.format === 'toml' ? 'mcp.mergeToml' : 'mcp.merge')} ${clientHint(t, client, info.toolTimeoutSeconds, info.startupTimeoutSeconds)}`}</p>
     {showTry ? <div className="mc-try"><Icon name="sparkle" size={14} /><span>{t('mcp.try')}</span></div> : null}
   </div>;

@@ -19,12 +19,12 @@
 .lib-tile-open:focus-visible::after, .lib-card-open:focus-visible::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--ui-bg-0), inset 0 0 0 4px var(--ui-accent); pointer-events: none; }
 .lib-tile-tl, .lib-tile-tr { position: absolute; opacity: 0; }
 .lib-tile-tl { top: 8px; left: 8px; }
-.lib-tile-tr { top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; color: var(--ui-on-accent); }
+.lib-tile-tr { top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; color: var(--ui-on-image); }
 .lib-vbody.is-selecting .lib-tile-tr { pointer-events: none; }
 .lib-tile-tr .ui-iconbtn { color: inherit; background: transparent; }
 .lib-tile-tr svg { filter: drop-shadow(0 1px 2px var(--ui-lightbox)) drop-shadow(0 0 1px var(--ui-scrim)); }
 .lib-tile-tr button:hover svg { transform: scale(1.15); }
-.lib-tile-bl { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); display: flex; align-items: center; gap: 6px; padding: 3px 6px; font: 11px/1.5 var(--ui-mono); color: var(--ui-on-accent); background: var(--ui-lightbox); opacity: 0; pointer-events: none; white-space: nowrap; overflow: hidden; }
+.lib-tile-bl { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); display: flex; align-items: center; gap: 6px; padding: 3px 6px; font: 11px/1.5 var(--ui-mono); color: var(--ui-on-image); background: var(--ui-image-scrim); opacity: 0; pointer-events: none; white-space: nowrap; overflow: hidden; }
 .lib-tile-bl > span { overflow: hidden; text-overflow: ellipsis; }
 .lib-tile-agent { font-family: var(--ui-font); }
 .lib-tile-src { position: absolute; left: 8px; bottom: 8px; width: 6px; height: 6px; border-radius: var(--ui-r-round); background: var(--ui-agent); box-shadow: 0 0 0 2px var(--ui-bg-0); pointer-events: none; }

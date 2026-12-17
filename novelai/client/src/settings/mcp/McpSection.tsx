@@ -101,7 +101,7 @@ function Advanced({ info }: { info: McpAccessInfo }) {
     try { const result = await window.naiDesktop.openInExplorer(info.dataRoot) as { ok?: boolean } | undefined; setOpenFailed(result?.ok === false); }
     catch { setOpenFailed(true); }
   };
-  return <SettingsGroup className="mc-advanced" testId="mcp-advanced">
+  return <div className="mc-advanced" data-testid="mcp-advanced">
     <Disclosure summary={<span>{t('mcp.advanced')}</span>}>
       <div className="mc-adv">
         <div className="mc-adv-block">
@@ -129,5 +129,5 @@ function Advanced({ info }: { info: McpAccessInfo }) {
         </div>
       </div>
     </Disclosure>
-  </SettingsGroup>;
+  </div>;
 }

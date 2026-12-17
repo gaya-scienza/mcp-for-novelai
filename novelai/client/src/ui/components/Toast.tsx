@@ -43,6 +43,7 @@ export interface ToastRecord {
 }
 
 export const DEFAULT_TOAST_MS = 4500;
+const MAX_TOASTS = 3;
 
 interface ToastState {
   toasts: ToastRecord[];
@@ -52,24 +53,38 @@ const useToastStore = create<ToastState>(() => ({ toasts: [] }));
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 let sequence = 0;
 
-export function showToast({ message, tone = 'neutral', action, durationMs = DEFAULT_TOAST_MS, key }: ToastOptions): string {
-  const shown = key ? useToastStore.getState().toasts.find((toast) => toast.key === key) : undefined;
-  const id = shown?.id ?? `ui-toast-${(sequence += 1)}`;
-  // A host error's invisible structure suffix is never shown or copied (host-errors/bridge.ts).
-  const record: ToastRecord = { id, ...(key ? { key } : {}), message: typeof message === 'string' ? stripHostErrorSuffixes(message) : message, tone, action, durationMs };
-  useToastStore.setState((state) => ({ toasts: shown ? state.toasts.map((toast) => (toast.id === id ? record : toast)) : [...state.toasts, record] }));
+function cancelTimer(id: string) {
   const timer = timers.get(id);
-  if (timer !== undefined) { clearTimeout(timer); timers.delete(id); }
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  timers.delete(id);
+}
+
+export function showToast({ message, tone = 'neutral', action, durationMs = DEFAULT_TOAST_MS, key }: ToastOptions): string {
+  const { toasts } = useToastStore.getState();
+  // A host error's invisible structure suffix is never shown or copied (host-errors/bridge.ts).
+  const text = stripText(message);
+  // An explicit key owns an entire operation. Otherwise collapse repeat feedback (e.g. Copy),
+  // but never merge two distinct Undo callbacks just because their labels are the same.
+  const shown = key ? toasts.find(toast => toast.key === key) : toasts.find(toast =>
+    !toast.key && toast.tone === tone && toast.message === text && toast.action?.onClick === action?.onClick);
+  const id = shown?.id ?? `ui-toast-${++sequence}`;
+  const record: ToastRecord = { id, ...(key ? { key } : {}), message: text, tone, action, durationMs };
+  const next = shown ? toasts.map(toast => toast === shown ? record : toast) : [...toasts, record];
+  if (next.length > MAX_TOASTS) {
+    // Prefer evicting a transient message to interrupting a pending operation or hiding an Undo.
+    const oldest = toasts.find(toast => toast.durationMs > 0 && !toast.action) ?? toasts[0];
+    next.splice(next.indexOf(oldest), 1);
+    cancelTimer(oldest.id);
+  }
+  cancelTimer(id);
   if (durationMs > 0) timers.set(id, setTimeout(() => dismissToast(id), durationMs));
+  useToastStore.setState({ toasts: next });
   return id;
 }
 
 export function dismissToast(id: string): void {
-  const timer = timers.get(id);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    timers.delete(id);
-  }
+  cancelTimer(id);
   useToastStore.setState((state) => {
     const toasts = state.toasts.filter((toast) => toast.id !== id);
     return toasts.length === state.toasts.length ? state : { toasts };
@@ -115,7 +130,7 @@ export function ToastView({ toast, closeLabel, onDismiss, lang = 'zh' }: { toast
   );
 }
 
-const stripText = (value: ReactNode) => typeof value === 'string' ? stripHostErrorSuffixes(value) : value;
+const stripText = <T extends ToastText>(value: T) => typeof value === 'string' ? stripHostErrorSuffixes(value) : value;
 
 /** Mount once near the app root; stacks toasts bottom-centre. lang: the interface language, for language-bound texts. */
 export function ToastHost({ closeLabel, lang = 'zh' }: { closeLabel: string; lang?: 'zh' | 'en' }) {

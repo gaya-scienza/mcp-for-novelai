@@ -219,7 +219,7 @@
 .cv-gen-draft, .cv-stage[data-proof-open] ~ .cv-right .cv-gen-default { display: none; }
 .cv-stage[data-proof-open] ~ .cv-right .cv-gen-draft { display: inline; }
 .cv-genbtn:hover:not(:disabled) { background: var(--ui-accent-hi); }
-.cv-genbtn:active:not(:disabled) { background: var(--ui-text-1); }
+.cv-genbtn:active:not(:disabled) { background: var(--ui-accent-pressed); }
 .cv-genbtn:disabled { background: var(--ui-bg-3); color: var(--ui-text-2); cursor: default; }
 .cv-connect { flex: 1; }
 @container rail (width < 480px) {
@@ -260,7 +260,7 @@
 /* Draft marks */
 .cv-draft-badge { flex: none; height: 18px; padding: 0 6px; font-size: 11.5px; }
 .cv-size.is-draft { border: 1px dashed var(--ui-agent); position: relative; }
-.cv-draft-dot { position: absolute; top: -8px; right: 6px; font-style: normal; font-size: 10px; font-weight: 600; padding: 0 5px; background: var(--ui-agent); color: var(--ui-on-accent); }
+.cv-draft-dot { position: absolute; top: -8px; right: 6px; font-style: normal; font-size: 10px; font-weight: 600; padding: 0 5px; background: var(--ui-accent-strong); color: var(--ui-on-accent); }
 .cv-draft-line { margin: 0; font-style: normal; font-size: 12px; color: var(--ui-agent); }
 .cv-seed.is-marked .ui-input { border-color: var(--ui-agent-line); }
 .cv-note--agent { background: var(--ui-agent-soft); color: var(--ui-text-1); }
@@ -359,8 +359,8 @@
 .cv-lib-tile .lib-thumb { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-text-3); }
 .cv-lib-tile .lib-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .cv-lib-tile.is-on { border-color: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-accent-soft); }
-.cv-lib-tile-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 4px; font-size: 11.5px; color: var(--ui-on-accent); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--ui-lightbox); }
-.cv-lib-tile-check { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; display: grid; place-items: center; background: var(--ui-accent); color: var(--ui-on-accent); }
+.cv-lib-tile-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 4px; font-size: 11.5px; color: var(--ui-on-image); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--ui-image-scrim); }
+.cv-lib-tile-check { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; display: grid; place-items: center; background: var(--ui-accent-strong); color: var(--ui-on-accent); }
 .cv-lib-pickrow { display: flex; gap: 6px; align-items: center; }
 .cv-lib-pickrow .cv-lib-search { flex: 1; min-width: 0; }
 .cv-lib-group { min-width: 120px; max-width: 160px; }

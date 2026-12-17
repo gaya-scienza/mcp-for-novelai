@@ -85,13 +85,13 @@
 .qp-cell.is-done::before { inset: auto auto 7px 0; }
 .qp-cell.is-failed { color: var(--ui-danger); background: var(--ui-danger-soft); }
 .qp-cell.is-unknown { color: var(--ui-warn); background: var(--ui-warn-soft); }
-.qp-cell.is-running { color: var(--ui-accent-hi); background: var(--ui-accent-soft); }
+.qp-cell.is-running { color: var(--ui-accent-text); background: var(--ui-accent-soft); }
 .qp-cell-open, .qp-cell-proof { position: absolute; padding: 0; border: 0; background: var(--ui-bg-0); }
 .qp-cell-open { inset: 0 0 32px; }
 .qp-cell .lib-thumb { background: var(--ui-mat); }
 .qp-cell .lib-thumb img { object-fit: contain; }
 .qp-cell-proof { inset: auto 0 0; height: 32px; color: var(--ui-text-2); font: 500 12px var(--ui-font); text-align: right; }
-.qp-link:hover, .qp-cell-proof:hover { color: var(--ui-accent-hi); text-decoration: underline; text-underline-offset: 3px; }
+.qp-link:hover, .qp-cell-proof:hover { color: var(--ui-accent-text); text-decoration: underline; text-underline-offset: 3px; }
 .qp-cell-open:hover::after, .qp-cell-open:focus-visible::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--ui-accent); }
 .qp-cell-proof:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 

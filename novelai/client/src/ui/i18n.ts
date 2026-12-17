@@ -26,9 +26,10 @@ export function fillUiText(template: string, params: UiParams | undefined, lang:
   });
 }
 
-/** English singulars: a key may have a `<key>.one` form used when params.n (or params.f) is 1. */
+/** A key may have a `<key>.one` form. Named counts are used when the text also includes other numbers. */
 export function uiText(lang: UiLang, key: UiStringKey, params?: UiParams): string {
-  const one = params && (params.n === 1 || params.f === 1) ? (UI_STRINGS as Record<string, readonly [string, string]>)[`${key}.one`] : undefined;
+  const count = params?.n ?? params?.f ?? params?.steps ?? params?.images;
+  const one = count === 1 ? (UI_STRINGS as Record<string, readonly [string, string]>)[`${key}.one`] : undefined;
   const pair = one ?? UI_STRINGS[key] as readonly [string, string] | undefined;
   if (!pair) return key;
   return fillUiText(pair[lang === 'zh' ? 0 : 1], params, lang);

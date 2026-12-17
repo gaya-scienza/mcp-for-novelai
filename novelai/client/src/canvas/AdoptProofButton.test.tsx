@@ -84,9 +84,9 @@ describe('proof adoption controls', () => {
     const mark = (bId: string) => renderToStaticMarkup(<HandoffStatus browser={{
       state: { kind: 'pair', a: { id: 'a' }, bId }, shelf: { order: ['a', 'b', 'c'], rows: new Map() },
     } as unknown as ProofBrowser} />);
-    expect(mark('b')).toContain('已交回 B');
-    expect(mark('c')).toContain('已交回 02');
-    expect(mark('c')).not.toContain('已交回 B');
+    expect(mark('b')).toContain('已指给 Agent：B');
+    expect(mark('c')).toContain('已指给 Agent：02');
+    expect(mark('c')).not.toContain('已指给 Agent：B');
   });
 
   it('names only differing locks and disables adoption, while the existing history entry is unchanged', () => {

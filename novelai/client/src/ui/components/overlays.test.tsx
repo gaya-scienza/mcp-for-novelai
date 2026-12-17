@@ -207,6 +207,32 @@ describe('Toast store', () => {
     expect(getToasts().map((toast) => toast.message)).toEqual(['B', 'A again']);
   });
 
+  it('merges repeat feedback and restarts its timer, keeping distinct undo actions', () => {
+    vi.useFakeTimers();
+    const id = showToast({ message: 'Copied', durationMs: 1000 });
+    vi.advanceTimersByTime(900);
+    expect(showToast({ message: 'Copied', durationMs: 1000 })).toBe(id);
+    vi.advanceTimersByTime(100);
+    expect(getToasts()).toHaveLength(1);
+    const undo = () => showToast({ message: 'Removed', action: { label: 'Undo', onClick: vi.fn() } });
+    expect(undo()).not.toBe(undo());
+    expect(getToasts()).toHaveLength(3);
+    vi.advanceTimersByTime(900);
+    expect(getToasts().map(toast => toast.message)).toEqual(['Removed', 'Removed']);
+  });
+
+  it('caps the stack, clears evicted timers and keeps a pending operation visible', () => {
+    vi.useFakeTimers();
+    const pending = showToast({ message: 'Working', durationMs: 0, key: 'job' });
+    for (const message of ['A', 'B', 'C', 'D']) showToast({ message });
+    expect(getToasts().map(toast => toast.message)).toEqual(['Working', 'C', 'D']);
+    expect(vi.getTimerCount()).toBe(2);
+    expect(showToast({ message: 'Done', key: 'job' })).toBe(pending);
+    expect(getToasts().map(toast => toast.message)).toEqual(['Done', 'C', 'D']);
+    vi.advanceTimersByTime(DEFAULT_TOAST_MS);
+    expect(getToasts()).toHaveLength(0);
+  });
+
   it('manual dismissal removes the toast and cancels its timer', () => {
     vi.useFakeTimers();
     const id = showToast({ message: 'Moved', durationMs: 2000 });

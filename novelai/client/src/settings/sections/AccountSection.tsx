@@ -40,9 +40,9 @@ export function AccountStatus() {
       <b>{connectedText(t, lang, account)}</b>
       {account.stale ? <span className="sp-warn-text">{t('set.acc.stale')}</span> : null}
       {account.tierLevel === 3 ? allowance ? <>
-        <span>{t('set.acc.opus', { percent: formatNumber(allowance.remaining, lang), images: formatNumber(allowance.images, lang) })}</span>
+        <span>{t('set.acc.opus', { percent: formatNumber(allowance.remaining, lang), images: allowance.images })}</span>
         <Progress value={allowance.remaining / 100} tone="accent" label={t('set.acc.opusLabel')} className="sp-usage" />
-        {allowance.refill !== null ? <span className="sp-faint">{t('set.acc.opusRefill', { percent: formatNumber(allowance.refill, lang), images: formatNumber(allowance.refillImages ?? 0, lang) })}</span> : null}
+        {allowance.refill !== null ? <span className="sp-faint">{t('set.acc.opusRefill', { percent: formatNumber(allowance.refill, lang), images: allowance.refillImages ?? 0 })}</span> : null}
         {allowance.empty ? <span className="sp-warn-text">{t('set.acc.opusEmpty')}</span> : null}
       </> : <span className="sp-faint">{t('set.acc.opusUnavailable')}</span> : null}
     </div>
@@ -227,12 +227,12 @@ export function AccountSection() {
     {settings ? <SettingsGroup title={t('set.net.title')} icon="globe">
       <SettingsRow label={t('set.net.proxy')} tip={t('set.net.proxyHint')} />
       <SettingsBlock><ProxyControl /></SettingsBlock>
-      <SettingsRow label={t('set.net.scope')} hint={t('set.net.scopeHint')} className={clsx('sp-divided', direct && 'is-disabled')}>
+      {!direct && <SettingsRow label={t('set.net.scope')} hint={t('set.net.scopeHint')} className="sp-divided">
         <div className="sp-checks">
-          <label className="sp-toggle-line"><Toggle checked={settings.proxyForNai} disabled={direct} label={t('set.net.forNai')} onChange={value => void update('proxyForNai', value)} /><span>{t('set.net.forNai')}</span></label>
-          <label className="sp-toggle-line"><Toggle checked={settings.proxyForUpdate} disabled={direct} label={t('set.net.forUpdate')} onChange={value => void update('proxyForUpdate', value)} /><span>{t('set.net.forUpdate')}</span></label>
+          <label className="sp-toggle-line"><Toggle checked={settings.proxyForNai} label={t('set.net.forNai')} onChange={value => void update('proxyForNai', value)} /><span>{t('set.net.forNai')}</span></label>
+          <label className="sp-toggle-line"><Toggle checked={settings.proxyForUpdate} label={t('set.net.forUpdate')} onChange={value => void update('proxyForUpdate', value)} /><span>{t('set.net.forUpdate')}</span></label>
         </div>
-      </SettingsRow>
+      </SettingsRow>}
       <Disclosure className="sp-disclosure" summary={<span>{t('set.net.endpoint')} · <span className="sp-faint">{t('set.net.endpointHint')}</span></span>}>
         <div className="sp-endpoints">
           <Field label={t('set.net.apiBase')}><CommitInput settingKey="apiBaseUrl" value={settings.apiBaseUrl} label={t('set.net.apiBase')} testId="endpoint-api" /></Field>

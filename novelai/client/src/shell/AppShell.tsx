@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { ToastHost, showToast } from '../ui';
+import { isMacPlatform, ToastHost, showToast } from '../ui';
 import { useUiText } from '../ui/i18n';
 import { useAppStore } from '../store';
 import { compactRemoteErrorText } from '../error-message';
@@ -15,7 +15,7 @@ import { TopBar } from './TopBar';
 import { QueuePage } from '../queue/QueuePage';
 import { SettingsPage } from '../settings/SettingsPage';
 import { Onboarding, OnboardingFailure } from '../onboarding/Onboarding';
-import { navigate, SHELL_ROUTES, useShellRoute, type ShellRoute } from './route';
+import { navigate, navigateBack, navigateFromTopBar, SHELL_ROUTES, useShellRoute, type ShellRoute } from './route';
 import type { CaptureRequest } from './capture';
 import './shell.css';
 
@@ -31,12 +31,29 @@ export interface AppShellProps {
 /** The settings section a capture name opens (settings-mcp-codex → mcp; settings-about-update → about). */
 const captureSection = (page: string) => page.startsWith('settings-') ? page.slice('settings-'.length).split('-')[0] : undefined;
 
+export function handleBackShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.shiftKey) return;
+  const back = isMacPlatform()
+    ? event.metaKey && !event.altKey && (event.key === '[' || event.code === 'BracketLeft')
+    : event.altKey && !event.metaKey && event.key === 'ArrowLeft';
+  if (!back) return;
+  const focus = document.activeElement;
+  if (focus instanceof HTMLElement && (focus.isContentEditable || focus.closest('input, textarea, select, [role="textbox"]'))) return;
+  if (document.querySelector(':is([aria-modal="true"], dialog[open], [role="menu"], :popover-open):not([inert] *)')) return;
+  if (navigateBack()) event.preventDefault();
+}
+
 /** Canvas stays mounted from launch. Other pages keep their local state after their first visit. */
 export function AppShell({ canvas, overlays, libraryApi, capture = null }: AppShellProps) {
   const { t, lang } = useUiText();
   const page = useShellRoute(state => state.page);
   const settingsSection = useShellRoute(state => state.settingsSection);
   const showOnboarding = useAppStore(state => state.showOnboarding);
+  useEffect(() => {
+    if (showOnboarding) return;
+    window.addEventListener('keydown', handleBackShortcut);
+    return () => window.removeEventListener('keydown', handleBackShortcut);
+  }, [showOnboarding]);
   const target = capture ? capturePage(capture.page) : 'library';
   const [visited, setVisited] = useState<Partial<Record<ShellRoute, boolean>>>({ canvas: true, [target]: true });
   // Capture runs show the sample library and queue (capture-fixture.ts, loaded only then) instead of the host's.
@@ -88,7 +105,7 @@ export function AppShell({ canvas, overlays, libraryApi, capture = null }: AppSh
   }, [toast, toastKey]);
 
   return <div className="as-shell" data-route={page}>
-    <TopBar route={page} onNavigate={navigate} onOpenAccount={() => navigate('settings', 'account')} monitor={monitor} capture={!!capture} />
+    <TopBar route={page} onNavigate={navigateFromTopBar} onOpenAccount={() => navigate('settings', 'account')} monitor={monitor} capture={!!capture} />
     <main className="as-pages">
       {SHELL_ROUTES.map(route => {
         const active = page === route;
