@@ -6,8 +6,8 @@
 // (img.getBoundingClientRect() against its container, the drawn picture worked out from object-fit):
 //   library detail (← → and full screen buttons, the image is what a drag starts from), library full screen (a click on
 //   the image keeps it, a click beside it closes it), library tiles, tag cards and a tag's detail cover (cropped
-//   covers must fill their box exactly), canvas stage, canvas full screen, the image-metadata reader, the generation
-//   preview over the stage (injected into the stage, as no generation runs), the Inpaint stage (its mask canvas on
+//   covers must fill their box exactly), canvas stage, canvas full screen, the image-metadata reader, single and paired
+//   proof originals, the generation preview (injected, as no generation runs), the Inpaint stage (its mask canvas on
 //   the image), Style preset images and their full-screen preview, and whether the Style and prompt preset hover
 //   previews load in the freshly started app (their saved image URLs must be served after a restart too).
 //   "contain" views: the whole picture inside the container's content box and the window, its aspect ratio kept,
@@ -150,12 +150,28 @@ async function main(argv) {
   const inspect = spec => page.evaluate(inspectImages, spec);
   // Waits until the first visible img under `selector` shows a new (or the given) source and has loaded, then lets
   // the layout settle (the canvas sizes its frame after the load event).
-  const loaded = async (selector, { not = null, src = null, timeoutMs = 15_000 } = {}) => {
-    const state = await pollUntil(async () => { const value = await page.evaluate(imageState, selector).catch(() => null); return value?.loaded && (!not || value.src !== not) && (!src || value.src === src) ? value : null; }, { timeoutMs });
-    if (!state) throw new ToolError('image_not_loaded', `${selector} did not show a loaded image within ${timeoutMs} ms.`, await page.evaluate(imageState, selector).catch(() => null));
+  const loaded = async (selector, { not = null, src = null, natural = null, timeoutMs = 15_000 } = {}) => {
+    const state = await pollUntil(async () => {
+      const value = await page.evaluate(imageState, selector).catch(() => null);
+      return value?.loaded && (!not || value.src !== not) && (!src || value.src === src) && (!natural || value.natural === natural) ? value : null;
+    }, { timeoutMs });
+    if (!state) {
+      const last = await page.evaluate(imageState, selector).catch(() => null);
+      if (last) last.src = last.src.slice(0, 120);
+      throw new ToolError('image_not_loaded', `${selector} did not show the expected image within ${timeoutMs} ms.`, { expectedSize: natural, last });
+    }
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await sleep(250);
     return state;
+  };
+  // Both Img2Img and Inpaint have a source card. Pick through its library UI, not the read-only proof strip.
+  // Staging creates a working copy (a data URL); the five distinct natural sizes identify the originals here.
+  const pickSource = async (historyId, natural, selector) => {
+    await page.click('[data-testid="cv-source-library"]');
+    await page.clickText('历史图片', { within: '.cv-lib-pop', exact: true });
+    await page.click(`[data-testid="cv-lib-list-history"] [data-testid="cv-lib-image-${historyId}"]`);
+    await page.click('.ui-toast--ok button[aria-label="关闭"]');
+    return loaded(selector, { natural });
   };
   // A preset's hover preview (the pictures shown beside a preset when the pointer rests on it) loads every image.
   const hoverPreview = async (view, item, previews) => {
@@ -185,7 +201,7 @@ async function main(argv) {
     fake = await step('fake-novelai', () => startFakeNovelAI());
     await step('seed-library', () => seedLibrary({
       data, history: HISTORY_SIZES.length, sizes: HISTORY_SIZES, presetImages: PRESET_SIZES, marks: true, imageScale: 1, agentRatio: 0, archivedRatio: 0,
-      // All on today's date (the canvas strip shows the newest day's images), a few minutes apart.
+      // Keep all five together in the library grid, a few minutes apart.
       days: 0, now: new Date(new Date().setHours(12, 0, 0, 0)).toISOString(),
       tags: 4, combos: 0, notes: 0, favorites: 0, collections: 0, trash: 0, stylePresets: 2, positivePresets: 1, chunks: 0, referencePresets: 0,
     }));
@@ -199,6 +215,7 @@ async function main(argv) {
       const size = await page.setWindowSize(width, height);
       label = `${size.viewport.width}x${size.viewport.height}`;
       applied.push({ requested: `${width}x${height}`, applied: size.applied, viewport: label });
+      const originals = new Map();
       await sleep(500);
 
       // ── Library: the detail drawer and its full screen, image by image (→ steps through them) ─────────────────
@@ -216,6 +233,9 @@ async function main(argv) {
           if (index > 0) await page.click('.lib-dr-img .lib-dr-nav.is-right');
           const state = await loaded('.lib-dr-img img', { not: previous });
           previous = state.src;
+          const historyId = await page.evaluate(() => document.querySelector('.lib-tile.is-active[data-testid^="tile-"]')?.dataset.testid.slice('tile-'.length));
+          if (!historyId || originals.has(historyId)) throw new ToolError('history_id', `Missing or repeated active history tile at index ${index}.`, { historyId });
+          originals.set(historyId, state);
           const [detail] = await inspect({ container: '.lib-dr-img', image: 'img', kind: 'contain' });
           const buttons = await page.evaluate(drawerButtons);
           const extra = [...buttons.problems];
@@ -225,7 +245,7 @@ async function main(argv) {
             if (!center.inside) extra.push(`the picture's centre is covered by ${center.hit} (a drag would not start from the image)`);
             if (!draggable) extra.push('the image is not draggable');
           }
-          record('library detail', state.natural, [detail], { buttons: buttons.buttons, problems: extra, screenshot: await shot(`library-detail-${state.natural}`) });
+          record('library detail', state.natural, [detail], { historyId, buttons: buttons.buttons, problems: extra, screenshot: await shot(`library-detail-${state.natural}`) });
 
           await page.click('.lib-dr-img .lib-dr-full');
           await loaded('.lib-lightbox img');
@@ -235,6 +255,8 @@ async function main(argv) {
           if (await page.evaluate(() => Boolean(document.querySelector('.lib-lightbox')))) { await page.key('Escape'); await gone('.lib-lightbox'); }
           record('library full screen', state.natural, [full], { problems: clicks, screenshot });
         }
+        const sizes = new Set([...originals.values()].map(image => image.natural));
+        if (!HISTORY_SIZES.every(size => sizes.has(size.join('×')))) throw new ToolError('history_sizes', 'The library did not show all five original sizes.', { sizes: [...sizes] });
         await page.key('Escape');
         await gone('.lib-detail');
       });
@@ -259,18 +281,13 @@ async function main(argv) {
       // ── Canvas: stage, full screen, metadata reader, generation preview (injected) ─────────────────────────────────
       await step(`${label} canvas`, async () => {
         await page.route('canvas');
-        await page.clickText('文生图', { within: '.cv-modes', exact: true });
-        await page.wait('.cv-film-item', { timeoutMs: 15_000 });
-        const films = await page.evaluate(() => document.querySelectorAll('.cv-film-item').length);
-        if (films < HISTORY_SIZES.length) throw new ToolError('film_strip', `The canvas strip shows ${films} images, expected ${HISTORY_SIZES.length}.`);
-        for (let index = 0; index < films; index++) {
-          const src = await page.evaluate(nth => document.querySelectorAll('.cv-film-item img')[nth].currentSrc || document.querySelectorAll('.cv-film-item img')[nth].src, index);
-          await page.click('.cv-film-item', { nth: index });
-          const state = await loaded('[data-testid="cv-image"] img.cv-zoom-img', { src });
-          record('canvas stage', state.natural, await inspect({ container: '.cv-zoom-shell', image: 'img.cv-zoom-img', kind: 'contain' }), { screenshot: await shot(`canvas-stage-${state.natural}`) });
+        await page.clickText('图生图', { within: '.cv-modes', exact: true });
+        for (const [historyId, { src, natural }] of originals) {
+          const state = await pickSource(historyId, natural, '[data-testid="cv-image"] img.cv-zoom-img');
+          record('canvas stage', state.natural, await inspect({ container: '.cv-zoom-shell', image: 'img.cv-zoom-img', kind: 'contain' }), { historyId, screenshot: await shot(`canvas-stage-${state.natural}`) });
 
           await page.click('button[aria-label="全屏查看"]');
-          await loaded('.cv-full img');
+          await loaded('.cv-full img', { src: state.src, natural });
           const [full] = await inspect({ container: '.cv-full', image: 'img', kind: 'contain' });
           const screenshot = await shot(`canvas-full-${state.natural}`);
           const clicks = full.picture ? await overlayClicks('.cv-full', 'img', full.picture) : [];
@@ -279,10 +296,10 @@ async function main(argv) {
 
           await page.click('button[aria-label="图片操作"]');
           await page.clickText('图片原数据');
-          await loaded('.lib-read-img img');
-          record('image metadata reader', state.natural, await inspect({ container: '.lib-read-img', image: 'img', kind: 'contain' }), { screenshot: await shot(`reader-${state.natural}`) });
+          await loaded('.cv-read-img img', { natural });
+          record('image metadata reader', state.natural, await inspect({ container: '.cv-read-img', image: 'img', kind: 'contain' }), { screenshot: await shot(`reader-${state.natural}`) });
           await page.clickText('关掉', { within: '[role="dialog"]', exact: true });
-          await gone('.lib-read-img');
+          await gone('.cv-read-img');
 
           // The running generation's preview over the stage: a stream frame of this size (no generation runs here).
           await page.evaluate(src => {
@@ -294,11 +311,54 @@ async function main(argv) {
             overlay.querySelector('img').src = src;
             viewport.append(overlay);
           }, src);
-          await loaded('[data-image-fit-probe] img');
+          await loaded('[data-image-fit-probe] img', { src, natural });
           const preview = await inspect({ container: '[data-image-fit-probe]', image: 'img', kind: 'contain', reserve: '.cv-gen-status' });
           record('generation preview (injected)', state.natural, preview, { screenshot: await shot(`generation-preview-${state.natural}`) });
           await page.evaluate(() => document.querySelectorAll('[data-image-fit-probe]').forEach(node => node.remove()));
         }
+      });
+
+      // ── Read-only proofs: match the drawer originals by history id, never by strip position or thumbnail URL. ──
+      await step(`${label} single and paired proofs`, async () => {
+        const strip = '.cv-proof-item[data-history-id]';
+        await page.wait(strip, { nth: originals.size - 1, timeoutMs: 15_000 });
+        const ids = await page.evaluate(selector => [...document.querySelectorAll(selector)].map(item => item.dataset.historyId), strip);
+        if (ids.length !== originals.size || new Set(ids).size !== originals.size || ids.some(id => !originals.has(id))) {
+          throw new ToolError('proof_strip', 'The proof strip does not match the library originals.', { ids, expected: [...originals.keys()] });
+        }
+        const stage = '.cv-viewport:not(.is-hidden) [data-testid="cv-image"] img.cv-zoom-img';
+        const underlying = await loaded(stage);
+        const frameA = '.cv-proof-frame[data-side="A"]';
+        const frameB = id => `.cv-proof-frame[data-side="B"][data-history-id="${id}"]`;
+        const measure = async (container, id) => {
+          const { src, natural } = originals.get(id);
+          await loaded(`${container} img`, { src, natural });
+          return inspect({ container, image: 'img', kind: 'contain' });
+        };
+        for (const [index, historyId] of ids.entries()) {
+          const { natural } = originals.get(historyId);
+          await page.click(`.cv-proof-item[data-history-id="${historyId}"]`);
+          const single = await measure(frameB(historyId), historyId);
+          const hasA = await page.evaluate(selector => Boolean(document.querySelector(selector)?.getClientRects().length), frameA);
+          record('proof single B', natural, single, { historyId, problems: hasA ? ['single proof also shows A'] : [], screenshot: await shot(`proof-single-${natural}`) });
+
+          // Pin the current B as A; the strip advances B once. Measure all five originals on each side.
+          const nextId = ids[(index + 1) % ids.length];
+          await page.click('[data-testid="proof-pin"]');
+          const b = await measure(frameB(nextId), nextId);
+          const a = await measure(frameA, historyId);
+          const left = a[0].container, right = b[0].container, problems = [];
+          if (left && right) {
+            if (Math.abs(left.y - right.y) > 1 || Math.abs(left.h - right.h) > 1) problems.push('A and B frames are not aligned at equal height');
+            if (left.x + left.w > right.x + 1) problems.push('A and B frames overlap or are reversed');
+          }
+          const screenshot = await shot(`proof-pair-${natural}`);
+          record('proof pair A', natural, a, { historyId, screenshot });
+          record('proof pair B', originals.get(nextId).natural, b, { historyId: nextId, problems, screenshot });
+          await page.click('[data-testid="proof-close"]');
+          await loaded(stage, { src: underlying.src, natural: underlying.natural });
+        }
+        await page.clickText('文生图', { within: '.cv-modes', exact: true });
       });
 
       // ── Style preset images and their full-screen preview ───────────────────────────────────────────────────────
@@ -333,16 +393,8 @@ async function main(argv) {
       // ── Inpaint stage: the source image and its mask canvas ────────────────────────────────────────────────────
       await step(`${label} inpaint stage`, async () => {
         await page.clickText('局部重绘', { within: '.cv-modes', exact: true });
-        let previous = null;
-        for (let index = 0; index < HISTORY_SIZES.length; index++) {
-          // The toast of the previous source (已把图片设为局部重绘的源图) sits over the strip for a few seconds.
-          await gone('.ui-toast', 8_000);
-          await page.click('.cv-film-item', { nth: index });
-          // 用当前图片 (shown while the strip's image is not the source yet).
-          const staged = await page.wait('[data-testid="cv-source-current"]', { timeoutMs: 3_000 }).then(() => true).catch(() => false);
-          if (staged) await page.click('[data-testid="cv-source-current"]');
-          const state = await loaded('.inpaint-stage .inpaint-base-img', { not: staged ? previous : null });
-          previous = state.src;
+        for (const [historyId, { natural }] of originals) {
+          const state = await pickSource(historyId, natural, '.inpaint-stage .inpaint-base-img');
           const [stage] = await inspect({ container: '.inpaint-stage', image: '.inpaint-base-img', kind: 'contain' });
           const mask = await page.evaluate(() => {
             const img = document.querySelector('.inpaint-base-img')?.getBoundingClientRect(), canvas = document.querySelector('.inpaint-mask-canvas')?.getBoundingClientRect();
@@ -350,7 +402,7 @@ async function main(argv) {
             const off = ['left', 'top', 'width', 'height'].filter(key => Math.abs(img[key] - canvas[key]) > 1);
             return off.length ? [`the mask canvas is not on the image (${off.join(', ')})`] : [];
           });
-          record('inpaint stage', state.natural, [stage], { problems: mask, screenshot: await shot(`inpaint-${state.natural}`) });
+          record('inpaint stage', state.natural, [stage], { historyId, problems: mask, screenshot: await shot(`inpaint-${state.natural}`) });
         }
         await page.clickText('文生图', { within: '.cv-modes', exact: true });
       });

@@ -25,12 +25,28 @@ const DETAILS = ['compact', 'full'];
 // [name, description, inputSchema, readOnlyHint, openWorldHint]
 const CANVAS_DEFINITIONS = [
   ['read_workspace', 'Read the current creative state of the app\'s canvas and its asset manifest; workspaceId and revision are what prepare_recipe {canvas} takes (workspaceId may be left out here: the app has one canvas). One native image is attached by default (activeImageAssetId, else currentImage/workbenchImage); assetIds picks up to 5 from the manifest, includeImages:false none. '
+    + 'Top-level handoff is null or the history original the user explicitly shared {historyId, historyRevision, assetId}, not a canvas attachment. Use asset_library read/image/input-image with kind:"history", id:historyId and revision:historyRevision (add assetId for image, slot for input-image). '
     + 'Default detail compact lists what it left out in omitted: an image entry (currentImage, workbenchImage, i2iOriginalImage, comparisonBeforeImage) keeps its identity, seed and size without its own recipe (promptsMatchCanvas says whether its prompts equal the canvas ones), and the inpaint prompt and recipe appear only while the inpaint tab is active. detail:"full" returns everything. Read again after any manual edit or conflict.',
     schema({ ...workspace, includeImages: { type: 'boolean', default: true }, assetIds: { type: 'array', items: string, uniqueItems: true, maxItems: MAX_IMAGES }, detail: { type: 'string', enum: DETAILS, default: 'compact' } }, []), true],
 ];
 
-// ---------------------------------------------------------------- compact view
+// ---------------------------------------------------------------- host snapshot
 const record = value => typeof value === 'object' && value !== null && !Array.isArray(value);
+const libraryId = value => typeof value === 'string' && value.length <= 512 && /\S/.test(value);
+
+function workspaceSnapshot(result, workspaceId) {
+  if (!record(result) || result.workspaceId !== workspaceId || !Number.isInteger(result.revision) || !Array.isArray(result.assets)) throw new BridgeError('invalid_response', 'The client returned an invalid workspace snapshot.');
+  if (!Object.hasOwn(result, 'handoff') || result.handoff === null) return result; // Older clients omit it.
+  const { handoff } = result;
+  if (!record(handoff) || !libraryId(handoff.historyId) || !Number.isSafeInteger(handoff.historyRevision) || handoff.historyRevision < 1 || !libraryId(handoff.assetId)) {
+    throw new BridgeError('invalid_response', 'The client returned an invalid workspace handoff.');
+  }
+  // A registered library original, not an entry from the canvas manifest. Keep only its identity, even in full detail.
+  const { historyId, historyRevision, assetId } = handoff;
+  return { ...result, handoff: { historyId, historyRevision, assetId } };
+}
+
+// ---------------------------------------------------------------- compact view
 const IMAGE_ROLES = ['currentImage', 'workbenchImage', 'i2iOriginalImage', 'comparisonBeforeImage'];
 /** The recipe an image entry carries: its own params and characters, a copy of the canvas prompts in the usual case. */
 const IMAGE_RECIPE_KEYS = ['params', 'characterSnapshot', 'characterPrompts'];
@@ -53,7 +69,7 @@ function promptsMatchCanvas(image, state) {
  * The default read_workspace view: the same snapshot without what repeats the canvas prompts. Each image entry
  * loses its own recipe (params, characterSnapshot, characterPrompts) and says whether its prompts match the
  * canvas; the inpaint prompt and recipe are left out unless the inpaint tab is active. `omitted` names every
- * path left out, so nothing disappears silently; detail:"full" returns the host snapshot as it is.
+ * path left out, so nothing disappears silently; detail:"full" returns the validated snapshot without compaction.
  */
 export function compactWorkspace(result) {
   if (!record(result?.state)) return result;
@@ -88,8 +104,7 @@ const HANDLERS = {
       workspaceId = Array.isArray(listed?.workspaces) && listed.workspaces.length === 1 ? listed.workspaces[0]?.workspaceId : undefined;
       if (typeof workspaceId !== 'string' || !workspaceId) throw new BridgeError('invalid_response', 'The client did not name exactly one workspace.');
     }
-    const result = await bridge.call('read_workspace', { workspaceId }, signal);
-    if (result.workspaceId !== workspaceId || !Number.isInteger(result.revision) || !Array.isArray(result.assets)) throw new BridgeError('invalid_response', 'The client returned an invalid workspace snapshot.');
+    const result = workspaceSnapshot(await bridge.call('read_workspace', { workspaceId }, signal), workspaceId);
     const defaultAsset = result.activeImageAssetId ?? result.assets.find(asset => asset.role === 'currentImage')?.id ?? result.assets.find(asset => asset.role === 'workbenchImage')?.id;
     const selected = args.includeImages === false ? [] : args.assetIds ?? (defaultAsset ? [defaultAsset] : []);
     if (selected.length > MAX_IMAGES) throw new BridgeError('image_limit', 'Select at most five assetIds, or read without images and request them in another read.');

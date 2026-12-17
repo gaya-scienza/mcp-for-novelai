@@ -103,6 +103,8 @@ export const QUEUE_STRINGS = {
   'q.openAll': ['在素材库中查看全部', 'Open all in library'],
   'q.openHistory': ['打开历史成图', 'Open history'],
   'q.item.succeeded': ['第 {index} 张，已完成 · 在素材库中打开', 'Image {index}, done · open it in the library'],
+  'q.item.proof': ['在画布预览', 'Canvas preview'],
+  'q.item.proofLabel': ['第 {index} 张 · 在画布预览', 'Image {index} · Preview on canvas'],
   'q.item.running': ['生成中', 'Generating'],
   'q.item.submitting': ['提交中', 'Submitting'],
   'q.item.pending': ['排队', 'Waiting'],

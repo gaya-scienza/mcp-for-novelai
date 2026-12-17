@@ -601,8 +601,16 @@ The canvas is edited in the app.
 
 - `read_workspace` returns the creative state with its `workspaceId`, its revision and an asset manifest. The app
   has one canvas, so `workspaceId` may be left out of the call (`list_workspaces` was folded into it on 2026-11-13).
-  Images are attached natively: by default the one the canvas shows, `assetIds` picks up to five from the
+  Images are attached natively: by default the active canvas image, `assetIds` picks up to five from the
   manifest, `includeImages: false` none.
+- Top-level `handoff` is `null` or `{historyId, historyRevision, assetId}` for the history original the user
+  explicitly shared with the agent. Previewing, starring or adopting a recipe does not share it. The user can
+  replace or clear the handoff without changing the canvas revision or its default attachment. Both compact and
+  full reads include it even with `includeImages: false` (older clients may omit it).
+  Use `asset_library` with `kind: "history"`, `id: historyId` and `revision: historyRevision` **from the handoff**:
+  `action: "read"` for the recipe, `action: "image"` with `assetId` and `variant: "original"` for the result, or
+  `action: "input-image"` with `slot` and optional `index` for a captured input. The library `assetId` is not a
+  workspace `assetIds` selector.
 - `read_workspace` is compact by default and lists what it left out in `omitted`:
   - an image entry (`currentImage`, `workbenchImage`, `i2iOriginalImage`, `comparisonBeforeImage`) keeps its identity,
     seed and size but not its own recipe (`params`, `characterSnapshot`, `characterPrompts`), which in the usual case

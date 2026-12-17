@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Button, Icon, IconButton, showToast } from '../ui';
-import { uiText, useUiText, type UiText } from '../ui/i18n';
+import { Button, Icon, IconButton, dismissToast, getToasts, showToast } from '../ui';
+import { appLanguageOf, uiText, useUiText, type UiText } from '../ui/i18n';
 import { PromptReadout } from '../ui/PromptReadout';
 import { useAppStore } from '../store';
 import { hostErrorText } from '../host-errors';
@@ -65,19 +65,25 @@ export function draftErrorText(error: unknown, t: UiText, language: string): str
   return hostErrorText(error, language);
 }
 
-/**
- * Undoes the last applied draft. draftId (the applied toast's undo) limits it to that draft: when another one was
- * applied after it, nothing is undone.
- */
-export async function undoLastApplied(controller: WorkspaceController, t: UiText, language: string, name: string, draftId?: string) {
-  const view = controller.getView();
-  if (draftId && view.lastApplied?.draftId !== draftId) { showToast({ message: t('cv.undo.notLast'), tone: 'warn' }); return; }
-  if (!view.undoAvailable) { showToast({ message: t('cv.draft.undoGone'), tone: 'warn' }); return; }
+/** Both controls capture the identity of their own transaction, even for two adoptions at the same revision. */
+export function undoLastApplied(controller: WorkspaceController, action: { actionId: string; revision: number }, name?: string) {
   try {
-    await controller.execute('undo_edit', { workspaceId: view.workspaceId, expectedRevision: view.revision });
-    showToast({ message: t('cv.draft.undone', { name }), tone: 'neutral' });
+    controller.undoAction(action.actionId, action.revision);
+    if (name === undefined) {
+      const toast = getToasts().find(item => item.key === 'history-adoption');
+      if (toast) dismissToast(toast.id);
+    }
+    showToast({ message: lang => name === undefined ? uiText(lang, 'hp.adoptionUndone') : uiText(lang, 'cv.draft.undone', { name }) });
   } catch (error) {
-    showToast({ message: error instanceof WorkspaceError && error.code === 'conflict' ? t('cv.draft.undoGone') : t('cv.draft.undoFailed', { reason: draftErrorText(error, t, language) }), tone: 'warn' });
+    showToast({ message: lang => {
+      const t: UiText = (key, params) => uiText(lang, key, params);
+      if (error instanceof WorkspaceError) {
+        if (error.code === 'undo_unavailable') return t('cv.undo.notLast');
+        if (error.code === 'conflict' || error.code === 'workspace_mismatch') return t('cv.draft.undoGone');
+        if (error.code === 'input_locked') return t('hp.unlockFirst');
+      }
+      return t('cv.draft.undoFailed', { reason: draftErrorText(error, t, appLanguageOf(lang)) });
+    }, tone: 'warn' });
   }
 }
 
@@ -88,9 +94,9 @@ function useDraftActions(controller: WorkspaceController | null, view: Workspace
     if (!controller || !view || !draft || busy) return false;
     setBusy(true);
     try {
-      await controller.execute('apply_edit', { workspaceId: view.workspaceId, expectedRevision: controller.getView().revision, draftId: draft.draftId });
-      const applied = draft.draftId;
-      showToast({ message: lang => uiText(lang, 'cv.draft.applied', { name }), tone: 'ok', durationMs: 8000, action: { label: lang => uiText(lang, 'cv.draft.undo'), onClick: () => void undoLastApplied(controller, t, language, name, applied) } });
+      const result = await controller.execute('apply_edit', { workspaceId: view.workspaceId, expectedRevision: controller.getView().revision, draftId: draft.draftId }) as { revision: number };
+      const applied = { actionId: draft.draftId, revision: result.revision };
+      showToast({ message: lang => uiText(lang, 'cv.draft.applied', { name }), tone: 'ok', durationMs: 8000, action: { label: lang => uiText(lang, 'cv.draft.undo'), onClick: () => undoLastApplied(controller, applied, name) } });
       return true;
     } catch (error) {
       showToast({ message: t('cv.draft.failed', { reason: draftErrorText(error, t, language) }), tone: 'danger' });
@@ -166,15 +172,17 @@ export function DraftLayer() {
   </>;
 }
 
-/** The stage header's undo of the last applied draft (shown while undo_edit can still undo it). */
+/** The stage header offers the same guarded undo even after the toast expires. */
 export function DraftUndoChip() {
-  const { t, language } = useUiText();
+  const { t } = useUiText();
   const controller = useWorkspaceController();
   const view = useWorkspaceView(controller);
-  if (!controller || !view?.undoAvailable || view.lastApplied?.kind !== 'edit' || agentDraftOf(view)) return null;
-  const name = senders.get(view.lastApplied.draftId)?.name ?? agentClientLabel(null);
-  return <button type="button" className="cv-hact cv-undo-chip" title={t('cv.draft.undoTip')} data-testid="cv-draft-undo" onClick={() => void undoLastApplied(controller, t, language, name)}>
-    <Icon name="undo" size={13} />{t('cv.draft.undoChip')}
+  const applied = view?.lastApplied;
+  if (!controller || !view?.undoAvailable || !applied || applied.kind === 'source_selection' || agentDraftOf(view)) return null;
+  const adopted = applied.kind === 'history_adoption';
+  const name = adopted ? undefined : senders.get(applied.draftId)?.name ?? agentClientLabel(null);
+  return <button type="button" className="cv-hact cv-undo-chip" title={t(adopted ? 'hp.undoAdoptionTip' : 'cv.draft.undoTip')} data-testid="cv-draft-undo" onClick={() => undoLastApplied(controller, applied, name)}>
+    <Icon name="undo" size={13} />{t(adopted ? 'hp.undoAdoption' : 'cv.draft.undoChip')}
   </button>;
 }
 

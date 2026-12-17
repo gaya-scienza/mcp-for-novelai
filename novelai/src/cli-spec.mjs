@@ -180,8 +180,9 @@ export const COMMANDS = Object.freeze([
   { path: ['queue', 'result'], positionals: [{ name: 'batchId', required: true }], summary: 'Save a batch\'s images: thumbnails of the whole batch, or one image with --item.', tools: 'get_queue_result',
     options: { item: { type: 'int', value: '<itemIndex>' }, index: { type: 'int', value: '<n>', help: 'With --item: which result of that item.' }, offset, out, force } },
 
-  { path: ['workspace', 'read'], aliases: [['ws', 'read'], ['ws']], summary: 'Read the live canvas (workspaceId, revision, prompts); its images are saved as files.', tools: 'read_workspace',
-    options: { workspace: { type: 'string', value: '<workspaceId>' }, asset: { type: 'string', repeat: true, value: '<assetId>', help: 'Images to include (up to 5). Repeatable.' }, 'no-images': { type: 'flag' }, full: { type: 'flag', help: 'detail full.' } } },
+  { path: ['workspace', 'read'], aliases: [['ws', 'read'], ['ws']], summary: 'Read the live canvas (workspaceId, revision, prompts) and any explicit handoff; canvas images are saved as files.', tools: 'read_workspace',
+    options: { workspace: { type: 'string', value: '<workspaceId>' }, asset: { type: 'string', repeat: true, value: '<assetId>', help: 'Canvas images to include (up to 5). Repeatable.' }, 'no-images': { type: 'flag', help: 'Skip canvas images; still return handoff.' }, full: { type: 'flag', help: 'detail full.' } },
+    notes: 'handoff is null or the history original the user shared: {historyId, historyRevision, assetId}. Use nai asset recipe <historyId> --revision <historyRevision> --replay -o draft.json. The library assetId is not a canvas --asset.' },
 ]);
 
 const ALL_PATHS = COMMANDS.flatMap(command => [command.path, ...(command.aliases ?? [])].map(path => ({ path, command })));

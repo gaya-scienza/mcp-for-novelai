@@ -10,6 +10,7 @@ import { hostCapture } from './capture';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
 import { LibraryPage } from '../library/LibraryPage';
 import type { LibraryApi } from '../library/api';
+import { ProofDataContext } from '../canvas/proof-intent';
 import { TopBar } from './TopBar';
 import { QueuePage } from '../queue/QueuePage';
 import { SettingsPage } from '../settings/SettingsPage';
@@ -105,7 +106,7 @@ export function AppShell({ canvas, overlays, libraryApi, capture = null }: AppSh
         <AppErrorBoundary scope="page:library">{(!sample || fixture) && <LibraryPage api={api} active={page === 'library'} monitor={monitor} capture={capture} sampleImport={fixture?.importFile} />}</AppErrorBoundary>
       </section>
       <section className={clsx('as-page', page === 'canvas' && 'is-active')} aria-hidden={page !== 'canvas' || undefined} inert={page !== 'canvas'} data-page="canvas">
-        {canvas}
+        <ProofDataContext.Provider value={{ api, monitor, active: page === 'canvas' && (!sample || !!fixture) }}>{canvas}</ProofDataContext.Provider>
       </section>
       {visited.queue && <section className={clsx('as-page', page === 'queue' && 'is-active')} aria-hidden={page !== 'queue' || undefined} inert={page !== 'queue'} data-page="queue">
         <AppErrorBoundary scope="page:queue">{(!sample || fixture) && <QueuePage monitor={monitor} api={api} active={page === 'queue'} capture={capture} />}</AppErrorBoundary>

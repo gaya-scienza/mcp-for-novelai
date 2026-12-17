@@ -122,7 +122,47 @@ test('read_workspace returns full state and manifest with native image attached 
   assert.ok(!result.content[0].text.includes(png));
 });
 
-test('read_workspace is compact by default: image entries lose their own recipe, inpaint text shows only on the inpaint tab, and omitted names every path; detail:"full" returns the snapshot as it is', async t => {
+test('read_workspace projects only the explicit library handoff in both views, independently of canvas attachments', async t => {
+  const identity = { historyId: 'h1', historyRevision: 7, assetId: 'path:h1' };
+  const host = { ...snapshot(), handoff: { ...identity, fileUrl: 'file:///private-proof.png', payload: { prompt: 'private-proof' } } };
+  const { client, calls } = await mcp(t, method => method === 'read_workspace' ? host : picture);
+  const read = options => client.callTool({ name: 'read_workspace', arguments: { workspaceId: host.workspaceId, ...options } });
+  for (const detail of ['compact', 'full']) for (const includeImages of [true, false]) {
+    calls.length = 0;
+    const result = await read({ detail, includeImages });
+    const view = result.structuredContent;
+    assert.deepEqual(view.handoff, identity);
+    assert.deepEqual(JSON.parse(result.content[0].text).handoff, identity);
+    assert.doesNotMatch(JSON.stringify(result), /private-proof/);
+    assert.equal(view.revision, 4);
+    assert.equal(view.state.handoff, undefined);
+    assert.deepEqual(view.imageAttachments.includedAssetIds, includeImages ? ['current'] : []);
+    assert.deepEqual(view.imageAttachments.availableAssetIds, host.assets.map(asset => asset.id));
+    assert.deepEqual(calls.map(call => call.method), includeImages ? ['read_workspace', 'get_asset'] : ['read_workspace']);
+  }
+  assert.equal((await read({ assetIds: [identity.assetId] })).structuredContent.error.code, 'unknown_asset');
+  host.handoff = null;
+  assert.equal((await read()).structuredContent.handoff, null);
+  delete host.handoff;
+  assert.equal((await read()).isError, undefined, 'older hosts omit handoff');
+});
+
+test('read_workspace rejects malformed handoffs before fetching any image, even in full or text-only reads', async t => {
+  const valid = { historyId: 'h1', historyRevision: 7, assetId: 'path:h1' };
+  const host = snapshot();
+  const { client, calls } = await mcp(t, () => host);
+  const malformed = [undefined, false, '', [], {}, { historyId: 'h1', assetId: 'path:h1' },
+    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '7', null].map(historyRevision => ({ ...valid, historyRevision })),
+    ...[undefined, null, 1, '', ' \t', 'x'.repeat(513)].flatMap(id => [{ ...valid, historyId: id }, { ...valid, assetId: id }])];
+  for (const [i, handoff] of malformed.entries()) {
+    host.handoff = handoff;
+    const result = await client.callTool({ name: 'read_workspace', arguments: { workspaceId: host.workspaceId, detail: i % 2 ? 'full' : 'compact', includeImages: i % 3 !== 0 } });
+    assert.equal(result.structuredContent.error?.code, 'invalid_response', `case ${i}`);
+  }
+  assert.deepEqual(calls.map(call => call.method), malformed.map(() => 'read_workspace'));
+});
+
+test('read_workspace is compact by default: image entries lose their own recipe, inpaint text shows only on the inpaint tab, and omitted names every path; detail:"full" returns the validated snapshot', async t => {
   const prompts = { stylePrompt: 'flat color', positivePrompt: 'SFW garden illustration', negativePrompt: 'blurry' };
   const captions = [{ prompt: 'adult gardener', negativePrompt: '', useCoords: false, x: 0.5, y: 0.5 }];
   const image = extra => ({ id: 'history-1', actualSeed: 7, width: 832, height: 1216, params: { ...prompts, steps: 28 }, characterSnapshot: { version: 1, captions }, characterPrompts: ['adult gardener'], assetId: 'current', ...extra });

@@ -111,7 +111,7 @@ async function host(t) {
       : args.action === 'set_local_cover' ? { entryId: args.entryId, entryRevision: args.revision, coverRevision: args.expectedCoverRevision + 1, coverStatus: 'ready', cover: { source: 'local', rating: null } } : {},
     material_library: args => args.action === 'import' ? { imported: args.data?.entries?.length ?? 0 } : {},
     list_workspaces: () => ({ workspaces: [{ workspaceId: 'w1' }] }),
-    read_workspace: () => ({ workspaceId: 'w1', revision: 3, state: { params: { positivePrompt: 'a harbor' }, activeTab: 'generate' }, assets: [{ id: 'a1', role: 'currentImage' }, { id: 'a2', role: 'workbenchImage' }], activeImageAssetId: 'a1' }),
+    read_workspace: () => ({ workspaceId: 'w1', revision: 3, handoff: { historyId: 'h2', historyRevision: 2, assetId: 'path:h2', fileUrl: 'file:///proof.png' }, state: { params: { positivePrompt: 'a harbor' }, activeTab: 'generate' }, assets: [{ id: 'a1', role: 'currentImage' }, { id: 'a2', role: 'workbenchImage' }], activeImageAssetId: 'a1' }),
     get_asset: args => ({ assetId: args.assetId, mimeType: 'image/png', data: PNG.toString('base64') }),
   };
   const bridge = { async call(method, args, signal, caller) {
@@ -267,6 +267,27 @@ test('nai enqueue: several -f files and --recipe, --seeds, and the errors that s
   const preview = await h.nai(['prepare', '-f', 'a.json', '--preview', '-o', 'x.json']);
   assert.equal(preview.code, EXIT.usage);
   assert.equal(first.code, EXIT.ok);
+});
+
+test('nai ws keeps handoff at the top level with canvas images, --full and --no-images', async t => {
+  const h = await host(t);
+  const handoff = { historyId: 'h2', historyRevision: 2, assetId: 'path:h2' };
+  const compact = await h.nai(['ws']);
+  assert.equal(compact.code, EXIT.ok, compact.text);
+  assert.equal(compact.out.detail, 'compact');
+  assert.deepEqual(compact.out.handoff, handoff);
+  assert.deepEqual(compact.out.savedImages.map(item => item.assetId), ['a1']);
+  h.calls.length = 0;
+  const full = await h.nai(['workspace', 'read', '--full', '--no-images']);
+  assert.equal(full.code, EXIT.ok, full.text);
+  assert.equal(full.out.detail, 'full');
+  assert.deepEqual(full.out.handoff, handoff);
+  assert.equal(full.out.savedImages, undefined);
+  assert.deepEqual(h.methods(), ['list_workspaces', 'read_workspace']);
+  const { historyId, historyRevision, assetId } = full.out.handoff;
+  const read = await h.nai(['asset', 'read', historyId, '--revision', String(historyRevision)]);
+  assert.equal(read.code, EXIT.ok, read.text);
+  assert.deepEqual([read.out.id, read.out.revision, read.out.assetId], [historyId, historyRevision, assetId]);
 });
 
 test('nai images: every tool that returns an image writes it to a file (savedImages), never to stdout', async t => {

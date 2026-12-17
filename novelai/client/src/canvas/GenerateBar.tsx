@@ -78,7 +78,8 @@ export function GenerateBar({ feature, label, onRun, disabled = false, disabledR
   const others = batches.filter(batch => batch !== current).reduce((sum, batch) => sum + batch.count - batch.done - batch.failed, 0);
   const balance = account.anlasBalance ?? t('c.unknown');
   const estimate = quote?.source === 'estimate-formula' || quote?.source === 'estimate-fixed';
-  const tip = `${quote?.ok && typeof quote.amount === 'number' ? t(estimate ? 'cv.gen.costTip.estimate' : 'cv.gen.costTip.official', { b: balance }) : t('cv.gen.costTip.none', { b: balance })}${quote?.insufficient ? ` · ${t('cv.gen.insufficient')}` : ''}`;
+  const costTip = quote?.ok && typeof quote.amount === 'number' ? t(estimate ? 'cv.gen.costTip.estimate' : 'cv.gen.costTip.official', { b: balance }) : t('cv.gen.costTip.none', { b: balance });
+  const tip = [ahead > 0 && t('cv.gen.ahead', { n: ahead }), costTip, quote?.insufficient && t('cv.gen.insufficient')].filter(Boolean).join(' · ');
   const buttonLabel = swallowed && resting ? t('cv.gen.received') : preparing ? t('cv.gen.preparing') : ahead > 0 ? t('cv.gen.enqueue') : label ?? t('cv.gen');
 
   return <div className="cv-genbar" data-testid="cv-genbar">
@@ -89,10 +90,7 @@ export function GenerateBar({ feature, label, onRun, disabled = false, disabledR
       <button type="button" className="cv-hact" onClick={() => void togglePause()} data-testid="cv-manual-pause"><Icon name={current.status === 'paused' ? 'play' : 'pause'} size={12} />{t(current.status === 'paused' ? 'cv.gen.resume' : 'cv.gen.pause')}</button>
       <button type="button" className="cv-hact cv-hact--danger" title={t('cv.gen.stopTip')} onClick={() => void cancel()} data-testid="cv-manual-stop"><Icon name="stop" size={12} />{t('cv.gen.stop')}</button>
     </div>}
-    {ahead > 0 && <div className="cv-gnote" data-testid="cv-queue-ahead">
-      <span className="cv-dot is-live" /><span className="cv-grow">{t('cv.gen.ahead', { n: ahead })}</span>
-      <button type="button" className="cv-link" onClick={() => navigate('queue')}>{t('cv.gen.queueLink')} →</button>
-    </div>}
+    {/* Queue depth lives in the proof strip's fixed slot. A background enqueue must never resize the editor. */}
     {disabled && disabledReason && <div className="cv-gnote cv-gnote--warn">{disabledReason}</div>}
     <div className="cv-gn">
       {showCount && <div className="cv-stepper" role="group" aria-label={t('cv.gen.countLabel')}>

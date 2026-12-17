@@ -409,6 +409,8 @@ export function InpaintCanvas() {
       target instanceof HTMLElement &&
       Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
     const keyDown = (event: KeyboardEvent) => {
+      // Inert hides the canvas, not its window listener. No mask or brush shortcuts during proof review.
+      if (document.querySelector('[data-proof-open="true"]')) return;
       if (!canHandleInpaintKeyboard({ activeTab: useAppStore.getState().activeTab, canvasShown: useShellRoute.getState().page === 'canvas', modalOpen: !!document.querySelector('[role="dialog"][aria-modal="true"], dialog[open], :popover-open'), defaultPrevented: event.defaultPrevented, isComposing: event.isComposing })) return;
       if (event.code === "Space" && !isEditable(event.target)) {
         event.preventDefault();

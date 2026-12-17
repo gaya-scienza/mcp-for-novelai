@@ -111,7 +111,7 @@ images imported with it are reference images now.
 | `nai enqueue --key <key> -f <prepared.json>… [--wait done\|next]` | `enqueue_recipes` (+ `read_queue`, `get_queue_result`) | **Generate** (paid), optionally waiting for the batch |
 | `nai queue export <batchId> -o <target>` | `read_queue`, `get_queue_result` | Export the originals of a finished batch |
 | `nai queue list\|read\|result` | `list_queue`, `read_queue`, `get_queue_result` | The queue, one batch (`--wait`), its images |
-| `nai workspace read` (`nai ws`) | `read_workspace` | The live canvas |
+| `nai workspace read` (`nai ws`) | `read_workspace` | The live canvas and any explicit handoff |
 
 JSON arguments (`nai call`, `--mask`, `--patch`) can be written inline, as `@file.json` or as `-` for stdin; prefer a file
 when the shell's quoting gets in the way (Windows `cmd` in particular).
@@ -265,6 +265,21 @@ nai ref rm "MK III" --preview    # what moving it to Recently deleted would affe
 
 `<ref>` is an exact name or ID; `--group` selects within a group (`nai ref set` takes `--in-group` for that, since
 `--group` there sets a new group). `set` edits at the current revision.
+
+## A history image shared from the canvas
+
+`nai ws` returns a top-level `handoff` even with `--full` or `--no-images`: `null` or the history original the user
+explicitly shared with the agent (older clients may omit it). Previewing, starring or adopting a recipe does not
+share it. Setting or clearing a handoff changes neither the canvas `revision` nor the image saved by default.
+
+For example, given `{"historyId":"h1","historyRevision":7,"assetId":"path:h1"}`, use **that history revision**
+(not the canvas revision) and the library `assetId` (not `nai ws --asset`):
+
+```sh
+nai asset read h1 --revision 7
+nai asset image h1 --revision 7 --asset-id path:h1 --original
+nai asset recipe h1 --revision 7 --replay -o draft.json
+```
 
 ## Recipes as files
 

@@ -105,7 +105,12 @@
 .qp-cell.is-failed { border-color: var(--ui-danger); color: var(--ui-danger); background: var(--ui-danger-soft); }
 .qp-cell.is-unknown { border: 1px dashed var(--ui-warn); color: var(--ui-warn); background: transparent; }
 .qp-cell.is-running { color: var(--ui-agent); border-color: var(--ui-agent); background: var(--ui-agent-soft); }
-.qp-cell-open { position: absolute; inset: 0; padding: 0; border: 0; background: transparent; cursor: pointer; display: block; }
+.qp-cell-open { position: absolute; inset: 0 0 32px; padding: 0; border: 0; background: transparent; cursor: pointer; display: block; }
+.qp-cell-proof { position: absolute; inset: auto 0 0; height: 32px; padding: 0; border: 0; border-top: 1px solid var(--ui-line); background: var(--ui-bg-0); color: var(--ui-text-2); display: flex; align-items: center; justify-content: center; gap: 5px; font: 500 12px var(--ui-font); }
+.qp-cell-proof:hover { background: var(--ui-bg-3); color: var(--ui-text-1); }
+.qp-cell-proof:active { background: var(--ui-bg-4); }
+.qp-cell-proof:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -3px; }
+.qp-cell-proof + .qp-cell-ok { bottom: 38px; }
 .qp-cell-open:hover::after, .qp-cell-open:focus-visible::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--ui-bg-0); box-shadow: inset 0 0 0 2px var(--ui-accent); }
 .qp-cell-ok { position: absolute; left: 6px; bottom: 6px; z-index: 2; display: grid; place-items: center; width: 20px; height: 20px; background: var(--ui-ok-soft); color: var(--ui-ok); pointer-events: none; }
 .qp-cell-lbl { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; }

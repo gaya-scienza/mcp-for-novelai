@@ -131,6 +131,8 @@ const plain = (value: unknown) => typeof value === 'string' && value.trim() ? va
 export const batchProject = (batch: QueueBatch) => plain(batch.output?.historyGroupName) || plain(batch.output?.historyGroup);
 /** The raw history group id of the batch's project, or ''. */
 export const batchProjectId = (batch: QueueBatch) => plain(batch.output?.historyGroupId);
+/** Same visual reference in the queue and proof picker; selections always use the full id. */
+export const batchCode = (batchId: string) => batchId.slice(-6);
 /**
  * The card and detail title: the project; without one, 手动 for a manual batch, else "<mode>批次" (an agent enqueue
  * without historyGroup).

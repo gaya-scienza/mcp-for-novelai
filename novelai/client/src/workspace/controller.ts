@@ -5,7 +5,8 @@ import type { WorkspaceAsset } from "./protocol";
 import { GENERATION_MODES, type GenerationMode } from "./generation-types";
 import type { PromptReviewInput, PromptReviewPreparation, PromptReviewResult } from "./prompt-review";
 import { validateScenePatch } from "./scene-patch";
-import { APP_NAME, type InputOrigin } from "../types";
+import { APP_NAME, type CharCaption, type InputOrigin } from "../types";
+import { historyLockConflicts, resolveHistoryPlan, type HistoryLocks, type HistoryParameterPlan } from "../history-parameters";
 
 export interface WorkspacePort {
   read(): CreativeState;
@@ -29,13 +30,21 @@ export interface WorkspaceDraft {
   generationSource?: GenerationSourceSummary;
 }
 
+export type WorkspaceHandoff = Readonly<{ historyId: string; historyRevision: number; assetId: string }>;
+
+type Action =
+  | { kind: WorkspaceDraft["kind"]; actionId: string; draftId: string }
+  | { kind: "history_adoption"; actionId: string; historyId: string; draftId?: never };
+type AppliedAction = Action & { revision: number; previewRevision: number };
+
 export interface WorkspaceView {
   workspaceId: string;
   revision: number;
   previewRevision?: number;
   draft?: WorkspaceDraft;
   undoAvailable: boolean;
-  lastApplied?: { draftId: string; kind: WorkspaceDraft['kind']; revision: number; previewRevision: number };
+  lastApplied?: AppliedAction;
+  handoff: WorkspaceHandoff | null;
 }
 type StoredWorkspaceDraft = WorkspaceDraft & { patch: Partial<CreativeState> };
 
@@ -47,14 +56,16 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
   let previous = port.read();
   let revision = 0;
   let previewRevision = 0;
-  let lastApplied: WorkspaceView['lastApplied'];
+  let handoff: WorkspaceHandoff | null = null;
+  let applying = false;
+  let disposed = false;
   let draft: StoredWorkspaceDraft | undefined;
   // Internal only (not part of any reply): advanced whenever a draft is created, replaced or discarded, so an
   // asynchronous draft preparation that started before can tell that it is stale.
   let draftGeneration = 0;
-  let undo: { state: Partial<CreativeState>; appliedRevision: number; appliedDisplay: Partial<CreativeState>; restore: boolean } | undefined;
+  let undo: { state: Partial<CreativeState>; action: AppliedAction; appliedDisplay: Partial<CreativeState>; restore: boolean } | undefined;
   const listeners = new Set<() => void>();
-  let view: WorkspaceView = { workspaceId, revision, undoAvailable: false };
+  let view: WorkspaceView = { workspaceId, revision, handoff, undoAvailable: false };
   const pending = new Map<string, { fingerprint: string; response: Promise<WorkspaceResponse> }>();
 
   function publicDraft() {
@@ -64,6 +75,8 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
   }
   function replaceDraft(next?: StoredWorkspaceDraft) {
     draft = next;
+    // Even a not-yet-applied draft must be safe from an older toast, including after discard.
+    if (next) undo = undefined;
     // Clearing a draft is also an intent change: null -> draft -> null must
     // invalidate an older asynchronous preparation without changing recipes.
     draftGeneration += 1;
@@ -73,7 +86,7 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
     if (expected !== draftGeneration) throw new WorkspaceError("conflict", "准备更改期间草稿已被创建、替换或放弃；请重新读取，当前草稿已保留。");
   }
   function publish() {
-    view = { workspaceId, revision, previewRevision, draft: publicDraft(), undoAvailable: undo?.appliedRevision === revision, lastApplied };
+    view = { workspaceId, revision, previewRevision, handoff, draft: publicDraft(), undoAvailable: undo?.action.revision === revision, lastApplied: undo?.action };
     listeners.forEach((listener) => listener());
   }
   const unsubscribe = port.subscribe(() => {
@@ -84,11 +97,13 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
     previous = next;
     if (creativeChanged) revision += 1;
     if (previewChanged) previewRevision += 1;
-    if (creativeChanged || displayChanged) publish();
+    // A synchronous commit publishes its revision together with the new undo slot, never halfway through.
+    if (!applying && (creativeChanged || displayChanged)) publish();
   });
 
   function requireWorkspace(args: Record<string, unknown>, requireRevision = false) {
-    if (args.workspaceId !== workspaceId) throw new WorkspaceError("workspace_mismatch", "Choose the current workspace again; the window may have reloaded.", { workspaceId });
+    // A dialog or toast can outlive its mounted bridge and retain the disconnected controller.
+    if (disposed || args.workspaceId !== workspaceId) throw new WorkspaceError("workspace_mismatch", "Choose the current workspace again; the window may have reloaded.", { workspaceId });
     if (requireRevision && (!Number.isInteger(args.expectedRevision) || args.expectedRevision !== revision)) throw new WorkspaceError("conflict", "The workspace changed. Read it again before applying a new draft.", { expectedRevision: args.expectedRevision, currentRevision: revision });
   }
 
@@ -102,7 +117,7 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
     return { workspaceId, revision, previewRevision, state: doc.state, assets: assetManifest(doc.assets), activeImageAssetId,
       activeImageContext: activity.isGenerating ? "last completed image or input; the live generation preview is not attached"
         : activeImageAssetId === "workbenchImage" && !["inpaint","postprocess"].includes(raw.activeTab) && !(raw.activeTab === "generate" && ["i2i","enhance"].includes(raw.generateMode)) ? "input thumbnail; central result canvas has no image" : "current editing surface",
-      activity, capabilities, draft: publicDraft(), undoAvailable: undo?.appliedRevision === revision };
+      activity, capabilities, handoff, draft: publicDraft(), undoAvailable: undo?.action.revision === revision };
   }
 
   function checkDraft(selected: StoredWorkspaceDraft) {
@@ -114,18 +129,69 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
     checkDraft(draft);
     return draft;
   }
-  function applyDraft(selected: StoredWorkspaceDraft) {
-    checkDraft(selected);
-    const before = structuredClone(port.read());
-    const restore = selected.kind === "source_selection";
-    port.apply(selected.patch, restore);
-    const state = Object.fromEntries(Object.keys(selected.patch).map(key => [key, before[key as keyof CreativeState]]));
-    const appliedDisplay = Object.fromEntries([...DISPLAY_ONLY_KEYS].map(key => [key, structuredClone(port.read()[key as keyof CreativeState])]));
-    undo = { state, appliedRevision: revision, appliedDisplay, restore };
-    lastApplied = { draftId: selected.draftId, kind: selected.kind, revision, previewRevision };
+  function applyPatch(patch: Partial<CreativeState>, restore: boolean) {
+    applying = true;
+    try { port.apply(patch, restore); }
+    finally { applying = false; }
+  }
+
+  function commitAction(action: Action, patch: Partial<CreativeState>) {
+    const before = port.read();
+    const keys = Object.keys(patch);
+    const state = structuredClone(Object.fromEntries(keys.map(key => [key, before[key as keyof CreativeState]])));
+    const restore = action.kind === "source_selection";
+    applyPatch(patch, restore);
+    // Only a patch that touched the display needs a snapshot of the coherent display groups.
+    const after = port.read();
+    const appliedDisplay = keys.some(key => DISPLAY_ONLY_KEYS.has(key))
+      ? structuredClone(Object.fromEntries([...DISPLAY_ONLY_KEYS].map(key => [key, after[key as keyof CreativeState]]))) : {};
+    const applied = Object.freeze({ ...action, revision, previewRevision });
+    undo = { state, action: applied, appliedDisplay, restore };
     replaceDraft();
     publish();
-    return revision;
+    return applied;
+  }
+
+  function adoptHistory(args: { workspaceId: string; expectedRevision: number; historyId: string; plan: HistoryParameterPlan }) {
+    requireWorkspace(args, true);
+    if (draft) throw new WorkspaceError("unapplied_draft", "Apply or discard the pending changes before adopting a recipe.");
+    const { maskEditing, lockedInputs } = port.readActivity() as { maskEditing?: boolean; lockedInputs?: HistoryLocks };
+    if (maskEditing) throw new WorkspaceError("workspace_busy", "Finish the mask stroke before adopting a recipe.");
+    const current = port.read();
+    const { params, characters } = resolveHistoryPlan(args.plan, current.params, current.charCaptions);
+    if (historyLockConflicts(args.plan, current.params, lockedInputs).length) throw new WorkspaceError("input_locked", "Unlock the affected prompt before adopting this recipe.");
+    const patch: Partial<CreativeState> = { params };
+    if (characters) {
+      const captions: CharCaption[] = current.charCaptions;
+      const next = characters.map((caption, index) => {
+        const prior = captions[index];
+        return prior && semanticEqual(prior, { ...caption, id: prior.id }) ? prior : { ...caption, id: crypto.randomUUID() };
+      });
+      if (next.length !== captions.length || next.some((item, index) => item !== captions[index])) patch.charCaptions = next;
+    }
+    return commitAction({ kind: "history_adoption", actionId: `adopt-${crypto.randomUUID()}`, historyId: args.historyId }, patch);
+  }
+
+  function undoAction(actionId: string, expectedRevision: number) {
+    requireWorkspace({ workspaceId, expectedRevision }, true);
+    if (!undo || undo.action.actionId !== actionId) throw new WorkspaceError("undo_unavailable", "This action is no longer the last change.");
+    if (undo.action.revision !== revision) throw new WorkspaceError("conflict", "A manual change followed this edit. Undo would overwrite it; read the current state instead.", { currentRevision: revision });
+    if ((port.readActivity() as { maskEditing?: boolean }).maskEditing) throw new WorkspaceError("workspace_busy", "Finish the mask stroke before undoing changes.");
+    const previousUndo = undo;
+    const current = port.read();
+    const preserveDisplay = new Set(Object.keys(previousUndo.appliedDisplay).filter(key => !semanticEqual(current[key as keyof CreativeState], previousUndo.appliedDisplay[key as keyof CreativeState])));
+    // Comparison pairs and tool surfaces are coherent groups: preserving a
+    // newer current image must not restore an unrelated old comparison image.
+    for (const group of [
+      ["currentImage", "comparisonBeforeImage", "comparisonSurface"],
+      ["activeTab", "activeCanvasSurface", "generateMode", "postprocessMode"],
+      ["brushSize", "brushOpacity", "brushColor", "brushMode", "brushShape"],
+    ]) if (group.some(key => preserveDisplay.has(key))) group.forEach(key => preserveDisplay.add(key));
+    const state = Object.fromEntries(Object.entries(previousUndo.state).filter(([key]) => !preserveDisplay.has(key)));
+    applyPatch(state, previousUndo.restore);
+    undo = undefined;
+    replaceDraft();
+    publish();
   }
 
   /** The state a review or capture reads: the visible state, or that state with one unapplied draft or one detached t2i text patch. */
@@ -190,27 +256,13 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
       return publicDraft();
     }
     if (method === "apply_edit") {
-      applyDraft(selectDraft(args.draftId));
+      const selected = selectDraft(args.draftId);
+      commitAction({ kind: selected.kind, actionId: selected.draftId, draftId: selected.draftId }, selected.patch);
       return read();
     }
     if (method === "undo_edit") {
-      if (!undo) throw new WorkspaceError("undo_unavailable", "There is no bridge edit to undo.");
-      if (undo.appliedRevision !== revision) throw new WorkspaceError("conflict", "A manual change followed this edit. Undo would overwrite it; read the current state instead.", { currentRevision: revision });
-      const previousUndo = undo;
-      const current = port.read();
-      const preserveDisplay = new Set([...DISPLAY_ONLY_KEYS].filter(key => !semanticEqual(current[key as keyof CreativeState], previousUndo.appliedDisplay[key as keyof CreativeState])));
-      // Comparison pairs and tool surfaces are coherent groups: preserving a
-      // newer current image must not restore an unrelated old comparison image.
-      for (const group of [
-        ["currentImage", "comparisonBeforeImage", "comparisonSurface"],
-        ["activeTab", "activeCanvasSurface", "generateMode", "postprocessMode"],
-        ["brushSize", "brushOpacity", "brushColor", "brushMode", "brushShape"],
-      ]) if (group.some(key => preserveDisplay.has(key))) group.forEach(key => preserveDisplay.add(key));
-      const state = Object.fromEntries(Object.entries(previousUndo.state).filter(([key]) => !preserveDisplay.has(key)));
-      port.apply(state, previousUndo.restore);
-      undo = undefined;
-      replaceDraft();
-      publish();
+      if (!undo || undo.action.kind === "history_adoption") throw new WorkspaceError("undo_unavailable", "There is no bridge edit to undo.");
+      undoAction(undo.action.actionId, revision);
       return read();
     }
     throw new WorkspaceError("method_not_found", `Unsupported workspace method: ${method}`);
@@ -236,6 +288,13 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
     handle,
     execute,
     read,
+    adoptHistory,
+    undoAction,
+    /** The UI resolves the registered original from the selected history detail. This is not a canvas attachment. */
+    setHandoff(value: WorkspaceHandoff | null) {
+      handoff = value && Object.freeze({ historyId: value.historyId, historyRevision: value.historyRevision, assetId: value.assetId });
+      publish();
+    },
     /** Local UI entry: resolves an explicitly selected image without first
      * replacing the canvas. Never exposed as another public RPC method. */
     /** origin: where the image came from (a 参考图, a history image, a file); kept on the staged source images only. */
@@ -265,7 +324,7 @@ export function createWorkspaceController(port: WorkspacePort, workspaceId = `no
     getView: () => view,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     discardDraft: () => { replaceDraft(); publish(); },
-    dispose: () => { unsubscribe(); listeners.clear(); },
+    dispose: () => { disposed = true; unsubscribe(); listeners.clear(); },
   };
 }
 

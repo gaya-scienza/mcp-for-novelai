@@ -54,6 +54,9 @@ describe('queue page on the sample batches (SSR)', () => {
     expect(html).not.toContain('data-testid="queue-resume-b1"');
     expect(text).toContain(zh('q.note.pause'));
     expect(html).toContain('data-testid="queue-item-b1-0" data-status="succeeded"');
+    expect(html).toMatch(/class="qp-cell-open"[^>]*>[^]*?<\/button><button type="button" class="qp-cell-proof" data-testid="queue-preview-b1-0"/);
+    expect(html).toContain(zh('q.item.proof'));
+    expect(html).not.toContain('queue-preview-b1-7');
     expect(html).toContain('data-testid="queue-item-b1-7" data-status="running"');
     expect(html).toContain('data-testid="queue-item-b1-8" data-status="pending"');
     expect(text).toContain(zh('c.tech'));

@@ -97,6 +97,9 @@ test('help names every command, option and exit code; every command with a tool 
   for (const code of ['0 ', '1 ', '2 ', '3 ', '4 ', '130']) assert.ok(overview.includes(`  ${code}`), code);
   const enqueue = helpText(['enqueue']);
   for (const option of ['--key', '--file', '--recipe', '--count', '--seeds', '--group', '--prefix', '--interval', '--wait', '--wait-seconds']) assert.ok(enqueue.includes(option), option);
+  const ws = helpText(['ws']);
+  assert.match(ws, /handoff.*historyId, historyRevision, assetId/);
+  assert.match(ws, /nai asset recipe <historyId> --revision <historyRevision> --replay/);
   assert.match(helpText(['material']), /^Commands of nai material:/);
   assert.throws(() => helpText(['nope']), CliUsageError);
 });

@@ -4,6 +4,7 @@ import { hostErrorText } from '../host-errors';
 import { upstreamText } from './upstream';
 import type { LibraryApi } from '../library/api';
 import { openInLibrary } from '../library/intent';
+import { openProofInCanvas } from '../canvas/proof-intent';
 import { Icon, Spinner } from '../ui';
 import type { UiText } from '../ui/i18n';
 import type { AppLanguage } from '../types';
@@ -42,12 +43,15 @@ export const ItemCell = memo(function ItemCell({ api, batchId, mode, item, t, la
   const common = { 'data-testid': `queue-item-${batchId}-${item.index}`, 'data-status': item.status, 'data-n': n, role: 'listitem' } as const;
   const reason = item.error ? [hostErrorText(item.error, language), upstreamText(item.error, t, language)].filter(Boolean).join(' · ') : '';
   if (item.status === 'succeeded') {
-    const historyId = Array.isArray(item.results) ? item.results.find(result => typeof result?.id === 'string' && result.id)?.id : undefined;
+    const historyId = Array.isArray(item.results) ? item.results.find(result => typeof result?.id === 'string' && result.id.trim())?.id : undefined;
     const label = t('q.item.succeeded', { index: n });
     if (!historyId) return <div {...common} className="qp-cell is-done" title={label}><Icon name="check" size={14} className="qp-cell-ok" /></div>;
     return <div {...common} className="qp-cell is-done">
       <button type="button" className="qp-cell-open" aria-label={label} title={label} onClick={() => openInLibrary({ open: { kind: 'history', id: historyId } })}>
         <HistoryThumb api={api} historyId={historyId} icon={modeIcon(mode)} failedTitle={t('q.item.thumbFailed')} />
+      </button>
+      <button type="button" className="qp-cell-proof" data-testid={`queue-preview-${batchId}-${item.index}`} aria-label={t('q.item.proofLabel', { index: n })} onClick={() => openProofInCanvas({ batchId, historyId })}>
+        {t('q.item.proof')}
       </button>
       <span className="qp-cell-ok" aria-hidden="true"><Icon name="check" size={12} /></span>
     </div>;

@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { hostErrorText } from '../host-errors';
 import type { AppLanguage, HistoryItem } from '../types';
 import { historyRecoveryIsBusy, useAppStore } from '../store';
-import { applyHistoryParameters, historyPlanIsStale, historyText, historyTextList, planHistoryParameters, type HistoryParameterPlan, type HistoryParameterError } from '../history-parameters';
+import { applyHistoryParameters, historyLockConflicts, historyPlanIsStale, historyText, historyTextList, planHistoryParameters, type HistoryParameterPlan, type HistoryParameterError } from '../history-parameters';
+import { WorkspaceError } from '../workspace/protocol';
 import { Button, Dialog, Icon } from '../ui';
 import { PromptReadout } from '../ui/PromptReadout';
 import { useUiText, type UiLang, type UiText } from '../ui/i18n';
@@ -17,6 +18,12 @@ function savedValue(value: unknown, t: UiText, prompt: boolean) {
 
 /** An apply error: ours carry their copy key; any other (from the store or the host) renders through hostErrorText. */
 export function historyApplyErrorText(error: unknown, t: UiText, language: AppLanguage) {
+  if (error instanceof WorkspaceError) {
+    if (error.code === 'conflict' || error.code === 'workspace_mismatch') return t('hp.adoptStale');
+    if (error.code === 'input_locked') return t('hp.unlockFirst');
+    if (error.code === 'unapplied_draft') return t('hp.pendingDraft');
+    if (error.code === 'workspace_busy') return t('cv.draft.busy');
+  }
   const { uiKey, uiParams } = (error ?? {}) as Partial<HistoryParameterError>;
   return uiKey ? t(uiKey, uiParams) : hostErrorText(error, language, t('hp.applyFailed'));
 }
@@ -64,30 +71,41 @@ export function HistoryParametersContent({ item, plan, lang, t, characters, vibe
 /**
  * 读取已存参数 / 套用提示词和参数 (step 4c2 rebuild of the 4c1 dialog): what restoring a history record's saved
  * parameters changes, and the apply. The plan is made once when the dialog opens; a later edit of the parameters or
- * characters (stale), a running generation or a blocked plan keeps the apply off.
+ * characters (stale) or a blocked plan keeps the apply off. Proofs use the click-time plan and the controller's
+ * lock-aware transaction. Only the older restore flow switches tabs and waits for manual generation to end.
  */
-export function HistoryParametersDialog({ item, onClose }: { item: HistoryItem; onClose: () => void }) {
+export function HistoryParametersDialog({ item, onClose, initialPlan, adoption }: {
+  item: HistoryItem; onClose: () => void; initialPlan?: HistoryParameterPlan; adoption?: (plan: HistoryParameterPlan) => void;
+}) {
   const { t, lang, language } = useUiText();
   const params = useAppStore(state => state.params);
-  const isGenerating = useAppStore(historyRecoveryIsBusy);
+  const isGenerating = useAppStore(historyRecoveryIsBusy) && !adoption;
+  const stylePrompt = useAppStore(state => state.settings?.lockStylePrompt);
+  const negativePrompt = useAppStore(state => state.settings?.lockNegativePrompt);
   const characters = useAppStore(state => state.charCaptions);
   const vibes = useAppStore(state => state.vibeImages.length);
   const references = useAppStore(state => state.preciseReferences.length);
   const source = useAppStore(state => state.workbenchImage);
   const mask = useAppStore(state => !!state.inpaintMask);
-  const [plan] = useState(() => planHistoryParameters(item, params, characters));
+  const [plan] = useState(() => initialPlan ?? planHistoryParameters(item, params, characters));
+  const conflicts = adoption ? historyLockConflicts(plan, params, { stylePrompt, negativePrompt }) : [];
   // The error itself, rendered when shown, so a language switch re-renders it.
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const stale = historyPlanIsStale(plan, params, characters);
-  const apply = () => {
+  const apply = async () => {
     setBusy(true); setError(null);
-    void applyHistoryParameters(plan).then(onClose).catch(failure => { setError(failure ?? new Error('')); setBusy(false); });
+    try {
+      if (adoption) adoption(plan);
+      else await applyHistoryParameters(plan);
+      onClose();
+    } catch (failure) { setError(failure ?? new Error('')); setBusy(false); }
   };
-  return <Dialog open onClose={onClose} busy={busy} icon="history" width={840} title={t('hp.title')} initialFocusRef={cancelRef}
-    footer={<><Button ref={cancelRef} onClick={onClose} disabled={busy}>{t('hp.cancel')}</Button><Button variant="primary" busy={busy} disabled={!!plan.blocked || stale || isGenerating} onClick={apply} data-testid="hp-apply">{t('hp.apply')}</Button></>}>
+  return <Dialog open onClose={onClose} busy={busy} icon="history" width={840} title={t(adoption ? 'hp.review' : 'hp.title')} initialFocusRef={cancelRef}
+    footer={<><Button ref={cancelRef} onClick={onClose} disabled={busy}>{t('hp.cancel')}</Button><Button variant="primary" busy={busy} disabled={!!plan.blocked || stale || isGenerating || !!conflicts.length} onClick={apply} data-testid="hp-apply">{t(adoption ? 'hp.adopt' : 'hp.apply')}</Button></>}>
     <div className="hp-body" data-testid="history-parameters">
+      {!!conflicts.length && <p className="hp-alert" role="alert">{t('hp.lockConflict', { names: historyTextList(lang, conflicts) })}</p>}
       <HistoryParametersContent item={item} plan={plan} lang={lang} t={t} characters={characters.length} vibes={vibes} references={references} source={!!source} mask={mask} />
       {stale && <p className="hp-alert" role="alert">{t('hp.stale')}</p>}
       {isGenerating && <p className="hp-note" role="status">{t('hp.generating')}</p>}

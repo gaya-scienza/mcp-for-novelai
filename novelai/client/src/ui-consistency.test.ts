@@ -275,7 +275,10 @@ describe("desktop UI consistency guards", () => {
     const css = fs.readFileSync(path.join(projectRoot, "src", "styles.css"), "utf8");
     // The rebuilt stage (step 4b3) keeps Inpaint's viewport mounted once shown, beside the image viewport.
     const stage = fs.readFileSync(path.join(projectRoot, "src", "canvas", "Stage.tsx"), "utf8");
-    expect(stage).toContain("{inpaintVisited && <div className={clsx('cv-viewport cv-viewport--inpaint', !inpaint && 'is-hidden')}");
+    expect(stage).toContain("{inpaintVisited && <div className={clsx('cv-viewport cv-viewport--inpaint', (!inpaint || proofOpen) && 'is-hidden')}");
+    expect(stage).toContain('aria-hidden={!inpaint || proofOpen || undefined} inert={!inpaint || proofOpen}');
+    expect(stage).toContain('aria-hidden={inpaint || proofOpen || undefined} inert={inpaint || proofOpen}');
+    expect(stage).toContain('{proofOpen && <ProofViewport');
     expect(css).not.toMatch(/\.persistent-tools-view\.is-hidden\s*\{[^}]*display:\s*none/s);
     expect(fs.readFileSync(path.join(projectRoot, "src", "canvas", "canvas.css"), "utf8")).toMatch(/\.cv-vhost > \.cv-viewport \{ position: absolute; inset: 0; \}/);
     // The tools page (step 4b1) and its metadata and reference preset pages (step 4b3c) are gone: a restored one opens

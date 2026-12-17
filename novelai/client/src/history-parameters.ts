@@ -2,7 +2,7 @@ import { readCharacterSnapshot } from './character-snapshot';
 import { plainErrorMessage } from './host-errors/bridge';
 import Ajv, { type AnySchema } from 'ajv';
 import contracts from './generated/library-contracts.json';
-import { maxNAICharacterPrompts, normalizeGenerateParams, type CharCaptionItem, type CharCaption, type GenerateParams, type HistoryItem } from './types';
+import { assertPromptAssemblyVersion, maxNAICharacterPrompts, normalizeGenerateParams, type CharCaptionItem, type CharCaption, type GenerateParams, type HistoryItem } from './types';
 import { historyRecoveryIsBusy, useAppStore } from './store';
 import { uiLangOf, uiText, type UiLang, type UiParams } from './ui/i18n';
 import type { UiStringKey } from './ui/strings';
@@ -48,6 +48,7 @@ export interface HistoryParameterPlan {
   /** null = nothing blocks applying. */
   blocked: HistoryText | null;
   modeNotice: HistoryText;
+  isTextToImage: boolean;
   baseline: string;
   /** undefined = legacy unknown; [] = explicitly no characters. */
   characters?: CharCaptionItem[];
@@ -106,6 +107,7 @@ export function planHistoryParameters(item: HistoryItem, current: GenerateParams
   return {
     patch, fields, missing: missing.filter((text, index) => missing.findIndex(other => same(other, text)) === index), invalid, actualSeed,
     blocked: characterError ?? (invalidAssembly ? { key: 'hp.badAssembly' } : postprocess ? { key: 'hp.postprocess' } : !applicable.length ? { key: 'hp.nothing' } : null),
+    isTextToImage: mode === 't2i',
     modeNotice: { key: mode === 'inpaint' ? 'hp.mode.inpaint' : mode === 'i2i' || mode === 'enhance' ? 'hp.mode.source' : mode === 't2i' ? 'hp.mode.t2i' : 'hp.mode.unknown' },
     baseline: JSON.stringify(current), characters, characterBaseline: JSON.stringify(currentCharacters), characterTarget: JSON.stringify(characters),
   };
@@ -115,17 +117,33 @@ export function historyPlanIsStale(plan: HistoryParameterPlan, current: Generate
   return plan.baseline !== JSON.stringify(current) || plan.characterBaseline !== JSON.stringify(characters);
 }
 
+export type HistoryLocks = Partial<Record<'stylePrompt' | 'negativePrompt', boolean>>;
+
+/** A lock protects the current value, not the presence of that field in a saved recipe. */
+export function historyLockConflicts(plan: HistoryParameterPlan, current: GenerateParams, locks?: HistoryLocks): HistoryText[] {
+  return plan.fields.filter(({ key, applied }) => (key === 'stylePrompt' || key === 'negativePrompt') && locks?.[key] && applied !== current[key])
+    .map(field => field.label);
+}
+
+/** Recheck the exact plan the user saw. No store, renderer IDs, assets, or side effects. */
+export function resolveHistoryPlan(plan: HistoryParameterPlan, current: GenerateParams, currentCharacters: CharCaption[]) {
+  if (plan.blocked) throw historyError(plan.blocked);
+  if (historyPlanIsStale(plan, current, currentCharacters)) throw historyError({ key: 'hp.changedParams' });
+  assertPromptAssemblyVersion(plan.patch, { allowUndefinedClear: true });
+  const next = normalizeGenerateParams({ ...current, ...plan.patch });
+  if (!plan.fields.every(field => same(next[field.key], field.applied))) throw historyError({ key: 'hp.changedPlan' });
+  if (plan.characterTarget !== JSON.stringify(plan.characters)) throw historyError({ key: 'hp.changedChars' });
+  const characters = plan.characters === undefined ? undefined : readCharacterSnapshot({ version: 1, captions: plan.characters }).captions;
+  if (characters && characters.length > maxNAICharacterPrompts(next.model)) throw historyError({ key: 'hp.tooManyChars' });
+  return { params: next, characters };
+}
+
 /** Applying params deliberately uses no file/metadata/asset lookup and never generates. */
 export async function applyHistoryParameters(plan: HistoryParameterPlan): Promise<string> {
   const state = useAppStore.getState();
   if (plan.blocked) throw historyError(plan.blocked);
   if (historyRecoveryIsBusy(state)) throw historyError({ key: 'hp.generating' });
-  if (historyPlanIsStale(plan, state.params)) throw historyError({ key: 'hp.changedParams' });
-  const next = normalizeGenerateParams({ ...state.params, ...plan.patch });
-  if (!plan.fields.every(field => same(next[field.key], field.applied))) throw historyError({ key: 'hp.changedPlan' });
-  if (plan.characterTarget !== JSON.stringify(plan.characters)) throw historyError({ key: 'hp.changedChars' });
-  const characters = plan.characters === undefined ? undefined : readCharacterSnapshot({ version: 1, captions: plan.characters }).captions;
-  if (characters && characters.length > maxNAICharacterPrompts(next.model)) throw historyError({ key: 'hp.tooManyChars' });
+  const { params: next, characters } = resolveHistoryPlan(plan, state.params, state.charCaptions);
   state.applyHistoricalParams(plan.patch, characters);
   state.setActiveTab('generate');
   // The notice goes into the status line and toast as text, in the language at the moment of applying.

@@ -213,7 +213,10 @@ describe('agent drafts', () => {
     { field: 'params.width', before: 832, after: 1216 }, { field: 'params.height', before: 1216, after: 832 },
     { field: 'params.seedMode', before: 'fixed', after: 'random' },
   ] };
-  const controller = (view: WorkspaceView) => ({ getView: () => view, subscribe: () => () => {}, execute: vi.fn(), discardDraft: vi.fn() }) as unknown as WorkspaceController;
+  const controller = (draftView: Omit<WorkspaceView, 'handoff'>) => {
+    const view: WorkspaceView = { ...draftView, handoff: null };
+    return { getView: () => view, subscribe: () => () => {}, execute: vi.fn(), discardDraft: vi.fn() } as unknown as WorkspaceController;
+  };
 
   it('maps fields to the left-column groups', () => {
     expect(draftGroup('params.positivePrompt')).toBe('prompt');

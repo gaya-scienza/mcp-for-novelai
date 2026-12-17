@@ -7,7 +7,7 @@ import { formatTime, formatWhen, type UiLang, type UiText } from '../ui/i18n';
 import { batchSourceOf } from '../workspace/batch-types';
 import { HistoryThumb } from './HistoryThumb';
 import {
-  STATUS_TEXT, STATUS_TONE, batchCounts, batchFlags, batchTitle, finishedImages, modeIcon, modeLabelKey, progressTone,
+  STATUS_TEXT, STATUS_TONE, batchCode, batchCounts, batchFlags, batchTitle, finishedImages, modeIcon, modeLabelKey, progressTone,
   type QueueBatch, type QueueFilter, type QueueListModel,
 } from './model';
 
@@ -102,7 +102,7 @@ export const BatchCard = memo(function BatchCard({ api, batch, selected, onSelec
         : <Icon name={modeIcon(batch.mode)} size={20} />}
     </span>
     <span className="qp-card-body">
-      <span className="qp-card-top"><b title={title}>{title}</b><StatusTag batch={batch} t={t} /></span>
+      <span className="qp-card-top"><b title={title}>{title}</b><span className="ui-mono ui-faint" title={batch.batchId}>{batchCode(batch.batchId)}</span><StatusTag batch={batch} t={t} /></span>
       <span className="qp-card-meta">
         <Tag tone={isAgentBatch(batch) ? 'agent' : 'neutral'}>{sourceLabel(batch, t)}</Tag>
         <span>{t(modeLabelKey(batch.mode))}</span>
