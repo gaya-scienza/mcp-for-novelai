@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Regenerates every app icon and the two brand images from the SVG sources in build/icon-source/:
-//   icon.svg        the app icon (dark rounded square, violet-to-cyan star, cyan connector at the bottom right)
-//   icon-small.svg  the same without the connector, for 16-32 px where it cannot be made out
+//   icon.svg        the Kado app icon (jade rounded square, warm-paper folded corner and stacked manuscript/proof plates)
+//   icon-small.svg  high-contrast simplified stroke variant for 16-32 px sizes
 // Output:
 //   build/icon.png            1024 px, Linux (and electron-builder's fallback)
 //   build/icon.icns           macOS, built with iconutil from an iconset (16/32 px entries use icon-small.svg). As in
@@ -44,7 +44,7 @@ function brandImage(width, height, scale) {
   const size = Math.round(width * scale);
   const inner = innerOf(full);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-  <defs><radialGradient id="glow" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#211c38"/><stop offset="1" stop-color="#0c0a14"/></radialGradient></defs>
+  <defs><radialGradient id="glow" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#1e2422"/><stop offset="1" stop-color="#121514"/></radialGradient></defs>
   <rect width="${width}" height="${height}" fill="url(#glow)"/>
   <svg x="${(width - size) / 2}" y="${(height - size) / 2}" width="${size}" height="${size}" viewBox="0 0 ${VIEWBOX} ${VIEWBOX}">${inner}</svg>
 </svg>`;

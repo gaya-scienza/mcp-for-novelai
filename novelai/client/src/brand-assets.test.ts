@@ -41,11 +41,13 @@ describe("brand assets", () => {
     const count = ico.readUInt16LE(4);
     const sizes = Array.from({ length: count }, (_, index) => ico.readUInt8(6 + 16 * index) || 256);
     expect(sizes).toEqual([16, 24, 32, 48, 64, 128, 256]);
-    // The small sizes are the star-only variant: no connector element in its source.
+    // Large icon carries the inner bevel rim and layered jade gradient; small icon omits the rim for crisp 16-32 px rendering.
     const small = readFileSync(file("build/icon-source/icon-small.svg"), "utf8");
     const full = readFileSync(file("build/icon-source/icon.svg"), "utf8");
-    expect(full).toContain("<circle");
-    expect(small).not.toMatch(/<circle|M330 330/);
+    expect(full).toContain('class="rim"');
+    expect(small).not.toContain('class="rim"');
+    expect(full).not.toMatch(/#8b5cf6|#22d3ee|#13111d/i);
+    expect(small).not.toMatch(/#8b5cf6|#22d3ee|#13111d/i);
   });
 
   it("gives the macOS icon Apple's transparent margin and keeps the Windows and Linux icons full-bleed", () => {

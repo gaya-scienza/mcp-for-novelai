@@ -1,5 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs>
-    <rect width="512" height="512" rx="116" fill="#13111d"/>
-    <path d="M242 88 C275 205 275 205 392 238 C275 271 275 271 242 388 C209 271 209 271 92 238 C209 205 209 205 242 88Z" fill="url(#g)"/>
-    <path d="M330 330 L378 378" stroke="#22d3ee" stroke-width="26" stroke-linecap="round"/>
-    <circle cx="392" cy="392" r="34" fill="none" stroke="#22d3ee" stroke-width="22"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d8773"/>
+      <stop offset="0.52" stop-color="#087463"/>
+      <stop offset="1" stop-color="#044a3e"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#edf3f0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#tile)"/>
+  <rect class="rim" x="3" y="3" width="506" height="506" rx="113" fill="none" stroke="#ffffff" stroke-opacity="0.15" stroke-width="3"/>
+  <path d="M184 396H386V171" fill="none" stroke="#bce3d8" stroke-opacity="0.82" stroke-width="20" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <path d="M302 133H348V358H146V289" fill="none" stroke="#f7f9f7" stroke-width="20" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <path d="M118 105H284L118 271Z" fill="url(#paper)"/>
+</svg>
