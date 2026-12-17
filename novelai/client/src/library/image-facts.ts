@@ -1,4 +1,5 @@
 import { agentClientLabel } from '../agent-clients';
+import type { AssetItem } from '../asset-library/types';
 import type { BatchJob } from '../workspace/batch-types';
 import { batchSourceOf } from '../workspace/batch-types';
 
@@ -133,4 +134,48 @@ export function factsMatch(facts: ImageFacts, filters: ImageFilterArgs, batches:
   }
   if (filters.source && !sourceMatches(sourceOfFacts(facts, batches), filters.source)) return false;
   return true;
+}
+
+/**
+ * A post-processing record (Director tools, upscale): what the host saves for it is a placeholder recipe — the model
+ * `director-<tool>` or the upscale model, positivePrompt `director-<tool>` / `director:<tool>` / `upscale`, DEFAULT_PARAMS
+ * and seed 0 (electron/ipc/nai.ts postprocessHistoryParams) — so its prompt, settings and seed say nothing about the
+ * image. What is true: the tool (and its options in inputSnapshot.settings), the scale, the input image and the output.
+ * null for anything else (a generation with a real recipe, a reference image).
+ */
+export type ImageProcessing =
+  | { kind: 'upscale'; scale?: number }
+  | { kind: 'director'; tool: string; options?: Record<string, unknown> };
+
+const PLACEHOLDER_DIRECTOR = /^director[-:]([a-z][a-z-]*)$/;
+export function processingOf(item: { kind: string; payload?: Record<string, any> | null }): ImageProcessing | null {
+  if (item.kind !== 'history') return null;
+  const payload = item.payload ?? {};
+  const mode = modeOfFacts(imageFacts({ kind: item.kind, createdAt: '', payload }));
+  // An image whose record names a generation mode has a real recipe, whatever its prompt says.
+  if (mode && mode !== 'upscale' && mode !== 'director') return null;
+  const model = typeof payload.model === 'string' ? payload.model : '';
+  const prompt = typeof payload.params?.positivePrompt === 'string' ? payload.params.positivePrompt : '';
+  const settings = payload.inputSnapshot?.settings as { mode?: string; tool?: unknown; options?: unknown; scale?: unknown } | undefined;
+  const tool = model.startsWith('director-') ? model.slice('director-'.length)
+    : settings?.mode === 'director' && typeof settings.tool === 'string' && settings.tool ? settings.tool
+    : PLACEHOLDER_DIRECTOR.exec(prompt)?.[1] ?? '';
+  if (mode === 'director' || tool) {
+    const options = settings?.mode === 'director' && settings.options && typeof settings.options === 'object' ? settings.options as Record<string, unknown> : undefined;
+    return { kind: 'director', tool, ...(options ? { options } : {}) };
+  }
+  const seed = payload.actualSeed ?? payload.params?.seed;
+  if (mode === 'upscale' || model === 'upscale' || (prompt === 'upscale' && (seed === 0 || seed === undefined))) {
+    const recorded = settings?.mode === 'upscale' ? Number(settings.scale) : NaN;
+    const source = Number(payload.inputSnapshot?.source?.width), output = Number(payload.width);
+    const measured = source > 0 && output > 0 ? output / source : NaN;
+    const scale = recorded > 0 ? recorded : Math.abs(measured - Math.round(measured)) < 0.02 && Math.round(measured) > 1 ? Math.round(measured) : undefined;
+    return { kind: 'upscale', ...(scale ? { scale } : {}) };
+  }
+  return null;
+}
+
+/** Whether a history image is a post-processing record (its saved prompt, settings and seed are placeholders). */
+export function isProcessedImage(item: Pick<AssetItem, 'kind' | 'payload'>): boolean {
+  return processingOf(item) !== null;
 }

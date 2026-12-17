@@ -9,6 +9,7 @@ import { REFERENCE_FOOT } from './grid-layout';
 import { useItemDetail } from './data';
 import { detailImage } from './ImageDetail';
 import { imageCreatedAt, imageSource, itemKey } from './model';
+import { MiddleName } from './MiddleName';
 import { itemTitle } from './present';
 import { preciseTypeLabel } from './reference-params';
 import { isPreciseReferenceType } from '../types';
@@ -22,7 +23,7 @@ export interface TileHandlers {
   collectEntries(item: AssetItem): MenuEntry[];
 }
 
-/** Only a one- or two-picture plate needs more than the host's 384px preview. */
+/** Only a one- or two-picture plate needs more than the host's 768px preview. */
 function PlateImage({ api, item }: { api: LibraryApi; item: AssetItem }) {
   const { data, isPending } = useItemDetail(api, item);
   const src = data && detailImage(data)?.url;
@@ -44,18 +45,17 @@ export const ImageTile = memo(function ImageTile({ api, item, index, plate, sele
     if (selecting || event.metaKey || event.ctrlKey) { event.preventDefault(); onSelect(item, 'toggle'); return; }
     onOpen(item);
   };
-  return <div className={clsx('lib-tile', selected && 'is-sel', active && 'is-active')} style={{ left: x, top: y, width: w }} data-testid={`tile-${item.id}`} data-key={itemKey(item)} data-index={index}>
-    <button type="button" className="lib-tile-open" aria-label={t('tile.open', { name: title })} aria-pressed={selecting ? selected : undefined} onClick={click}>
+  return <div className={clsx('lib-tile', reference && 'is-reference', selected && 'is-sel', active && 'is-active')} style={{ left: x, top: y, width: w }} data-testid={`tile-${item.id}`} data-key={itemKey(item)} data-index={index}>
+    <button type="button" className="lib-tile-open" title={source.kind === 'agent' ? t('tile.fromAgent', { name: source.label }) : title} aria-label={t('tile.open', { name: title })} aria-pressed={selecting ? selected : undefined} onClick={click}>
       <span className="lib-tile-picture" style={{ height: h }}>
         {plate ? <PlateImage api={api} item={item} /> : <Thumb api={api} item={item} />}
-        {source.kind === 'agent' && <i className="lib-tile-src" title={t('tile.fromAgent', { name: source.label })} aria-label={t('tile.fromAgent', { name: source.label })} />}
         {item.archived && <span className="lib-tile-arch"><Tag>{t('lib.archivedBadge')}</Tag></span>}
       </span>
       {reference && <span className="lib-tile-caption" style={{ height: REFERENCE_FOOT }} title={`${title}\n${reference}`}>
-        <b>{title}</b><span>{reference}</span>
+        <b><MiddleName name={title} /></b><span>{reference}</span>
       </span>}
     </button>
-    {(selected || active) && <i className="ui-kado" aria-hidden="true" />}
+    {active && !selecting && !selected && <i className="ui-kado" aria-hidden="true" />}
     <span className="lib-tile-tl"><Checkbox variant="overlay" checked={selected} label={t('tile.select')} onChange={() => onSelect(item, 'toggle')} /></span>
     {(!selecting || favorited) && <span className={clsx('lib-tile-tr', favorited && 'lib-tile-fav')} title={favorited ? t('tile.collected') : undefined}>
       {selecting ? <Icon name="starFill" size={14} /> : <MenuButton label={t('tile.collect')} placement="bottom-end" entries={collectEntries(item)}>{trigger => <IconButton {...trigger} size="sm" icon={favorited ? 'starFill' : 'star'} label={t('tile.collect')} />}</MenuButton>}

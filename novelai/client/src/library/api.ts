@@ -17,6 +17,7 @@ export interface LibraryApi extends AssetLibraryApi {
   materialSamples?: (args: Record<string, unknown>) => Promise<any>;
   materialTags?: (args: Record<string, unknown>) => Promise<any>;
   materialStudies?: (args: Record<string, unknown>) => Promise<any>;
+  createHistoryGroup?: (name: string) => Promise<HistoryGroup[]>;
   renameHistoryGroup?: (id: string, name: string) => Promise<HistoryGroup[]>;
   deleteHistoryGroup?: (id: string) => Promise<HistoryGroup[]>;
   exportHistoryGroup?: (groupId: string) => Promise<unknown>;

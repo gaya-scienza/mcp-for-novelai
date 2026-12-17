@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AssetItem } from '../asset-library/types';
 import type { BatchJob } from '../workspace/batch-types';
 import {
-  batchIndex, dateFloor, dateRange, dayGroups, filterArgs, hasImageFilters, imageAspect, imageMode, imageSource, isImageView, listRequest, matchesFilters, membershipIndex,
+  afterRemoval, batchIndex, dateFloor, dateRange, dayGroups, filterArgs, hasImageFilters, imageAspect, imageMode, imageSource, isImageView, listRequest, matchesFilters, membershipIndex,
   neighbour, NO_FILTERS, projectCollections, projectGroupId, rangeSelection, sameView, userCollections, viewKey,
 } from './model';
 import { purgeSize, summarizeDeleteReceipt, trashDaysLeft, trashDeletedBy, trashImpacts, type TrashEntry } from './impacts';
@@ -115,6 +115,17 @@ describe('library view model', () => {
     expect(rangeSelection(order, null, 'z')).toEqual(['z']);
     expect(neighbour(order, 'y', 1)).toBe('z');
     expect(neighbour(order, 'x', -1)).toBeNull();
+  });
+});
+
+describe('reader continuation', () => {
+  it('remembers the next image before a mutation, falls back to the previous one, and never wraps an empty order', () => {
+    const visible = ['a', 'b', 'c'].map(id => history(id));
+    expect(afterRemoval(visible, 0)).toEqual({ kind: 'history', id: 'b' });
+    expect(afterRemoval(visible, 1)).toEqual({ kind: 'history', id: 'c' });
+    expect(afterRemoval(visible, 2)).toEqual({ kind: 'history', id: 'b' });
+    expect(afterRemoval(visible.slice(0, 1), 0)).toBeNull();
+    expect(afterRemoval(visible, -1)).toBeNull();
   });
 });
 

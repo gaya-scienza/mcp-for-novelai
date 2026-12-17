@@ -13,6 +13,7 @@ import type { AssetItem } from '../asset-library/types';
 import { useAppStore } from '../store';
 import { uiText } from '../ui/i18n';
 import { createCaptureFixture } from './capture-fixture';
+import { Sidebar } from './Sidebar';
 import { LibraryPage } from './LibraryPage';
 import { consumeLibraryIntent, openInLibrary, useLibraryIntent } from './intent';
 import { useShellRoute } from '../shell/route';
@@ -46,9 +47,31 @@ describe('library views on the sample data (SSR)', () => {
     const gallery = renderToStaticMarkup(<LibraryPage api={api} active monitor={null} />);
     for (const text of ['全部作品', 'gallery-title', '搜索作品', 'gallery-filters', 'library-view']) expect(gallery).toContain(text);
     expect(gallery).not.toContain('lib-side');
+    expect(gallery).toContain('gallery-directory');
+    expect(gallery).toContain('aria-expanded="false"');
+    expect(gallery).toContain('Ctrl+K');
     const materials = renderToStaticMarkup(<LibraryPage materials api={api} active monitor={null} />);
     for (const text of ['参考图', '标签', '组合', '心得', '预设', '画师收藏', '收藏夹', '最近删除', '搜索素材', 'aria-current="page"', 'reference-add']) expect(materials).toContain(text);
     expect(materials).not.toMatch(/全部作品|gallery-title|gallery-filters/);
+  });
+
+  it('folds work-only folders under a real gallery count and keeps a visible management entry in either directory', () => {
+    setLanguage('zh-CN');
+    const props = {
+      counts: { references: 334, tags: 515, presets: 5, artists: 9, combos: 8, notes: 5, trash: 3, history: 0 },
+      workCounts: { farm: 29, armor: 2 }, collections: [{ id: 'farm', name: '牧场' }, { id: 'armor', name: 'iron-warriors-mk3-hazard-front-02' }],
+      onView() {}, onNewCollection() {}, collectionMenu: () => [],
+    };
+    const materials = renderToStaticMarkup(<Sidebar {...props} view={{ type: 'category', category: 'references' }} memberCounts={{ farm: 0, armor: 3 }} />);
+    expect(materials).toContain('<details');
+    expect(materials.split('<details')[0]).not.toContain('牧场');
+    expect(materials.split('<details')[1]).toContain('作品 29');
+    expect(materials).toContain('lib-middle-name');
+    expect(materials).toContain('front-02</bdi>');
+    const gallery = renderToStaticMarkup(<Sidebar {...props} view={{ type: 'category', category: 'history' }} memberCounts={props.workCounts}
+      gallery={{ projects: [{ id: 'p', name: '项目 A' }], projectMenu: () => [], onNewProject() {}, inert: false }} />);
+    expect(gallery).not.toContain('<details');
+    for (const label of ['全部作品', '最近删除', '新建项目', '新建收藏夹', '管理「项目 A」', '管理「牧场」', '>29<']) expect(gallery).toContain(label);
   });
 
   it('only the target space may consume a jump; a stale or repeated jump cannot steal the next one', () => {
@@ -69,14 +92,16 @@ describe('library views on the sample data (SSR)', () => {
     }
   });
 
-  it('the image grid always shows the agent dot and the collection star; selection marks tiles', async () => {
+  it('the image grid keeps provenance in the title, never dots; selection shows a checkbox, not a book corner', async () => {
     setLanguage('en-US');
     const fixture = createCaptureFixture('en', now);
     const items = await list(fixture.api, { kinds: ['history'] });
     const members = await list(fixture.api, { collectionId: 'user:c2', kinds: ['history'] });
     const html = grid(fixture.api, { images: items, lang: 'en', selected: new Set([`history:${items[0].id}`]), selecting: true, memberships: membershipIndex([{ collectionId: 'user:c2', items: members }]), batches: batchIndex(fixture.batches) });
     expect(html).toContain('Today');
-    expect(html).toContain('lib-tile-src');
+    expect(html).not.toContain('lib-tile-src');
+    expect(html).not.toContain('ui-kado');
+    expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('From Claude Code');
     expect(html).toContain('lib-tile-fav');
     expect(html).toContain('is-sel');
@@ -127,6 +152,9 @@ describe('library views on the sample data (SSR)', () => {
     const html = renderToStaticMarkup(<TrashView api={fixture.api} now={now.getTime()} />);
     for (const text of ['Recently deleted', 'You · ', 'Claude Code · ', 'Pi · ', '30 days left', '2 days left', 'Left 2 collections', 'Source of 1 recipe', '17 members (items kept)', 'Restore', 'Delete forever', 'Empty Recently deleted…']) expect(html).toContain(text);
     expect(html).toContain('lib-left is-warn');
+    expect(html).not.toContain('ui-progress');
+    expect(html).toContain('lib-toolbar lib-trash-head');
+    expect(html).toContain('lib-trash-ico"><span class="lib-thumb');
     expect(html).toMatch(/8 items · \d+\.\d MB/);
   });
 });

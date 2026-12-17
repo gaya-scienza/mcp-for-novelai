@@ -61,7 +61,10 @@ describe('queue page on the sample batches (SSR)', () => {
     expect(html).toContain(zh('q.item.proof'));
     expect(html).not.toContain('queue-preview-b1-7');
     expect(html).toContain('data-testid="queue-item-b1-7" data-status="running"');
-    expect(html).toContain('data-testid="queue-item-b1-8" data-status="pending"');
+    // The four images not started are one count, not four grey cells.
+    expect(html).not.toContain('data-testid="queue-item-b1-8"');
+    expect(html).toContain('data-testid="queue-rest-b1-pending"');
+    expect(textOf(html)).toContain(zh('q.rest.pending', { n: 4 }));
     expect(text).toContain(zh('c.tech'));
     // The running status stays live; the index carries no extra progress strip.
     expect(html).toContain('ui-dot--live');
@@ -223,10 +226,13 @@ describe('a large manual batch stays cheap to render', () => {
     const html = renderToStaticMarkup(<BatchDetail api={api} batch={big} hasToken eta={null} onAction={noop} t={zh} lang="zh" language="zh-CN" />);
     const elements = (html.match(/<[a-z]/g) ?? []).length;
     const cells = (html.match(/data-testid="queue-item-big-/g) ?? []).length;
-    expect(cells).toBe(999);
-    // 698 pending cells are one element each, a finished cell has accessible image and proof buttons, plus the
-    // header, notes and the first 20 technical rows.
-    expect(elements).toBeLessThan(3600);
+    // 300 finished tiles and the running one; the 698 not started are one count with their range.
+    expect(cells).toBe(301);
+    expect(html).toContain('data-testid="queue-item-big-300" data-status="running"');
+    expect(html).toMatch(/data-status="pending" data-count="698" data-testid="queue-rest-big-pending"/);
+    expect(textOf(html)).toContain(zh('q.rest.range', { a: 302, b: 999 }));
+    // A finished tile has accessible image and proof buttons, plus the header, notes and the first 20 technical rows.
+    expect(elements).toBeLessThan(2400);
   });
 });
 

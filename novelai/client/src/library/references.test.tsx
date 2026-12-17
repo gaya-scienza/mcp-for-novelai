@@ -25,6 +25,7 @@ import { ImageDetail } from './ImageDetail';
 import { croppedSize, originLabel, referenceSlotLabel, sourceSlotLabel } from './input-labels';
 import { mergeUses, ReferenceDetail, referenceUpdate, referenceUsesOptions, REFERENCE_USES_PAGE } from './ReferenceDetail';
 import { referenceParamsOf, referenceParamsPatch, referenceSummary, snapshotPreciseType, withReferenceKind } from './reference-params';
+import { draftOf, referenceDrafts } from './reference-draft';
 import { ReferenceParamsFields } from './ReferenceParamsFields';
 
 const CJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
@@ -96,11 +97,45 @@ describe('the 参考图 drawer', () => {
     const edited = referenceUpdate(outfit, { ...draft, group: ' 机甲 ', params: { ...draft.params, strength: 2.35 } });
     expect(edited).toEqual({ action: 'mutate', command: 'update', items: [{ kind: 'reference_preset', id: 'mk3', expectedRevision: 3 }], patch: { group: '机甲', referenceKind: 'precise', preciseType: 'costume', strength: 2.35, fidelity: 1, infoExtracted: 1 } });
   });
+  it('retains a local draft across pages, then sends exactly the committed revision and parameter values', async () => {
+    const saved = { ...outfit, revision: 4, payload: { ...outfit.payload, group: 'Armor', strength: 2.35 } };
+    const library = api({ mutate: () => ({ items: [saved] }) });
+    const session = referenceDrafts(library), before = draftOf(outfit);
+    session.change(outfit, { ...before, group: 'Armor', params: { ...before.params, strength: 2.35 } });
+    const other = { ...outfit, id: 'other' };
+    session.change(other, { ...before, notes: 'unrelated' });
+    expect(referenceDrafts(api()).store.getState().size).toBe(0);
+    const reopened = referenceDrafts(library);
+    expect(reopened.store.getState().get('mk3')?.draft.params.strength).toBe(2.35);
+    const sent = await reopened.save(outfit, []);
+    expect(sent).toBe(saved);
+    expect(library.calls).toMatchObject([
+      { action: 'create-collection', namespace: 'reference', name: 'Armor' },
+      { action: 'mutate', items: [{ id: 'mk3', expectedRevision: 3 }], patch: { strength: 2.35, group: 'Armor' } },
+    ]);
+    expect(reopened.store.getState().get('mk3')).toBeUndefined();
+    expect(reopened.store.getState().get('other')?.draft.notes).toBe('unrelated');
+    expect(await reopened.save(sent, [])).toBe(sent);
+    expect(library.calls).toHaveLength(2);
+  });
+  it('does not apply a refused save or replace a draft when another revision arrives', async () => {
+    const library = api({ mutate: () => { throw new Error('revision conflict'); } });
+    const session = referenceDrafts(library), next = { ...outfit, revision: 5 };
+    session.change(outfit, { ...draftOf(outfit), notes: 'mine' });
+    session.change(next, { ...draftOf(next), notes: 'still mine' });
+    const apply = vi.fn();
+    await expect(session.save(next, ['钢铁勇士']).then(apply)).rejects.toThrow('revision conflict');
+    expect(apply).not.toHaveBeenCalled();
+    expect(library.calls[0].items[0].expectedRevision).toBe(3);
+    expect(session.store.getState().get(outfit.id)).toMatchObject({ saving: false, draft: { notes: 'still mine' } });
+    session.discard(outfit.id);
+    expect(session.store.getState().size).toBe(0);
+  });
   it('shows the image, its values in place, 加到工作台参考栏 ▾ and the images made with it', () => {
     const library = api();
     assetQueryClient.setQueryData(referenceUsesOptions(library, 'mk3').queryKey, { pages: [{ items: [history()], total: 30, hasMore: true }], pageParams: [0] });
-    const html = renderToStaticMarkup(<ReferenceDetail api={library} detail={detail} onAddToCanvas={() => undefined} canvasEntries={[]} collectEntries={[]} collected={false} onDelete={() => undefined} onOpenHistory={() => undefined} />);
-    for (const part of ['src="served://mk3"', '加到工作台参考栏', '钢铁勇士', '832×1216', '精准参考 · 服装 · 强度 1.8 · 保真 1', 'value="MK III 钢铁勇士"', 'max="5"', '整套盔甲', '用过它的成图', '30 张', 'data-testid="reference-use-h1"', '加载更多']) expect(html, part).toContain(part);
+    const html = renderToStaticMarkup(<ReferenceDetail api={library} detail={detail} onAddToCanvas={() => undefined} canvasEntries={() => []} collectEntries={[]} collected={false} onDelete={() => undefined} onOpenHistory={() => undefined} />);
+    for (const part of ['src="served://mk3"', '加到工作台参考栏', '浅衬', '深衬', '棋盘', '钢铁勇士', '832×1216', '精准参考 · 服装 · 强度 1.8 · 保真 1', 'value="MK III 钢铁勇士"', 'max="5"', '整套盔甲', '用过它的成图', '30 张', 'data-testid="reference-use-h1"', '加载更多']) expect(html, part).toContain(part);
   });
   it('reads its uses a fixed page at a time (the contract allows at most 100), merging pages by id', async () => {
     const library = api({ uses: args => ({ items: [], total: 0, hasMore: false, offset: args.offset }) });

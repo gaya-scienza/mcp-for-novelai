@@ -14,7 +14,7 @@ import { useAppStore } from '../store';
 import { uiText } from '../ui/i18n';
 import { chunks, commitDeleteAll, listArchived, mergeReceipts, PartialDeleteError, PartialRunError, previewDeleteAll, purgeListed, restoreListed, type LibraryApi } from './api';
 import { createCaptureFixture } from './capture-fixture';
-import { libraryListOptions } from './data';
+import { collectionImageMembers, libraryListOptions } from './data';
 import { libraryErrorText } from './errors';
 import { receiptTrashIds, receiptUnnamed, summarizeDeleteReceipt } from './impacts';
 import { refreshSelection, shortcutsBlocked, SHORTCUT_BLOCKERS } from './model';
@@ -231,6 +231,29 @@ describe('batched requests', () => {
     await expect(commitDeleteAll(api, items)).rejects.toMatchObject({ code: 'library_conflict' });
     expect(sent).toHaveLength(1);
     expect(mergeReceipts([{ deleted: [{ kind: 'tag', id: 'a', revision: 1, name: 'a', files: { moved: 0 } }] }, { deleted: [{ kind: 'tag', id: 'b', revision: 1, name: 'b', files: { moved: 0 } }] }]).totals).toMatchObject({ entries: 2 });
+  });
+});
+
+describe('large collection membership', () => {
+  it('reads even the oldest image across a 16,728-item folder, retaining only identities', async () => {
+    const offsets: number[] = [];
+    const api: LibraryApi = { assetLibrary: async (args: Record<string, any>) => {
+      expect(args).toMatchObject({ action: 'ui-list', collectionId: 'user:large', archived: 'include', limit: 500 });
+      offsets.push(args.offset);
+      const items = Array.from({ length: Math.min(args.limit, 16_728 - args.offset) }, (_, i) => ({ kind: 'history', id: String(i + args.offset), payload: { model: 'unused' } }));
+      return { items, hasMore: args.offset + items.length < 16_728 };
+    } };
+    const found = await collectionImageMembers(api, 'user:large');
+    expect(offsets).toHaveLength(34);
+    expect(offsets.at(-1)).toBe(16_500);
+    expect(found).toHaveLength(16_728);
+    expect(found.at(-1)).toEqual({ kind: 'history', id: '16727' });
+  });
+  it('does not keep rereading obsolete pages after a host change cancels the query', async () => {
+    const abort = new AbortController();
+    const api = { assetLibrary: vi.fn(async () => { abort.abort(); return { items: [{ id: 'a', kind: 'history' }], hasMore: true }; }) };
+    await expect(collectionImageMembers(api, 'user:large', abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(api.assetLibrary).toHaveBeenCalledTimes(1);
   });
 });
 

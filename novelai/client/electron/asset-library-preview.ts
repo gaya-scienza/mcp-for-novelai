@@ -19,13 +19,13 @@ export function createAssetThumbnailCache() {
   const pending=new Map<string,Promise<AssetThumbnail>>();
   const waiting:Array<()=>void>=[];
   let active=0,totalBytes=0;
-  const maxBytes=16*1024*1024,maxEntries=128;
+  const maxBytes=48*1024*1024,maxEntries=192;
   async function slot<T>(work:()=>Promise<T>):Promise<T>{
-    if(active>=2) await new Promise<void>(resolve=>waiting.push(resolve));
+    if(active>=4) await new Promise<void>(resolve=>waiting.push(resolve));
     else active++;
     try{return await work();}finally{const next=waiting.shift();if(next)next();else active--;}
   }
-  return async function thumbnail(item:LibraryItem,asset:LibraryItemAsset):Promise<AssetThumbnail>{
+  return async function thumbnail(item:Pick<LibraryItem,'kind'|'id'|'revision'>,asset:LibraryItemAsset):Promise<AssetThumbnail>{
     const {cacheKey}=describeAssetPreview(item,asset);
     const running=pending.get(cacheKey);if(running)return running;
     const request=slot(async()=>{
@@ -36,7 +36,7 @@ export function createAssetThumbnailCache() {
         const found=cache.get(cacheKey);
         if(found?.signature===signature){cache.delete(cacheKey);cache.set(cacheKey,found);return found.result;}
         if(found){cache.delete(cacheKey);totalBytes-=found.bytes;}
-        const buffer=await sharp(asset.payload.filePath,{limitInputPixels:100_000_000}).rotate().resize({width:384,height:384,fit:'inside',withoutEnlargement:true}).webp({quality:76}).toBuffer();
+        const buffer=await sharp(asset.payload.filePath,{limitInputPixels:100_000_000}).rotate().resize({width:768,height:768,fit:'inside',withoutEnlargement:true}).webp({quality:84}).toBuffer();
         const result:AssetThumbnail={status:'ready',cacheKey,dataUrl:`data:image/webp;base64,${buffer.toString('base64')}`};
         const bytes=Buffer.byteLength(result.dataUrl!);
         cache.set(cacheKey,{signature,result,bytes});totalBytes+=bytes;

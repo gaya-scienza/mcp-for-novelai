@@ -48,7 +48,7 @@ export function SearchAll({ active = true, api, query, archived, onOpen, onShowA
   const found = groups.filter(group => (group.read.data?.total ?? 0) > 0);
   const total = found.reduce((sum, group) => sum + (group.read.data?.total ?? 0), 0);
   return <div className="lib-all" data-testid="library-search-all" aria-busy={pending || undefined}>
-    <div className="lib-head"><h1>{t('all.title', { q: query.trim() })}</h1>
+    <div className="lib-search-summary"><span>{t('all.title', { q: query.trim() })}</span>
       <span className="ui-muted ui-num" data-testid="library-search-all-count">{pending && !found.length ? t('c.loading') : t('lib.count.items', { n: total })}</span></div>
     {groups.filter(group => group.read.error).map(group => <p key={group.category} className="lib-error" role="alert">{t(`side.${group.category}`)} · {libraryErrorText(group.read.error, t, lang)}</p>)}
     {!pending && !found.length && !groups.some(group => group.read.error) && <EmptyState icon="search" title={t('empty.search.t')} body={t('all.none')} />}

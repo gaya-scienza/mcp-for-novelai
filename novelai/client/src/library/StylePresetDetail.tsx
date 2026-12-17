@@ -12,6 +12,7 @@ import { useLibraryItems } from './data';
 import { libraryErrorText } from './errors';
 import { itemTitle } from './present';
 import { Thumb } from './Thumb';
+import { PromptReadout } from '../ui/PromptReadout';
 
 /**
  * A Style preset in the library (issue #1): what it holds beside its name and group, shown and edited.
@@ -82,12 +83,14 @@ export function stylePresetPatch(draft: StylePresetDraft, stored: Record<string,
   return patch;
 }
 
-function Section({ title, children, aside }: { title: ReactNode; children: ReactNode; aside?: ReactNode }) {
+/** A titled section of a library drawer (MaterialDetail.tsx uses the same). */
+export function Section({ title, children, aside }: { title: ReactNode; children: ReactNode; aside?: ReactNode }) {
   return <section className="lib-sect"><div className="lib-sect-h"><h3>{title}</h3>{aside}</div>{children}</section>;
 }
-function Copyable({ text, t }: { text: string; t: UiText }) {
+/** A prompt text of a drawer, read as the canvas reads prompts (PromptReadout), with its copy button; nothing when empty. */
+export function PromptCopy({ text, t }: { text: string; t: UiText }) {
   if (!text) return null;
-  return <div className="lib-ptext ui-mono">{text}<IconButton className="lib-ptext-cp" size="sm" icon="copy" label={t('c.copy')} onClick={() => { void navigator.clipboard?.writeText(text).then(() => showToast({ message: t('c.copied'), tone: 'ok', durationMs: 1800 })); }} /></div>;
+  return <div className="lib-ptext"><PromptReadout raw={text} /><IconButton className="lib-ptext-cp" size="sm" icon="copy" label={t('c.copy')} onClick={() => { void navigator.clipboard?.writeText(text).then(() => showToast({ message: t('c.copied'), tone: 'ok', durationMs: 1800 })); }} /></div>;
 }
 /** The names of the settings and of their values, as the canvas names them. */
 function useParamTexts() {
@@ -113,14 +116,14 @@ export function StylePresetView({ api, detail }: { api: LibraryApi; detail: Asse
   const params = stylePresetParamsPatch(payload) as Record<string, unknown>;
   const texts = useParamTexts();
   return <>
-    <Section title={t('spd.style')}>{stylePresetAppliedStyle(payload) ? <Copyable t={t} text={stylePresetAppliedStyle(payload)} /> : <p className="lib-text ui-muted">{t('spd.style.none')}</p>}</Section>
+    <Section title={t('spd.style')}>{stylePresetAppliedStyle(payload) ? <PromptCopy t={t} text={stylePresetAppliedStyle(payload)} /> : <p className="lib-text ui-muted">{t('spd.style.none')}</p>}</Section>
     {artists.length > 0 && <Section title={t('spd.artists')} aside={<span className="ui-faint ui-num">{artists.filter(artist => artist.enabled).length}/{artists.length}</span>}>
       <ul className="lib-members">{artists.map((artist, index) => <li key={index} className={artist.enabled ? undefined : 'lib-sp-off'}><span className="ui-mono">{artist.name}</span><span className="ui-faint ui-num">×{artist.weight}</span>{!artist.enabled && <Tag>{t('spd.artist.off')}</Tag>}</li>)}</ul>
     </Section>}
-    {payload.textStylePrompt?.trim() && <Section title={t('spd.textStyle')}><Copyable t={t} text={payload.textStylePrompt} /><p className="lib-text ui-faint">{t('spd.textStyleHint')}</p></Section>}
-    {payload.characterStylePrompt?.trim() && <Section title={t('spd.character')}><Copyable t={t} text={payload.characterStylePrompt} /><p className="lib-text ui-faint">{t('spd.characterHint')}</p></Section>}
-    {payload.negativePrompt?.trim() && <Section title={t('spd.negative')}><Copyable t={t} text={payload.negativePrompt} /></Section>}
-    {payload.textNegativePrompt?.trim() && <Section title={t('spd.textNegative')}><Copyable t={t} text={payload.textNegativePrompt} /><p className="lib-text ui-faint">{t('spd.textNegativeHint')}</p></Section>}
+    {payload.textStylePrompt?.trim() && <Section title={t('spd.textStyle')}><PromptCopy t={t} text={payload.textStylePrompt} /><p className="lib-text ui-faint">{t('spd.textStyleHint')}</p></Section>}
+    {payload.characterStylePrompt?.trim() && <Section title={t('spd.character')}><PromptCopy t={t} text={payload.characterStylePrompt} /><p className="lib-text ui-faint">{t('spd.characterHint')}</p></Section>}
+    {payload.negativePrompt?.trim() && <Section title={t('spd.negative')}><PromptCopy t={t} text={payload.negativePrompt} /></Section>}
+    {payload.textNegativePrompt?.trim() && <Section title={t('spd.textNegative')}><PromptCopy t={t} text={payload.textNegativePrompt} /><p className="lib-text ui-faint">{t('spd.textNegativeHint')}</p></Section>}
     {Object.keys(params).length > 0 && <Section title={t('spd.params')}>
       <dl className="lib-sp-params">{(Object.keys(params) as ParamKey[]).map(key => <div key={key}><dt>{texts.labels[key]}</dt><dd className="ui-num">{texts.shown(key, params[key])}</dd></div>)}</dl>
     </Section>}
@@ -147,7 +150,7 @@ function StylePresetSamples({ api, detail }: { api: LibraryApi; detail: AssetDet
   // The picture of a sample: the URL the host made for this read (a saved one is from an earlier run).
   const src = (index: number, sample: Sample) => detail.assets.find(asset => asset.role === `preview:${index}`)?.fileUrl ?? sample.fileUrl;
   const saveLabel = () => { const edit = labelling; if (!edit) return; setLabelling(null); void run(() => api.assetLibrary({ action: 'mutate', command: 'label-preview', items: target, previewId: edit.id, label: edit.text.trim() })); };
-  return <Section title={t('spd.samples')} aside={<span className="ui-faint ui-num">{samples.length}/{STYLE_PRESET_PREVIEW_LIMIT}</span>}>
+  return <Section title={t('spd.samples')} aside={samples.length > 0 ? <span className="ui-faint ui-num">{samples.length}/{STYLE_PRESET_PREVIEW_LIMIT}</span> : undefined}>
     {samples.length === 0 && <p className="lib-text ui-muted">{t('spd.samples.none')}</p>}
     {samples.length > 0 && <div className="lib-sp-samples" data-testid="style-preset-samples">{samples.map((sample, index) => <figure key={sample.id} className="lib-sp-sample">
       <img src={src(index, sample)} alt={sample.label || sample.name} loading="lazy" decoding="async" draggable={false} />

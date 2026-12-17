@@ -1,6 +1,5 @@
 import type { AssetItem, AssetKind } from '../asset-library/types';
-import type { MaterialComponent } from '../workspace/material-library-types';
-import { materialPrompt } from '../workspace/material-library-ui';
+import { comboPrompt } from './present';
 import type { UiStringKey } from '../ui/strings';
 
 /**
@@ -28,7 +27,6 @@ const rootOf = (_kind: AssetKind, key: string) => key.startsWith('tag.') ? 'tag'
 const restores = (kind: AssetKind, key: string) => RESTORED_PAYLOAD_KEYS[kind]?.includes(rootOf(kind, key)) ?? false;
 
 const text = (value: unknown) => typeof value === 'string' ? value : value === undefined || value === null ? '' : typeof value === 'number' || typeof value === 'boolean' ? String(value) : JSON.stringify(value);
-const prompt = (components: unknown) => { try { return materialPrompt((Array.isArray(components) ? components : []) as MaterialComponent[]); } catch { return text(components); } };
 const list = (value: unknown) => Array.isArray(value) ? value.map(text).join(', ') : text(value);
 
 /** What a version of an item says, field by field (empty fields left out, except the name). */
@@ -41,7 +39,7 @@ export function versionFields(item: Pick<AssetItem, 'kind' | 'name' | 'payload'>
       add('tag.text', 'edit.text', text(payload.tag?.text), true); add('tag.source', 'edit.source', text(payload.tag?.source)); add('tag.target', 'edit.target', text(payload.tag?.target));
       add('group', 'edit.group', text(payload.group)); add('notes', 'edit.notes', text(payload.notes)); break;
     case 'combo':
-      add('components', 'edit.members', prompt(payload.components), true); add('group', 'edit.group', text(payload.group)); add('notes', 'edit.notes', text(payload.notes)); break;
+      add('components', 'edit.members', comboPrompt(payload.components), true); add('group', 'edit.group', text(payload.group)); add('notes', 'edit.notes', text(payload.notes)); break;
     case 'note':
       add('group', 'edit.group', text(payload.group)); add('notes', 'side.notes', text(payload.notes)); break;
     case 'style_preset':

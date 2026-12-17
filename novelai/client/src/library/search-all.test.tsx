@@ -37,6 +37,7 @@ describe('searching all categories (step 4c1)', () => {
     for (const language of ['zh-CN', 'en-US'] as const) {
       setLanguage(language);
       const html = renderToStaticMarkup(<SearchAll api={fixture.api} query="cat" archived="exclude" onOpen={() => {}} onShowAll={() => {}} />);
+      expect(html).not.toContain('<h1');
       expect(html).toContain('data-testid="search-all-history" data-total="41"');
       expect(html).toContain('data-testid="search-all-tags" data-total="2"');
       expect(html).not.toContain('search-all-notes');

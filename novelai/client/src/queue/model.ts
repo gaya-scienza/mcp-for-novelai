@@ -48,18 +48,57 @@ export function queueList(batches: readonly QueueBatch[], filter: QueueFilter, e
   return { sections, hiddenEnded: filter === 'open' ? 0 : ended.length - shownEnded.length };
 }
 
-/** The batch selected when nothing (or something gone) is: the running one, else the oldest unfinished, else the newest. */
-export function defaultBatchId(batches: readonly QueueBatch[]): string | null {
-  const list = queueList(batches, 'all', 1);
+/** Whether a batch belongs under a filter (by its group; the ended window doesn't matter). */
+export function batchInFilter(batch: Pick<QueueBatch, 'status'>, filter: QueueFilter): boolean {
+  if (filter === 'all') return true;
+  return (batchGroup(batch.status) === 'ended') === (filter === 'ended');
+}
+/**
+ * The batch selected when nothing (or something gone) is: the first card of the filtered list, i.e. the running one,
+ * else the oldest unfinished, else the newest ended; null when the filter has nothing.
+ */
+export function defaultBatchId(batches: readonly QueueBatch[], filter: QueueFilter = 'all'): string | null {
+  const list = queueList(batches, filter, 1);
   return list.sections[0]?.batches[0]?.batchId ?? null;
 }
 /**
- * The selection kept while its batch is still listed, else the default. The page pins whatever it shows (the default
- * included, review rework 4b2 P1): a batch that ends stays shown as ended; nothing moves to another batch by itself
- * unless the shown one is no longer listed at all.
+ * The selection kept while its batch is still listed under the filter, else the filter's first card (or none). The page
+ * pins whatever it shows (the default included, review rework 4b2 P1): under 全部 a batch that ends stays shown as
+ * ended; the detail moves only when the shown batch is gone or the filter no longer holds it (the right side follows
+ * the left).
  */
-export function selectedBatchId(batches: readonly QueueBatch[], wanted: string | null): string | null {
-  return wanted && batches.some(batch => batch.batchId === wanted) ? wanted : defaultBatchId(batches);
+export function selectedBatchId(batches: readonly QueueBatch[], wanted: string | null, filter: QueueFilter = 'all'): string | null {
+  const kept = wanted ? batches.find(batch => batch.batchId === wanted) : undefined;
+  return kept && batchInFilter(kept, filter) ? kept.batchId : defaultBatchId(batches, filter);
+}
+
+/**
+ * Where a jump to one batch lands (openQueueBatch): the filter kept when it holds the batch (else 全部), and an ended
+ * window wide enough to list its card. null while the list doesn't have the batch.
+ */
+export function queueJump(batches: readonly QueueBatch[], batchId: string, filter: QueueFilter, endedLimit: number): { filter: QueueFilter; endedLimit: number } | null {
+  const target = batches.find(batch => batch.batchId === batchId);
+  if (!target) return null;
+  const nextFilter = batchInFilter(target, filter) ? filter : 'all';
+  if (batchGroup(target.status) !== 'ended') return { filter: nextFilter, endedLimit };
+  const ended = queueList(batches, 'ended', Number.MAX_SAFE_INTEGER).sections[0]?.batches ?? [];
+  const position = ended.findIndex(batch => batch.batchId === batchId);
+  const needed = Math.ceil((position + 1) / QUEUE_ENDED_WINDOW) * QUEUE_ENDED_WINDOW;
+  return { filter: nextFilter, endedLimit: Math.max(endedLimit, needed) };
+}
+
+/**
+ * Runs of consecutive cards with the same title within one list section: 'start' / 'mid' / 'end' for a card in a run
+ * of two or more, null for a card on its own. A run gets a second line that tells its batches apart (count, prompt or
+ * mode), and ended runs a thin connector.
+ */
+export type RunPlace = 'start' | 'mid' | 'end' | null;
+export function titleRuns<T>(batches: readonly T[], titleOf: (batch: T) => string): RunPlace[] {
+  const titles = batches.map(titleOf);
+  return titles.map((title, index) => {
+    const prev = index > 0 && titles[index - 1] === title, next = index < titles.length - 1 && titles[index + 1] === title;
+    return prev && next ? 'mid' : prev ? 'end' : next ? 'start' : null;
+  });
 }
 
 /**
@@ -237,6 +276,111 @@ export function finishedImages(batch: QueueBatch, limit = Infinity): string[] {
   }
   return ids;
 }
+
+/** Width / height of a finished image, or null when the host gave none. */
+const ratioOf = (width: unknown, height: unknown) => typeof width === 'number' && typeof height === 'number' && width > 0 && height > 0 ? width / height : null;
+/** NovelAI's portrait default (832 × 1216): the shape of a cell whose image doesn't exist yet. */
+export const DEFAULT_RATIO = 832 / 1216;
+
+export type ItemTile =
+  | { kind: 'image'; item: BatchItem; historyId: string; /** '' for the first output, '.2' … for more */ suffix: string; width: number | null; height: number | null; ratio: number }
+  | { kind: 'state'; item: BatchItem; ratio: number };
+/** Items that are not worth a cell each: not started, cancelled, or never generated; told as one count. */
+export type RestStatus = 'pending' | 'cancelled' | 'skipped';
+export interface ItemRest { status: RestStatus; count: number; first: number; last: number }
+export type ItemDensity = 'l' | 'm' | 's' | 'xs';
+export interface ItemLayout { tiles: ItemTile[]; rest: ItemRest[]; ratio: number; hero: boolean; density: ItemDensity }
+const REST: readonly BatchItem['status'][] = ['pending', 'cancelled', 'skipped'];
+
+/**
+ * How a batch's results are laid out (no fixed plate): each output is a tile in its true shape, the running, failed
+ * and unknown images keep their own tile (in the batch's usual shape), and the images not started, cancelled or never
+ * generated collapse to one count each (a batch may hold up to 999). A single finished image with nothing else to show
+ * is the hero (large, beside its parameters); otherwise the tiles fill justified rows whose height shrinks with the
+ * number of tiles.
+ */
+export function itemLayout(batch: QueueBatch): ItemLayout {
+  const tiles: ItemTile[] = [];
+  const rest = new Map<RestStatus, ItemRest>();
+  const ratios: number[] = [];
+  for (const item of batch.items) {
+    if (item.status === 'succeeded' && Array.isArray(item.results)) {
+      for (const result of item.results) {
+        const ratio = ratioOf(result?.width, result?.height);
+        if (ratio) ratios.push(ratio);
+      }
+    }
+  }
+  ratios.sort((a, b) => a - b);
+  const usual = ratios.length ? ratios[Math.floor(ratios.length / 2)] : DEFAULT_RATIO;
+  for (const item of batch.items) {
+    if (REST.includes(item.status)) {
+      const status = item.status as RestStatus, n = item.index + 1;
+      const entry = rest.get(status);
+      if (entry) { entry.count++; entry.first = Math.min(entry.first, n); entry.last = Math.max(entry.last, n); }
+      else rest.set(status, { status, count: 1, first: n, last: n });
+      continue;
+    }
+    const results = item.status === 'succeeded' && Array.isArray(item.results) ? item.results.filter(result => typeof result?.id === 'string' && result.id.trim()) : [];
+    if (!results.length) { tiles.push({ kind: 'state', item, ratio: usual }); continue; }
+    results.forEach((result, i) => {
+      const width = typeof result.width === 'number' && result.width > 0 ? result.width : null;
+      const height = typeof result.height === 'number' && result.height > 0 ? result.height : null;
+      tiles.push({ kind: 'image', item, historyId: result.id, suffix: i ? `.${i + 1}` : '', width, height, ratio: ratioOf(width, height) ?? usual });
+    });
+  }
+  const order: RestStatus[] = ['pending', 'cancelled', 'skipped'];
+  const n = tiles.length;
+  return {
+    tiles, rest: order.flatMap(status => rest.get(status) ?? []), ratio: usual,
+    hero: n === 1 && tiles[0].kind === 'image',
+    density: n <= 2 ? 'l' : n <= 6 ? 'm' : n <= 24 ? 's' : 'xs',
+  };
+}
+
+/** How long one image took (its own start and end), in seconds; null when the record doesn't say. */
+export function itemSeconds(item: Pick<BatchItem, 'startedAt' | 'finishedAt'>): number | null {
+  const start = item.startedAt ? Date.parse(item.startedAt) : NaN, end = item.finishedAt ? Date.parse(item.finishedAt) : NaN;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  return Math.round((end - start) / 1000);
+}
+
+/** A failure's reason cut to its first sentence and `max` characters, for a cell (the full text goes in its title). */
+export function briefReason(text: string, max = 44): string {
+  const value = text.replace(/\s+/g, ' ').trim();
+  if (!value) return '';
+  const cut = value.search(/[\u3002\uff1b;\uff01!\uff1f?]|\.\s/);
+  const first = (cut > 0 ? value.slice(0, cut) : value).trim();
+  return first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+}
+
+const BOILERPLATE = /^(masterpiece|best quality|amazing quality|great quality|good quality|normal quality|high quality|very aesthetic|aesthetic|absurdres|highres|incredibly absurdres|ultra[- ]detailed|very detailed|detailed|solo|no text|location|year \d{4}|\d{4}s?)$/i;
+/** The first tags of a prompt, without weights, brackets and quality boilerplate. */
+export function promptTags(prompt: unknown, limit: number): string[] {
+  if (typeof prompt !== 'string') return [];
+  const tags: string[] = [];
+  for (const raw of prompt.split(/[,\n|]/)) {
+    const tag = raw.replace(/-?\d+(\.\d+)?::/g, '').replace(/::/g, '').replace(/[{}[\]()]/g, '').replace(/\s+/g, ' ').trim();
+    if (!tag || BOILERPLATE.test(tag) || tags.includes(tag)) continue;
+    tags.push(tag);
+    if (tags.length >= limit) break;
+  }
+  return tags;
+}
+/**
+ * A short digest of what a batch drew, from one of its images (a history item's payload): the first core tags of the
+ * positive prompt, then the first style tag (an artist first), e.g. 「cafe interior, window light · artist:foo」; '' when
+ * the image has no prompt.
+ */
+export function promptDigest(payload: unknown): string {
+  const params = payload && typeof payload === 'object' ? (payload as { params?: Record<string, unknown> }).params : undefined;
+  if (!params || typeof params !== 'object') return '';
+  const core = promptTags(params.positivePrompt ?? params.basePrompt, 3);
+  const styleTags = promptTags(params.stylePrompt, 6);
+  const style = styleTags.find(tag => /^artist:/i.test(tag)) ?? styleTags[0];
+  return [core.join(', '), style ?? ''].filter(Boolean).join(' · ');
+}
+
 export const ITEM_TEXT: Record<BatchItem['status'], UiStringKey> = {
   pending: 'q.item.pending', submitting: 'q.item.submitting', running: 'q.item.running', succeeded: 'q.s.succeeded',
   failed: 'q.item.failed', unknown: 'q.item.unknown', cancelled: 'q.item.cancelled', skipped: 'q.item.skipped',

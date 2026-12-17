@@ -527,6 +527,10 @@ export function createCaptureFixture(lang: CaptureLang, now: Date, options: { ar
       case 'list': return list(args);
       case 'ui-list': return uiList(args);
       case 'ui-archived': return { items: archivedRows.map(row => ({ kind: row.kind, id: row.id, revision: row.revision, name: row.name })), total: archivedRows.length, revision: 1 };
+      case 'ui-trash-thumbnail': {
+        const index = trash.findIndex(entry => entry.trashId === args.trashId);
+        return { status: 'ready', cacheKey: args.trashId, dataUrl: captureArt(index + 1, 96, 128, 'cafe') };
+      }
       case 'ui-trash-totals': return {
         entries: trash.length, collections: trash.filter(entry => entry.kind === 'collection').length,
         files: { moved: trash.reduce((sum, entry) => sum + (entry.files?.moved ?? 0), 0), kept: 0, missing: 0 },
@@ -559,6 +563,13 @@ export function createCaptureFixture(lang: CaptureLang, now: Date, options: { ar
       case 'mutate':
         if (args.command === 'delete') return deleteItems(args);
         if (args.command === 'delete-archived') return deleteArchived(args);
+        if (args.command === 'update' && args.items[0]?.kind === 'reference_preset') {
+          const row = rowOf('reference_preset', args.items[0].id)!;
+          const { referenceKind, ...patch } = args.patch;
+          row.item = { ...row.item, revision: row.item.revision + 1, name: patch.name ?? row.item.name,
+            payload: { ...row.item.payload, ...patch, kind: referenceKind ?? row.item.payload.kind } };
+          return { items: [row.item], revision: row.item.revision };
+        }
         if (['add-to-collection', 'remove-from-collection', 'archive', 'update', 'set-custom-tags'].includes(args.command)) return {};
         return NOT_AVAILABLE();
       case 'create-collection': case 'rename-collection': case 'restore': case 'purge': return {};

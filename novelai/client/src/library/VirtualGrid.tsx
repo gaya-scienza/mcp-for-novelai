@@ -30,7 +30,7 @@ export interface VirtualGridProps {
   rowHeight: number;
   gallery?: boolean;
   byDay?: boolean;
-  onFirstVisible?(item: AssetItem): void;
+  onFirstVisible?(first: AssetItem, last: AssetItem): void;
   /** The list the grid shows (view, search and filters): a new one starts at its saved place, else at the top. */
   listKey: string;
   selected: ReadonlySet<string>;
@@ -114,10 +114,11 @@ export function VirtualGrid(props: VirtualGridProps) {
     if (onFirstVisible) {
       const row = firstRowAt(layout, view.top);
       if (!row || row.top >= view.top + view.height) return;
-      const key = layout.keys[row.start], item = items[row.start], last = reported.current;
-      if (last?.list === listKey && last.key === key && last.date === item.createdAt) return;
-      reported.current = { list: listKey, key, date: item.createdAt };
-      onFirstVisible(item);
+      const key = layout.keys[row.start], item = items[row.start], end = items[row.end - 1], last = reported.current;
+      const date = `${item.createdAt}/${end.createdAt}`;
+      if (last?.list === listKey && last.key === key && last.date === date) return;
+      reported.current = { list: listKey, key, date };
+      onFirstVisible(item, end);
     }
   });
   const onScrollFrame = useEffectEvent(() => {
@@ -259,7 +260,7 @@ export function VirtualGrid(props: VirtualGridProps) {
 
   const tile = (item: AssetItem, index: number, x: number, y: number, w: number, h: number) => {
     const key = itemKey(item);
-    return <ImageTile key={key} api={api} item={item} index={index} plate={gallery && !byDay && items.length <= 2} selected={selected.has(key)} selecting={selecting} active={activeKey === key}
+    return <ImageTile key={key} api={api} item={item} index={index} plate={gallery && !byDay && items.length <= 2} selected={selected.has(key)} selecting={selecting} active={activeKey === key || (!!gallery && focusKey === key)}
       favorited={(memberships.get(key)?.length ?? 0) > 0} source={sourceOf(item)} t={t} onOpen={onOpen} onSelect={onSelect} collectEntries={collectEntries} x={x} y={y} w={w} h={h} />;
   };
   const card = (item: AssetItem, index: number) => {

@@ -295,6 +295,44 @@ describe('the window’s other reads', () => {
     expect(totals).toMatchObject({ entries: 2, collections: 0, files: { moved: 2 }, bytes: { moved: 3500, unknownSize: 0 } });
   });
 
+  it('previews a moved original by its trash id only, never a supplied path, symlink or restored item', async () => {
+    const h = await harness(), image = h.image('preview');
+    const sharp = (await import('sharp')).default;
+    const png = await sharp({ create: { width: 8, height: 12, channels: 3, background: 'red' } }).png().toBuffer();
+    fs.writeFileSync(image.payload.filePath, png);
+    const deleted = await h.window({ action: 'mutate', command: 'delete', items: [{ kind: 'history', id: image.id, expectedRevision: image.revision }] });
+    const trashId = deleted.deleted[0].trashId, request = { action: 'ui-trash-thumbnail', trashId };
+    const result = await h.window(request);
+    expect(result).toMatchObject({ status: 'ready', dataUrl: expect.stringMatching(/^data:image\/webp;base64,/) });
+    expect(JSON.stringify(result)).not.toContain(fixture.root);
+    await expect(h.bridge(request)).rejects.toMatchObject({ code: 'invalid_argument' });
+    await expect(h.window({ ...request, path: image.payload.filePath })).rejects.toMatchObject({ code: 'invalid_argument' });
+    await expect(h.window({ ...request, trashId: '../other' })).rejects.toMatchObject({ code: 'invalid_argument' });
+    const file = h.repo.trashFiles(trashId)[0].trashPath!;
+    if (process.platform !== 'win32') {
+      fs.renameSync(file, file + '.saved'); fs.symlinkSync(file + '.saved', file);
+      expect((await h.window(request)).status).toBe('unavailable');
+      fs.unlinkSync(file); fs.renameSync(file + '.saved', file);
+    }
+    await h.window({ action: 'restore', trashIds: [trashId] });
+    expect((await h.window(request)).status).toBe('unavailable');
+    expect(fs.readFileSync(image.payload.filePath)).toEqual(png);
+  });
+
+  it('a fresh window can preview a deleted reference without reading the original record', async () => {
+    const h = await harness(), sharp = (await import('sharp')).default;
+    const data = await sharp({ create: { width: 32, height: 32, channels: 4, background: 'transparent' } }).png().toBuffer();
+    const { item } = await h.window({ action: 'create', kind: 'reference_preset', image: { kind: 'inline', data: data.toString('base64') }, patch: { name: 'Armor' } });
+    const deleted = await h.window({ action: 'mutate', command: 'delete', items: [{ kind: item.kind, id: item.id, expectedRevision: item.revision }] });
+    const { createAssetLibraryService } = await import('./asset-library-service');
+    const next = createAssetLibraryService({ repository: h.repo, trash: h.trash });
+    const result = await next.asset_library({ action: 'ui-trash-thumbnail', trashId: deleted.deleted[0].trashId }, { window: true });
+    expect(result.status).toBe('ready');
+    const info = await sharp(Buffer.from(result.dataUrl.split(',')[1], 'base64')).metadata();
+    expect(info).toMatchObject({ format: 'webp', width: 32, height: 32, hasAlpha: true });
+    expect(h.repo.get('reference_preset', item.id)).toBeNull();
+  });
+
   it('a bridge call (MCP) never reaches the window actions; the window’s list contract is checked', async () => {
     const h = await harness();
     h.image('h1');

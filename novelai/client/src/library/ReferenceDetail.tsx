@@ -1,34 +1,26 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { useStore } from 'zustand';
 import type { AssetDetail, AssetItem } from '../asset-library/types';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import { assetQueryClient, assetQueryKey, invalidateAssetQueries } from '../asset-library/query';
-import { Button, Field, Icon, IconButton, MenuButton, Spinner, Tag, TextArea, TextInput, showToast, type MenuEntry } from '../ui';
+import { Button, Field, Icon, IconButton, MenuButton, Seg, Spinner, Tag, TextArea, TextInput, showToast, type MenuEntry } from '../ui';
 import { formatWhen, useUiText } from '../ui/i18n';
 import type { LibraryApi } from './api';
-import { ensureReferenceGroup, useReferenceGroups } from './data';
+import { itemDetailOptions, useReferenceGroups } from './data';
 import { libraryErrorText } from './errors';
 import { DetailImage, detailImage } from './ImageDetail';
 import { itemTitle } from './present';
-import { referenceParamsOf, referenceParamsPatch, referenceSummary, type ReferenceParams } from './reference-params';
+import { referenceSummary } from './reference-params';
+import { draftOf, referenceDrafts, type ReferenceDraft } from './reference-draft';
 import { ReferenceParamsFields } from './ReferenceParamsFields';
 import { Thumb } from './Thumb';
+export { referenceUpdate } from './reference-draft';
 
 /** History images read per page under 用过它的成图 (the uses contract allows at most 100 a page). */
 export const REFERENCE_USES_PAGE = 24;
 
-type Draft = { name: string; group: string; notes: string; params: ReferenceParams };
-const draftOf = (item: AssetItem): Draft => ({ name: String(item.payload?.name ?? item.name ?? ''), group: String(item.payload?.group ?? ''), notes: String(item.payload?.notes ?? ''), params: referenceParamsOf(item.payload) });
-const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
-
-/** The asset_library update of a 参考图's edit: only what changed, with the revision it started from. */
-export function referenceUpdate(item: AssetItem, draft: Draft) {
-  const before = draftOf(item), patch: Record<string, unknown> = {};
-  if (draft.name.trim() !== before.name) patch.name = draft.name.trim();
-  if (draft.group.trim() !== before.group) patch.group = draft.group.trim();
-  if (draft.notes !== before.notes) patch.notes = draft.notes;
-  if (JSON.stringify(draft.params) !== JSON.stringify(before.params)) Object.assign(patch, referenceParamsPatch(draft.params));
-  return { action: 'mutate', command: 'update', items: [{ kind: 'reference_preset', id: item.id, expectedRevision: item.revision }], patch };
-}
+const MATS = ['light', 'dark', 'checker'] as const;
+export type WithImage = (action: (current: AssetDetail) => void) => void;
 
 export interface ReferenceDetailProps {
   api: LibraryApi;
@@ -38,7 +30,7 @@ export interface ReferenceDetailProps {
   /** 加到工作台参考栏 (with its own values). */
   onAddToCanvas(item: AssetItem): void;
   /** ▾: as Precise / as Vibe, and the canvas's source of a mode. */
-  canvasEntries: MenuEntry[];
+  canvasEntries(withImage: WithImage): MenuEntry[];
   collectEntries: MenuEntry[];
   collected: boolean;
   onDelete(): void;
@@ -56,55 +48,68 @@ export function ReferenceDetail({ api, detail, onPrev, onNext, onAddToCanvas, ca
   const item = detail.item, payload = item.payload ?? {};
   const groups = useReferenceGroups(api);
   const saved = useMemo(() => draftOf(item), [item]);
-  const [draft, setDraft] = useState<Draft>(saved);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => { setDraft(saved); setError(''); }, [item.id, item.revision]);
-  const listId = `rf-detail-groups-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const dirty = !sameDraft(draft, saved);
+  const drafts = referenceDrafts(api);
+  const edit = useStore(drafts.store, entries => entries.get(item.id));
+  const draft = edit?.draft ?? saved, busy = !!edit?.saving;
+  const changed = !!edit && !busy && edit.base.revision !== item.revision;
+  const [error, setError] = useState<{ id: string; message: string }>();
+  const [mat, setMat] = useState<typeof MATS[number]>(() => typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  const formId = useId(), listId = `rf-detail-groups-${formId}`;
   const width = Number(payload.width), height = Number(payload.height);
-  const save = async () => {
-    if (!draft.name.trim()) { setError(t('rf.nameRequired')); return; }
-    setBusy(true); setError('');
+  const setDraft = (value: ReferenceDraft) => { setError(undefined); drafts.change(item, value); };
+  const save = async (action?: (current: AssetDetail) => void) => {
+    if (!draft.name.trim()) { setError({ id: item.id, message: t('rf.nameRequired') }); return; }
+    setError(undefined);
     try {
-      await ensureReferenceGroup(api, draft.group, groups);
-      await api.assetLibrary(referenceUpdate(item, draft));
-      await invalidateAssetQueries();
-      showToast({ message: t('edit.saved'), tone: 'ok' });
-    } catch (failure) { setError(libraryErrorText(failure, t, lang)); }
-    finally { setBusy(false); }
+      const committed = await drafts.save(item, groups);
+      const current = { ...detail, item: committed };
+      if (edit) {
+        const key = itemDetailOptions(api, item).queryKey;
+        assetQueryClient.setQueryData(key, previous => previous && previous.item.revision > committed.revision ? previous : current);
+        void invalidateAssetQueries();
+        if (!action) showToast({ message: t('edit.saved'), tone: 'ok' });
+      }
+      action?.(current);
+    } catch (failure) { setError({ id: item.id, message: libraryErrorText(failure, t, lang) }); }
   };
-  return <div className="lib-detail lib-refd" data-testid="reference-detail">
-    <DetailImage api={api} image={detailImage(detail)} title={itemTitle(item)} onPrev={onPrev} onNext={onNext} />
-    <div className="lib-dr-meta">
-      <Tag tone="accent">{payload.kind === 'vibe' ? t('rf.vibe') : t('rf.precise')}</Tag>
-      <Tag icon="group">{payload.group ? String(payload.group) : t('rf.group.none')}</Tag>
+  const blocked = item.archived || busy || changed;
+  return <div className="lib-detail lib-refd" data-testid="reference-detail" data-mat={mat}>
+    <DetailImage api={api} image={detailImage(detail)} item={item} title={itemTitle(item)} onPrev={onPrev} onNext={onNext} />
+    <div className="lib-mat-picker">
+      <Seg<typeof MATS[number]> size="sm" label={t('rf.mat')} value={mat} onChange={setMat} options={MATS.map(value => ({ value, label: t(`rf.mat.${value}`) }))} />
       {width > 0 && height > 0 && <span className="ui-num">{width}×{height}</span>}
+    </div>
+    <div className="lib-dr-meta">
+      <Tag tone="accent">{draft.params.kind === 'vibe' ? t('rf.vibe') : t('rf.precise')}</Tag>
+      <Tag icon="group">{draft.group || t('rf.group.none')}</Tag>
       <span className="ui-num">{formatWhen(item.createdAt, lang)}</span>
       {item.archived && <Tag>{t('lib.archivedBadge')}</Tag>}
     </div>
     <div className="lib-dr-actions">
       <span className="lib-split">
-        <Button variant="primary" icon="canvas" disabled={item.archived} onClick={() => onAddToCanvas(item)} data-testid="reference-to-canvas">{t('rf.toCanvas')}</Button>
-        <MenuButton label={t('rf.canvasMore')} entries={canvasEntries} minWidth={260} placement="bottom-end">{trigger => <IconButton {...trigger} className="lib-split-more" icon="down" label={t('rf.canvasMore')} disabled={item.archived} data-testid="reference-canvas-more" />}</MenuButton>
+        <Button variant="primary" icon="canvas" disabled={blocked} onClick={() => void save(current => onAddToCanvas(current.item))} data-testid="reference-to-canvas">{t('rf.toCanvas')}</Button>
+        <MenuButton label={t('rf.canvasMore')} entries={canvasEntries(action => void save(action))} minWidth={260} placement="bottom-end">{trigger => <IconButton {...trigger} className="lib-split-more" icon="down" label={t('rf.canvasMore')} disabled={blocked} data-testid="reference-canvas-more" />}</MenuButton>
       </span>
       <MenuButton label={t('d.collect.menu')} entries={collectEntries}>{trigger => <IconButton {...trigger} icon={collected ? 'starFill' : 'star'} label={collected ? t('d.collected') : t('d.collect')} />}</MenuButton>
       <IconButton icon="trash" className="lib-danger-icon" label={t('d.delete')} onClick={onDelete} />
     </div>
-    <p className="lib-sect lib-refd-sum ui-faint" data-testid="reference-summary">{referenceSummary(payload, t)}</p>
-    <form className="lib-edit lib-sect" onSubmit={event => { event.preventDefault(); void save(); }} data-testid="reference-edit">
+    <p className="lib-sect lib-refd-sum ui-faint" data-testid="reference-summary">{referenceSummary(draft.params, t)}</p>
+    <form id={formId} inert={busy} className="lib-edit lib-sect" onSubmit={event => { event.preventDefault(); void save(); }} data-testid="reference-edit">
       <Field label={t('rf.name')}><TextInput value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} data-testid="reference-name" /></Field>
       <Field label={t('rf.group')}><TextInput list={listId} value={draft.group} placeholder={t('rf.group.none')} onChange={event => setDraft({ ...draft, group: event.target.value })} data-testid="reference-group" /></Field>
       <datalist id={listId}>{groups.map(value => <option key={value} value={value} />)}</datalist>
       <ReferenceParamsFields value={draft.params} onChange={params => setDraft({ ...draft, params })} testId="reference-params" />
       <Field label={t('rf.notes')}><TextArea rows={3} value={draft.notes} onChange={event => setDraft({ ...draft, notes: event.target.value })} data-testid="reference-notes" /></Field>
-      {error && <p className="lib-error" role="alert"><Icon name="alert" size={14} />{error}</p>}
-      {dirty && <div className="lib-row lib-edit-actions">
-        <Button variant="ghost" disabled={busy} onClick={() => { setDraft(saved); setError(''); }}>{t('edit.discard')}</Button>
-        <Button variant="primary" type="submit" busy={busy} data-testid="reference-save">{t('c.save')}</Button>
-      </div>}
     </form>
     <ReferenceUses api={api} item={item} onOpen={onOpenHistory} />
+    {edit && <div className="lib-ref-savebar">
+      {(changed || error?.id === item.id) && <p className="lib-error" role="alert"><Icon name="alert" size={14} />{changed ? t('rf.changed') : error?.message}</p>}
+      <div className="lib-row">
+        <Tag tone="warn">{t('edit.unsaved')}</Tag><span className="lib-toolbar-gap" />
+        <Button variant="ghost" disabled={busy} onClick={() => { drafts.discard(item.id); setError(undefined); }}>{t('edit.discard')}</Button>
+        <Button variant="primary" form={formId} type="submit" busy={busy} disabled={changed} data-testid="reference-save">{t('c.save')}</Button>
+      </div>
+    </div>}
   </div>;
 }
 

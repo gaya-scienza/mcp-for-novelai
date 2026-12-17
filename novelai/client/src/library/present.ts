@@ -46,17 +46,44 @@ export const samplerName = (value: unknown) => typeof value === 'string' ? SAMPL
 const UC: Record<number, string> = { 0: 'Heavy', 1: 'Light', 2: 'Human Focus', 3: 'None' };
 export const ucName = (value: unknown) => typeof value === 'number' ? UC[value] ?? String(value) : '';
 
+/**
+ * A card shows a cover only for a real preview image: a tag or artist pick without one is a compact text entry, never
+ * an empty grey frame (the drawer follows the same rule). LibraryPage's height estimate reads the same answer.
+ */
+export const hasCover = (item: Pick<AssetItem, 'preview'>) => !!item.preview;
+
+type ComboMember = { text?: unknown; weight?: unknown; source?: unknown; category?: unknown };
+/**
+ * The members of a combo as one prompt, read the same on the card and in the drawer: weight 1 as the text, any other
+ * weight as weight::text:: (the Style preset artists' form), a Danbooru artist with its artist: prefix. A space is
+ * added only where a colon of the text would run into the :: (":d" → 1.2:: :d::). Never throws: a weight out of range
+ * is shown as it is.
+ */
+export function comboPrompt(members: readonly ComboMember[] | null | undefined): string {
+  return (Array.isArray(members) ? members : []).map(member => {
+    const raw = String(member?.text ?? '').trim();
+    const text = member?.source === 'danbooru' && member?.category === 'artist' && raw && !/^artist:/i.test(raw) ? `artist:${raw}` : raw;
+    const weight = Number(member?.weight ?? 1);
+    if (weight === 1 || !text) return text;
+    const shown = Number.isFinite(weight) ? String(Number(weight.toFixed(3))) : String(member?.weight);
+    return `${shown}::${text.startsWith(':') ? ' ' : ''}${text}${text.endsWith(':') ? ' ' : ''}::`;
+  }).filter(Boolean).join(', ');
+}
+
+/** A tag's Danbooru post count, or '' when it is not known (an unknown count is left out, not spelled out). */
+export function tagPosts(item: Pick<AssetItem, 'payload'>, t: UiText): string {
+  const tag = item.payload?.tag, count = tag?.evidence?.postCount ?? tag?.postCount;
+  return count == null || !Number.isFinite(Number(count)) ? '' : t('tag.posts', { n: Number(count) });
+}
+
 /** The excerpt and the meta line of a preset, combo, note or artist card. */
 export function cardExcerpt(item: AssetItem, t: UiText): { text: string; meta: string } {
   const payload = item.payload ?? {};
   switch (item.kind) {
-    case 'tag': {
-      const count = payload.tag?.evidence?.postCount ?? payload.tag?.postCount;
-      return { text: String(payload.tag?.text ?? ''), meta: count == null ? t('tag.postsUnknown') : t('tag.posts', { n: Number(count) }) };
-    }
+    case 'tag': return { text: String(payload.tag?.text ?? ''), meta: tagPosts(item, t) };
     case 'combo': {
       const members = Array.isArray(payload.components) ? payload.components : [];
-      return { text: members.map((member: any) => member.weight === 1 ? member.text : `${member.weight}::${member.text}`).join(', '), meta: t('combo.members', { n: members.length }) };
+      return { text: comboPrompt(members), meta: t('combo.members', { n: members.length }) };
     }
     case 'note': return { text: String(payload.notes ?? ''), meta: payload.group ? String(payload.group) : '' };
     // A Style preset reads as it is applied: its enabled artists, then its text.

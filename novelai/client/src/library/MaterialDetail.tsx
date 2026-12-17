@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
+import clsx from 'clsx';
 import type { AssetDetail, AssetItem } from '../asset-library/types';
 import { assetQueryKey, useLocalAssetQuery } from '../asset-library/query';
 import { libraryErrorText } from './errors';
@@ -6,12 +7,11 @@ import { Button, Field, Icon, IconButton, Seg, Spinner, Tag, TextArea, TextInput
 import { formatNumber, useUiText, type UiText } from '../ui/i18n';
 import type { MaterialComponent, MaterialEntry, MaterialSource, MaterialTarget } from '../workspace/material-library-types';
 import { localCoverUploadRequest, LOCAL_COVER_ACCEPT, validateLocalCoverFile } from '../workspace/local-cover-upload';
-import { materialPrompt } from '../workspace/material-library-ui';
 import type { LibraryApi } from './api';
 import { Thumb } from './Thumb';
 import { HistoryCoverPicker } from './HistoryCoverPicker';
-import { itemTitle } from './present';
-import { StylePresetFields, StylePresetView, stylePresetDraftError, stylePresetDraftOf, stylePresetPatch, type StylePresetDraft } from './StylePresetDetail';
+import { comboPrompt, hasCover, itemTitle } from './present';
+import { PromptCopy, Section, StylePresetFields, StylePresetView, stylePresetDraftError, stylePresetDraftOf, stylePresetPatch, type StylePresetDraft } from './StylePresetDetail';
 
 /**
  * The drawer of tags, combos, notes, presets and artist picks (参考图 have their own: ReferenceDetail.tsx) (prototype 09, 10): cover, the main action, the content
@@ -75,7 +75,8 @@ export function MaterialDetail({ api, detail, onAddToTray, onUseOnCanvas, onDele
   const key = `${item.kind}:${item.id}:${item.revision}`;
   if (editing && isEditable(item.kind)) return <EditForm key={key} api={api} item={item} onDone={() => onEditing(false)} />;
   const payload = item.payload ?? {};
-  const image = item.kind === 'tag' || item.preview || item.kind === 'artist_favorite';
+  // A cover only for a real preview image (a tag's cover is set in its 封面 section below).
+  const image = hasCover(item);
   const primary = item.kind === 'tag' || item.kind === 'combo'
     ? onAddToTray && !item.archived && <Button variant="primary" icon="combo" onClick={() => onAddToTray(item)}>{t('tag.toTray')}</Button>
     : item.kind !== 'note' && onUseOnCanvas && !item.archived && <Button variant="primary" icon="canvas" onClick={() => onUseOnCanvas(item)}>{t('pre.useOnCanvas')}</Button>;
@@ -88,26 +89,18 @@ export function MaterialDetail({ api, detail, onAddToTray, onUseOnCanvas, onDele
     </div>
     {item.kind === 'tag' && <TagSections api={api} item={item} t={t} />}
     {item.kind === 'combo' && <Section title={t('edit.members')}><ul className="lib-members">{(payload.components ?? []).map((member: MaterialComponent, index: number) => <li key={index}><span className="ui-mono">{member.text}</span><span className="ui-faint ui-num">×{member.weight}</span><Tag>{t(`tag.target.${member.target}`)}</Tag></li>)}</ul>
-      <Copyable t={t} text={safePrompt(payload.components ?? [])} /></Section>}
+      <PromptCopy t={t} text={comboPrompt(payload.components)} /></Section>}
     {item.kind === 'style_preset' && <StylePresetView api={api} detail={detail} />}
-    {(item.kind === 'positive_preset' || item.kind === 'prompt_chunk') && <Section title={item.kind === 'prompt_chunk' ? t('edit.content') : t('edit.prompt')}><Copyable t={t} text={String(item.kind === 'prompt_chunk' ? payload.content ?? '' : payload.prompt ?? '')} /></Section>}
+    {(item.kind === 'positive_preset' || item.kind === 'prompt_chunk') && <Section title={item.kind === 'prompt_chunk' ? t('edit.content') : t('edit.prompt')}><PromptCopy t={t} text={String(item.kind === 'prompt_chunk' ? payload.content ?? '' : payload.prompt ?? '')} /></Section>}
     {item.kind === 'artist_favorite' && <Section title={t('artist.prompt')}>
       <ul className="lib-members">{(payload.artists ?? []).map((artist: { name: string; weight: number }, index: number) => <li key={index}><span className="ui-mono">{artist.name}</span><span className="ui-faint ui-num">×{artist.weight}</span></li>)}</ul>
-      {payload.prompt && <Copyable t={t} text={String(payload.prompt)} />}
+      {payload.prompt && <PromptCopy t={t} text={String(payload.prompt)} />}
     </Section>}
+    {payload.notes && <Section title={item.kind === 'note' ? t('side.notes') : t('tag.notes')}><p className={clsx('lib-text lib-notes', item.kind === 'note' && 'is-note')}>{String(payload.notes)}</p></Section>}
     {payload.group && item.kind !== 'tag' && <Section title={t('edit.group')}><p className="lib-text">{String(payload.group)}</p></Section>}
-    {payload.notes && <Section title={item.kind === 'note' ? t('side.notes') : t('tag.notes')}><p className="lib-text lib-notes">{String(payload.notes)}</p></Section>}
   </div>;
 }
 
-const safePrompt = (components: MaterialComponent[]) => { try { return materialPrompt(components); } catch { return ''; } };
-function Section({ title, children, aside }: { title: ReactNode; children: ReactNode; aside?: ReactNode }) {
-  return <section className="lib-sect"><div className="lib-sect-h"><h3>{title}</h3>{aside}</div>{children}</section>;
-}
-function Copyable({ text, t }: { text: string; t: UiText }) {
-  if (!text) return null;
-  return <div className="lib-ptext ui-mono">{text}<IconButton className="lib-ptext-cp" size="sm" icon="copy" label={t('c.copy')} onClick={() => { void navigator.clipboard?.writeText(text).then(() => showToast({ message: t('c.copied'), tone: 'ok', durationMs: 1800 })); }} /></div>;
-}
 
 type Sample = { postId: number; rating: string; score: number; sourceUrl: string };
 function TagSections({ api, item, t }: { api: LibraryApi; item: AssetItem; t: UiText }) {
@@ -155,9 +148,9 @@ function TagSections({ api, item, t }: { api: LibraryApi; item: AssetItem; t: Ui
     <Section title={t('tag.danbooru')} aside={danbooru ? <IconButton size="sm" icon="external" label={t('tag.openPost')} onClick={() => void window.naiDesktop?.openExternal?.(`https://danbooru.donmai.us/wiki_pages/${encodeURIComponent(String(tag.text ?? ''))}`)} /> : undefined}>
       {!danbooru ? <p className="lib-text ui-muted">{t('tag.notDanbooru')}</p> : !evidence ? <p className="lib-text ui-muted">{t('tag.notChecked')}</p> : <div className="lib-facts">
         <p>{(() => { const resolution = tagResolution(evidence); return <Tag tone={resolution === 'not_found' ? 'warn' : resolution === 'unknown' ? 'neutral' : 'ok'} icon={resolution === 'canonical' || resolution === 'alias' ? 'check' : undefined}>{t(`tag.res.${resolution}`)}</Tag>; })()}
-          <span className="ui-num">{evidence.postCount == null ? t('tag.postsUnknown') : t('tag.facts.posts', { n: Number(evidence.postCount) })}</span>
-          {evidence.deprecated != null && <span>· {evidence.deprecated ? t('tag.facts.deprecated') : t('tag.facts.active')}</span>}
-          <span>· {canonicalOk ? t('tag.facts.canonical') : t('tag.facts.alias', { name: String(evidence.canonicalName) })}</span></p>
+          {/* An unknown post count is left out. */}
+          <span className="ui-num">{[evidence.postCount == null ? '' : t('tag.facts.posts', { n: Number(evidence.postCount) }), evidence.deprecated == null ? '' : evidence.deprecated ? t('tag.facts.deprecated') : t('tag.facts.active'),
+            canonicalOk ? t('tag.facts.canonical') : t('tag.facts.alias', { name: String(evidence.canonicalName) })].filter(Boolean).join(' · ')}</span></p>
         {evidence.wiki?.body && <p className="lib-wiki">{String(evidence.wiki.body).slice(0, 400)}</p>}
       </div>}
       {danbooru && <Button size="sm" variant="ghost" icon="refresh" busy={busy === 'verify'} onClick={() => void verify()}>{t('tag.verify')}</Button>}

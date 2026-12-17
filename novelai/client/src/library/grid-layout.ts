@@ -12,7 +12,7 @@ export interface LayoutCard { key: string; estimate: (columnWidth: number) => nu
 export type LayoutSection =
   | { type: 'days'; headings: boolean; groups: ReadonlyArray<{ key: string; label: string; count: number; items: readonly LayoutTile[] }> }
   | { type: 'heading'; key: string; label: string }
-  | { type: 'cards'; items: readonly LayoutCard[]; /** A first cell that is not an item (the drop zone of imports), with its minimum height. */ lead?: number };
+  | { type: 'cards'; index?: boolean; items: readonly LayoutCard[]; /** A first cell that is not an item (the drop zone of imports), with its minimum height. */ lead?: number };
 
 /** start/end: the item indexes in the flat order of every section's items (images first, then cards). */
 export type LayoutBlock =
@@ -28,6 +28,25 @@ export const cardColumns = (width: number) => Math.max(1, Math.floor((width + CA
 export const columnWidth = (width: number, columns: number) => Math.max(1, (width - CARD_GAP * (columns - 1)) / columns);
 /** The key a measured card row is kept under: its first item, columns and column width (a resize measures again). */
 export const cardRowKey = (firstKey: string, columns: number, width: number) => `${firstKey}|${columns}|${Math.round(columnWidth(width, columns))}`;
+
+/** For a short album compare one row with every in-order two-row split. Equal heights
+ * preserve relative scale; centre the narrower row instead of inflating its last picture. */
+function albumRows(items: readonly LayoutTile[], width: number, height: number, target: number) {
+  const matWidth = width * .96, matHeight = height * (target < 200 ? .76 : target > 300 ? .96 : .9);
+  const extent = (from: number, to: number) => {
+    const aspect = items.slice(from, to).reduce((sum, tile) => sum + tile.aspect, 0);
+    return { aspect, fit: (matWidth - TILE_GAP * (to - from - 1)) / aspect };
+  };
+  const single = Math.min(matHeight, extent(0, items.length).fit);
+  let best = single, split = items.length, balance = Infinity;
+  for (let i = 1; i < items.length; i++) {
+    const left = extent(0, i), right = extent(i, items.length);
+    const fit = Math.min(left.fit, right.fit, (matHeight - TILE_GAP) / 2);
+    const difference = Math.abs(left.aspect - right.aspect);
+    if (fit > best || (fit === best && difference < balance)) { best = fit; split = i; balance = difference; }
+  }
+  return { split, height: best, top: (height - (split === items.length ? best : best * 2 + TILE_GAP)) / 2 };
+}
 
 export function layoutGrid(sections: readonly LayoutSection[], width: number, rowHeight: number, measured: ReadonlyMap<string, number> = new Map(), view?: { height: number; gallery?: boolean; byDay?: boolean; hasCaption?(index: number): boolean }): GridLayout {
   const blocks: LayoutBlock[] = [], headings: GridHeading[] = [], blockOf = new Map<string, number>(), keys: string[] = [];
@@ -45,22 +64,29 @@ export function layoutGrid(sections: readonly LayoutSection[], width: number, ro
         if (!continuous) top += DAY_GAP;
         if (section.headings && label) add({ kind: 'day', key: `d:${key}`, top, height: HEADING_HEIGHT, label, count });
         const offset = keys.length, plate = continuous && sections.length === 1 && items.length <= 2;
+        const album = continuous && sections.length === 1 && items.length >= 3 && items.length <= 5 && width > 64 && view.height > 64
+          ? albumRows(items, width, view.height, rowHeight) : null;
+        if (album) top = album.top;
         for (let from = 0; from < items.length;) {
           // Compare the actual fitted heights on either side of the target. Take a final lone
           // image along if it still fits comfortably. No earlier row depends on the next page.
           let to = from + 1, sum = items[from].aspect, height = width / sum;
           let caption = view?.hasCaption?.(offset + from);
-          while (to < items.length) {
+          const until = album && !from ? album.split : items.length;
+          while (to < until) {
             const next = sum + items[to].aspect, fit = (width - TILE_GAP * (to - from)) / next;
             const alone = to === items.length - 1 && fit >= rowHeight * .8;
-            if (fit <= 0 || (!plate && !alone && Math.abs(fit - rowHeight) > Math.abs(height - rowHeight))) break;
+            if (fit <= 0 || (!plate && !album && !alone && Math.abs(fit - rowHeight) > Math.abs(height - rowHeight))) break;
             caption ||= view?.hasCaption?.(offset + to);
             sum = next; height = fit; to++;
           }
           // A mixed row reserves one shared foot, never deducted from the image rectangles.
           const foot = caption ? REFERENCE_FOOT : 0;
           let x = 0;
-          if (plate) {
+          if (album) {
+            height = album.height;
+            x = (width - height * sum - TILE_GAP * (to - from - 1)) / 2;
+          } else if (plate) {
             const gaps = TILE_GAP * (to - from - 1);
             height = Math.min((view.height - foot) * .82, (width * .94 - gaps) / sum);
             top = (view.height - foot - height) / 2;
@@ -79,14 +105,14 @@ export function layoutGrid(sections: readonly LayoutSection[], width: number, ro
       continue;
     }
     // Cards: a grid of equal columns; the lead cell (if any) takes the first place of the first row.
-    const offset = keys.length, columns = cardColumns(width), column = columnWidth(width, columns);
+    const offset = keys.length, columns = section.index ? 1 : cardColumns(width), column = columnWidth(width, columns);
     const cells = (section.lead !== undefined ? 1 : 0) + section.items.length;
     top += CARDS_TOP;
     for (let cell = 0, row = 0; cell < cells; cell += columns, row++) {
       const lead = section.lead !== undefined && cell === 0;
       const from = Math.max(0, cell - (section.lead !== undefined ? 1 : 0)), to = Math.min(section.items.length, cell + columns - (section.lead !== undefined ? 1 : 0));
       const first = section.items[from]?.key ?? 'lead';
-      const measureKey = cardRowKey(lead ? `lead:${first}` : first, columns, width), known = measured.get(measureKey);
+      const measureKey = cardRowKey(lead ? `lead:${first}` : section.index ? `index:${first}` : first, columns, width), known = measured.get(measureKey);
       let estimate = lead ? section.lead! : 0;
       for (let index = from; index < to; index++) estimate = Math.max(estimate, section.items[index].estimate(column));
       for (let index = from; index < to; index++) { blockOf.set(section.items[index].key, blocks.length); keys.push(section.items[index].key); }

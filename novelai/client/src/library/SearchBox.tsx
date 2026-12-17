@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { assetQueryKey, useLocalAssetQuery } from '../asset-library/query';
-import { Icon, SearchInput, Spinner } from '../ui';
+import { Icon, modShortcut, SearchInput, Spinner } from '../ui';
 import { useUiText } from '../ui/i18n';
 import type { LibraryApi } from './api';
 
@@ -21,11 +21,11 @@ export interface SearchBoxProps {
 export function useSearchDelay(value: string, ms: number) {
   const [current, setCurrent] = useState(value);
   useEffect(() => { const timer = setTimeout(() => setCurrent(value), ms); return () => clearTimeout(timer); }, [value, ms]);
-  return current;
+  return value ? current : '';
 }
 
 /**
- * The library's search box (⌘K) with its drop-down (prototype 01–02, step 4c1): while text is typed it offers to search
+ * The library's search box with its drop-down (prototype 01–02, step 4c1): while text is typed it offers to search
  * all categories, and in history views the saved prompt tags that contain the text (the host's history tag index, with
  * their image counts) to filter by. ↓ moves into the list, ↑ ↓ through it, Esc closes it.
  */
@@ -51,7 +51,7 @@ export function SearchBox({ api, value, onChange, inputRef, placeholder, onSearc
   };
   return <div ref={box} className="lib-searchbox" onFocus={() => setOpen(true)} onKeyDown={move}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
-    <SearchInput className="lib-search" value={value} onChange={next => { onChange(next); setOpen(true); }} placeholder={placeholder} label={t('lib.searchShort')} shortcut="⌘K" clearLabel={t('lib.clearSearch')} inputRef={inputRef} />
+    <SearchInput className="lib-search" value={value} onChange={next => { onChange(next); setOpen(true); }} placeholder={placeholder} label={t('lib.searchShort')} shortcut={modShortcut('K')} clearLabel={t('lib.clearSearch')} inputRef={inputRef} />
     {shown && <div className="lib-search-pop" role="group" aria-label={t('lib.searchPop')} data-testid="lib-search-pop">
       {onSearchAll && <button type="button" className="lib-search-opt" onClick={() => { onSearchAll(); setOpen(false); }} data-testid="lib-search-all">
         <Icon name="search" size={14} /><span>{t('lib.searchAll', { q: text })}</span></button>}

@@ -185,6 +185,19 @@ export function membershipIndex(members: ReadonlyArray<{ collectionId: string; i
 }
 
 // ── Selection ───────────────────────────────────────────────────────────────
+/** Snapshot both the id and kind before a mutation changes the visible order. */
+export function afterRemoval(items: readonly AssetItem[], position: number): Pick<AssetItem, 'kind' | 'id'> | null {
+  if (position < 0) return null;
+  const next = items[position + 1] ?? items[position - 1];
+  return next ? { kind: next.kind, id: next.id } : null;
+}
+
+/** The running head describes the first visible row, including both dates at a day boundary. */
+export function rowDate(first: string, last: string, lang: UiLang, now = new Date()) {
+  const from = formatDay(first, lang, now);
+  return localDayKey(first) === localDayKey(last) ? from : `${from} – ${formatDay(last, lang, now)}`;
+}
+
 /** Shift-click range selection over the visible order: the keys between anchor and target (inclusive). */
 export function rangeSelection(order: readonly string[], anchor: string | null, target: string): string[] {
   const end = order.indexOf(target);

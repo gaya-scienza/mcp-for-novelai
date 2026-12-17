@@ -17,6 +17,11 @@ export const PRESET_STRINGS = {
   // ── Reference preset: quick save (canvas) ───────────────────────────────────
   'rp.quickSave': ['存为参考图', 'Save as a reference image'],
   // ── 参考图 (library: src/library/ReferenceDetail.tsx, AddReference.tsx, ReferenceParamsFields.tsx) ─────────────
+  'rf.mat': ['预览衬底', 'Preview background'],
+  'rf.mat.light': ['浅衬', 'Light'],
+  'rf.mat.dark': ['深衬', 'Dark'],
+  'rf.mat.checker': ['棋盘', 'Checkerboard'],
+  'rf.changed': ['这张参考图有新版本。你的草稿仍在，放弃草稿可查看新版本。', 'This reference has changed. Your draft is kept. Discard it to view the new version.'],
   'rf.kind': ['参考模式', 'Reference mode'],
   'rf.precise': ['精准参考', 'Precise reference'],
   'rf.vibe': ['氛围参考', 'Vibe transfer'],

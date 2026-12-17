@@ -20,19 +20,35 @@
 .qp-list-empty { margin: 24px 10px; color: var(--ui-text-3); }
 .qp-more { display: flex; justify-content: center; padding-top: 8px; }
 .qp-inline-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 8px 0; color: var(--ui-danger); }
-.qp-card { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.qp-card { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
 .qp-card:hover, .qp-next:hover { background: var(--ui-bg-3); }
 .qp-card.is-on { background: var(--ui-bg-2); }
-.qp-cover { position: relative; display: grid; place-items: center; width: 42px; height: 52px; flex: none; color: var(--ui-text-3); background: var(--ui-mat); }
-.qp-cover .ui-kado { position: absolute; left: 0; top: 0; }
+.qp-cover-wrap { position: relative; flex: none; }
+.qp-cover { position: relative; display: grid; place-items: center; width: 42px; height: 52px; color: var(--ui-text-3); background: var(--ui-mat); }
+.qp-cover .ui-kado { position: absolute; left: 0; top: 0; z-index: 1; }
+/* An ended run of same-named batches: a hairline joins its covers (drawn under the next cover). */
+.qp-card.is-linked:not([data-run="end"]) .qp-cover-wrap::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: 40px; background: var(--ui-line-2); pointer-events: none; }
+/* Failure and unknown marks on the cover's corner: red × and amber ! with their counts, never the same colour. */
+.qp-flags { position: absolute; right: -6px; bottom: -4px; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; z-index: 1; }
+.qp-flag { display: inline-flex; align-items: center; gap: 2px; height: 16px; min-width: 16px; padding: 0 4px 0 3px; font: 600 10px/1 var(--ui-mono); box-shadow: 0 0 0 1.5px var(--ui-bg-0); }
+.qp-flag.is-failed { background: var(--ui-danger-soft); color: var(--ui-danger); }
+.qp-flag.is-unknown { background: var(--ui-warn-soft); color: var(--ui-warn); }
 .qp-card-body { flex: 1; min-width: 0; }
-.qp-card-top, .qp-card-meta { display: flex; align-items: center; gap: 8px; color: var(--ui-text-2); font-size: 12px; white-space: nowrap; }
+.qp-card-top, .qp-card-meta, .qp-card-run { display: flex; align-items: center; gap: 8px; color: var(--ui-text-2); font-size: 12px; white-space: nowrap; }
 .qp-card-top b, .qp-card-meta > :first-child, .qp-detail-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qp-card-top b { font-size: 14px; font-weight: 500; color: var(--ui-text-1); }
+.qp-card[data-run="mid"] .qp-card-top b, .qp-card[data-run="end"] .qp-card-top b { color: var(--ui-text-2); }
 .qp-card.is-on b, .qp-card[data-status="running"] .qp-card-top > span { color: var(--ui-accent-text); }
-.qp-card-top .ui-glyph { color: var(--ui-warn); }
-.qp-card-meta { margin-top: 4px; }
+.qp-card[data-status="partial"] .qp-card-top > span { color: var(--ui-warn); }
+.qp-card[data-status="blocked"] .qp-card-top > span { color: var(--ui-danger); }
+.qp-card-meta { margin-top: 4px; gap: 6px; }
+.qp-card-meta .qp-sep { margin: 0 -2px; }
+.qp-code-s { color: var(--ui-text-3); font-size: 11px; }
 .qp-card-meta time, .qp-card-top > span { margin-left: auto; }
+.qp-card-run { margin-top: 3px; color: var(--ui-text-3); font-size: 11.5px; }
+.qp-digest { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.qp-mode { display: inline-flex; align-items: center; gap: 4px; }
+.qp-inline-note { display: flex; align-items: center; gap: 6px; margin: 10px 8px 0; padding: 7px 9px; color: var(--ui-text-2); background: var(--ui-bg-2); font-size: 12px; }
 .qp-sep { color: var(--ui-text-3); }
 .qp-status { gap: 5px; flex: none; }
 
@@ -72,28 +88,66 @@
 .qp-note--danger { background: var(--ui-danger-soft); color: var(--ui-text-1); }
 .qp-note--danger .qp-note-ic { color: var(--ui-danger); }
 
-/* Small batches get a larger plate. Captions sit outside the image, never over it. */
+/* Results: no fixed plate. Every image keeps its own shape; captions and actions sit beside or over it. */
 .qp-items-h { display: flex; align-items: center; gap: 12px; min-height: 32px; margin-bottom: 12px; }
 .qp-items-h h3 { margin: 0; font: 600 17px/1.5 var(--ui-title); }
 .qp-items-h .qp-num, .qp-link { color: var(--ui-text-2); font-size: 12px; }
 .qp-link { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 6px 0 6px 8px; }
-.qp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)); gap: 16px 12px; }
-.qp-cell { position: relative; height: clamp(218px, 20vw, 296px); background: var(--ui-bg-2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; font-size: 12px; color: var(--ui-text-2); content-visibility: auto; }
-.qp-grid:has(> :last-child:nth-child(-n+2)) { display: flex; }
-.qp-grid:has(> :last-child:nth-child(-n+2)) .qp-cell { flex: 1; height: min(54vh, 540px); }
-.qp-cell::before { content: attr(data-n); position: absolute; left: 10px; top: 8px; z-index: 1; font: 12px/1.5 var(--ui-mono); pointer-events: none; }
-.qp-cell.is-done::before { inset: auto auto 7px 0; }
-.qp-cell.is-failed { color: var(--ui-danger); background: var(--ui-danger-soft); }
-.qp-cell.is-unknown { color: var(--ui-warn); background: var(--ui-warn-soft); }
-.qp-cell.is-running { color: var(--ui-accent-text); background: var(--ui-accent-soft); }
-.qp-cell-open, .qp-cell-proof { position: absolute; padding: 0; border: 0; background: var(--ui-bg-0); }
-.qp-cell-open { inset: 0 0 32px; }
-.qp-cell .lib-thumb { background: var(--ui-mat); }
+.qp-link:hover { color: var(--ui-accent-text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Justified rows: each tile grows in proportion to its width/height (--ar), so a row shares one height and no tile is
+   letterboxed; the last row keeps the nominal height instead of stretching. */
+.qp-flow { --row-h: 176px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.qp-flow[data-density="l"] { --row-h: min(48vh, 460px); }
+.qp-flow[data-density="m"] { --row-h: min(32vh, 300px); }
+.qp-flow[data-density="s"] { --row-h: 212px; }
+.qp-flow::after { content: ''; flex: 1e4 1 0; }
+.qp-flow > .qp-cell { flex: var(--ar) 1 calc(var(--ar) * var(--row-h)); max-width: calc(var(--ar) * var(--row-h) * 1.5); aspect-ratio: var(--ar); min-width: 96px; }
+.qp-cell { --ar: 1; position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 26px 10px 10px; font-size: 12px; color: var(--ui-text-2); background: var(--ui-bg-2); min-height: 0; content-visibility: auto; contain-intrinsic-size: auto 120px; }
+.qp-cell.is-done { padding: 0; background: var(--ui-mat); }
+.qp-cell::before { content: attr(data-n); position: absolute; left: 8px; top: 6px; z-index: 1; font: 11.5px/1.5 var(--ui-mono); color: inherit; opacity: .8; pointer-events: none; }
+.qp-cell.is-done::before { inset: auto auto 6px 8px; color: var(--ui-on-image); opacity: 1; text-shadow: 0 1px 2px rgba(0, 0, 0, .45); z-index: 2; }
+.qp-cell-open { position: absolute; inset: 0; padding: 0; border: 0; background: transparent; }
+.qp-cell .lib-thumb { background: transparent; }
 .qp-cell .lib-thumb img { object-fit: contain; }
-.qp-cell-proof { inset: auto 0 0; height: 32px; color: var(--ui-text-2); font: 500 12px var(--ui-font); text-align: right; }
-.qp-link:hover, .qp-cell-proof:hover { color: var(--ui-accent-text); text-decoration: underline; text-underline-offset: 3px; }
-.qp-cell-open:hover::after, .qp-cell-open:focus-visible::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--ui-accent); }
-.qp-cell-proof:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+.qp-full { position: absolute; inset: 0; }
+/* A soft scrim under the number and the workbench chip; the chip shows on hover and keyboard focus. */
+.qp-cell.is-done::after { content: ''; position: absolute; inset: auto 0 0; height: 44px; background: linear-gradient(to top, var(--ui-image-scrim), transparent); pointer-events: none; z-index: 1; opacity: .85; }
+.qp-cell-proof { position: absolute; right: 6px; bottom: 6px; z-index: 2; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 0; background: var(--ui-image-scrim); color: var(--ui-on-image); font: 500 12px var(--ui-font); opacity: 0; transition: opacity var(--ui-t-fast), background var(--ui-t-fast); }
+.qp-cell.is-done:hover .qp-cell-proof, .qp-cell.is-done:focus-within .qp-cell-proof { opacity: 1; }
+.qp-cell-proof:hover { background: var(--ui-accent-strong); color: var(--ui-on-accent); }
+@media (hover: none) { .qp-cell-proof { opacity: 1; } }
+.qp-cell-open:hover::after, .qp-cell-open:focus-visible::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--ui-accent); z-index: 3; pointer-events: none; }
+.qp-cell-open:focus-visible { outline: none; }
+.qp-cell-proof:focus-visible { outline: 2px solid var(--ui-on-image); outline-offset: -2px; opacity: 1; }
+
+/* State tiles: running (accent), failed (danger, ×, its reason inside), unknown (warn, !, what it may mean). */
+.qp-cell.is-state { text-align: center; }
+.qp-cell.is-running { color: var(--ui-accent-text); background: var(--ui-accent-soft); }
+.qp-cell.is-failed { color: var(--ui-danger); background: var(--ui-danger-soft); box-shadow: inset 0 2px 0 var(--ui-danger); }
+.qp-cell.is-unknown { color: var(--ui-warn); background: var(--ui-warn-soft); box-shadow: inset 0 2px 0 var(--ui-warn); }
+.qp-cell-k { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 12.5px; }
+.qp-cell-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; max-width: 100%; color: var(--ui-text-1); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.qp-cell-code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 10.5px/1.4 var(--ui-mono); color: var(--ui-text-3); }
+
+/* One finished image: drawn in its own shape at most this tall, its parameters and actions right beside it. */
+.qp-hero { --hero-h: min(60vh, 700px); display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px 24px; }
+.qp-hero-fig.qp-cell { flex: none; width: min(100%, calc(var(--hero-h) * var(--ar))); aspect-ratio: var(--ar); content-visibility: visible; }
+.qp-hero-side { flex: 1 1 220px; min-width: 200px; max-width: 360px; display: flex; flex-direction: column; gap: 14px; padding-bottom: 2px; }
+.qp-hero-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 12.5px; }
+.qp-hero-facts > div { display: contents; }
+.qp-hero-facts dt { color: var(--ui-text-3); }
+.qp-hero-facts dd { margin: 0; color: var(--ui-text-1); min-width: 0; overflow-wrap: anywhere; }
+.qp-hero-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Images not worth a tile each: one count per kind. */
+.qp-rest { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.qp-rest-entry { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; background: var(--ui-bg-2); color: var(--ui-text-2); font-size: 12px; }
+.qp-rest-entry[data-status="pending"] { color: var(--ui-text-1); }
+.qp-rest-range { color: var(--ui-text-3); font-size: 11.5px; }
+
+/* The right side when the filter holds no batch. */
+.qp-detail-none { align-items: center; justify-content: center; padding: 24px; }
 
 /* Technical details */
 .qp-tech { border-top: 1px solid var(--ui-line); padding-top: 6px; }

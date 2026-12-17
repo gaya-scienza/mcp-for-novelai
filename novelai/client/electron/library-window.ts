@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { describeAssetPreview } from './asset-library-preview';
+import { describeAssetPreview, type createAssetThumbnailCache } from './asset-library-preview';
 import type { LibraryRepository } from './library/repository';
 import type { LibraryItem, LibraryKind, LibraryListFact, ListFilters } from './library/types';
 import type { LibraryTrash } from './library-trash';
@@ -21,9 +21,10 @@ import { factsMatch, imageFilterActive, localDayKey, modelOfFacts, sourceOfFacts
  *   record is not changed). Its item carries its preview (the same image and cache key ui-list gives it; the read's own
  *   since the 4c1 review rework), so a tile that only knows an id (the queue page's finished images) reads its thumbnail.
  * - ui-archived: every archived item (kind, id, revision, name): the complete list 清空已归档 previews and deletes.
+ * - ui-trash-thumbnail: a derived image of a moved original, never its path.
  * - ui-trash-totals: how many entries Recently Deleted holds and how large its files are, in all.
  */
-export const WINDOW_LIBRARY_ACTIONS: readonly string[] = ['ui-list', 'ui-read', 'ui-archived', 'ui-trash-totals'];
+export const WINDOW_LIBRARY_ACTIONS: readonly string[] = ['ui-list', 'ui-read', 'ui-archived', 'ui-trash-totals', 'ui-trash-thumbnail'];
 
 /** Payload fields a history tile, the selection and the filters read (src/library: ImageGrid, model.ts, api.ts). */
 const HISTORY_TILE_FIELDS = ['id', 'filePath', 'date', 'createdAt', 'width', 'height', 'model', 'groupId', 'generationOrigin', 'queueOrigin', 'feature'] as const;
@@ -61,6 +62,7 @@ export interface LibraryWindowOptions {
   /** A collection id of collections ("user:…", "history:…") as namespace and raw id; throws library_not_found. */
   collection(collectionId: string): { namespace: string; id: string };
   trash?: LibraryTrash;
+  thumbnail: ReturnType<typeof createAssetThumbnailCache>;
   /** The queue's batches (agent names, modes of manual batches of this run), for the mode and source filters. */
   batchFacts?: () => BatchFacts;
 }
@@ -142,6 +144,24 @@ export function createLibraryWindow(options: LibraryWindowOptions) {
     return { items, total, revision: repo.getRevision() };
   }
 
+  async function trashThumbnail(trashId: string) {
+    const unavailable = { status: 'unavailable', cacheKey: trashId };
+    const entry = repo.trashEntry(trashId);
+    if (entry?.state !== 'trashed' || (entry.kind !== 'history' && entry.kind !== 'reference_preset') || entry.revision === null) return unavailable;
+    const originals = repo.trashFiles(trashId).filter(file => file.role === 'original');
+    // A reference can have older originals. Never substitute one for the current file.
+    const original = originals.length > 1 ? repo.trashVersions(trashId).find(item => item.revision === entry.revision)?.payload.filePath : originals[0]?.path;
+    const file = originals.find(candidate => candidate.path === original);
+    if (file?.state !== 'moved' || !file.trashPath) return unavailable;
+    const trash = path.join(repo.userDataRoot, 'trash'), directory = path.join(trash, trashId);
+    if (path.dirname(file.trashPath) !== directory) return unavailable;
+    // Restore/purge may race this request. Do not follow replaced files or directories.
+    const plain = await Promise.all([trash, directory, file.trashPath].map(name => fs.lstat(name).catch(() => null)));
+    if (!plain[0]?.isDirectory() || !plain[1]?.isDirectory() || !plain[2]?.isFile()) return unavailable;
+    return options.thumbnail({ kind: entry.kind, id: entry.itemId, revision: entry.revision },
+      { id: trashId, role: file.role, payload: { filePath: file.trashPath } });
+  }
+
   async function trashTotals() {
     const files = { moved: 0, kept: 0, missing: 0 }, bytes = { moved: 0, unknownSize: 0 };
     let entries = 0, collections = 0, offset = 0, total = 0;
@@ -174,6 +194,7 @@ export function createLibraryWindow(options: LibraryWindowOptions) {
       case 'ui-read': return read(args);
       case 'ui-archived': return archived(args);
       case 'ui-trash-totals': return trashTotals();
+      case 'ui-trash-thumbnail': return trashThumbnail(args.trashId);
       default: throw Object.assign(new Error('Unknown library action.'), { code: 'invalid_argument' });
     }
   };

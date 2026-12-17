@@ -24,7 +24,7 @@ describe('version history fields (step 4c1)', () => {
 
   it('combos show their members as one prompt; presets their prompt; history its project and custom tags', () => {
     const combo = item('combo', 'c', { components: [{ text: 'smile', source: 'english', target: 'base', weight: 1.2, category: null }, { text: 'night', source: 'english', target: 'base', weight: 1, category: null }] });
-    expect(versionFields(combo).find(field => field.key === 'components')).toMatchObject({ value: '1.2::smile ::, night', mono: true });
+    expect(versionFields(combo).find(field => field.key === 'components')).toMatchObject({ value: '1.2::smile::, night', mono: true });
     expect(versionFields(item('style_preset', 's', { prompt: 'watercolor', group: 'g' })).map(field => field.key)).toEqual(['name', 'prompt', 'group']);
     const history = item('history', 'img', { groupId: 'cafe', customTags: ['best', 'keep'] });
     expect(versionFields(history, new Map([['history:cafe', 'Cafe']])).slice(1)).toEqual([

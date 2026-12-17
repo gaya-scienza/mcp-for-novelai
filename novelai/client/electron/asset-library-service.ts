@@ -128,17 +128,24 @@ export function createAssetLibraryService(options: {
   }
   // The library page's own reads (library-window.ts), for the window's IPC only.
   const windowAction = createLibraryWindow({
-    repository: repo, trash: options.trash, batchFacts: options.batchFacts, collection,
+    repository: repo, trash: options.trash, batchFacts: options.batchFacts, collection, thumbnail,
     read: (kind, id) => asset_library({ action: 'read', kind, id }),
   });
   /**
    * context.deletedBy: who deletes (the window: user; a bridge call: the agent), kept on each Recently Deleted entry.
    * context.window: the call came from the app window's own IPC (main.ts); only then are the window actions (ui-list,
-   * ui-read, ui-archived, ui-trash-totals) offered. A bridge call (MCP) never sets it and gets "Unknown library action".
+   * ui-read, ui-archived, ui-trash-totals, ui-trash-thumbnail) offered. A bridge call (MCP) never sets it and gets "Unknown library action".
    */
   async function asset_library(raw: unknown, context: { deletedBy?: TrashActor; window?: boolean } = {}): Promise<any> {
     const args = record(raw);
-    if (context.window === true && WINDOW_LIBRARY_ACTIONS.includes(args.action)) { validateLibraryRequest('asset_library_window', args); return windowAction(args); }
+    if (context.window === true && WINDOW_LIBRARY_ACTIONS.includes(args.action)) {
+      // Private, identity-only window read. Never accept a path, asset id or public bridge request.
+      if (args.action === 'ui-trash-thumbnail') {
+        fields(args, ['action', 'trashId']);
+        if (typeof args.trashId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(args.trashId)) error('invalid_argument', 'Invalid Recently Deleted id.', 'trash.invalid_id');
+      } else validateLibraryRequest('asset_library_window', args);
+      return windowAction(args);
+    }
     if (['list','read'].includes(args.action)) validateLibraryRequest('asset_library_desktop', args);
     // purge {all:true} (empty Recently Deleted) is the desktop's own action; the public contract purges named trashIds only.
     if (['collections','create','mutate','image','input-image','find-references','uses','recently-deleted','restore','purge'].includes(args.action) && !(args.action === 'mutate' && args.command === 'set-custom-tags')) {

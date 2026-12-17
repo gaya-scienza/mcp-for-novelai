@@ -1,9 +1,9 @@
 import { useEffect, useMemo } from 'react';
-import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import { assetQueryClient, assetQueryKey, useLocalAssetQuery, watchAssetLibraryChanges } from '../asset-library/query';
 import type { AssetCollection, AssetDetail, AssetItem, AssetList } from '../asset-library/types';
 import { TRASH_PAGE, type LibraryApi } from './api';
-import { CATEGORY_KINDS, collectionKinds, collectionNamespace, MATERIAL_CATEGORIES, LIST_PAGE, UI_LIST_PAGE, membershipIndex, projectCollections, userCollections, type MembershipIndex } from './model';
+import { CATEGORY_KINDS, collectionKinds, collectionNamespace, MATERIAL_CATEGORIES, UI_LIST_PAGE, membershipIndex, projectCollections, userCollections, type MembershipIndex } from './model';
 import type { TrashEntry, TrashPage } from './impacts';
 
 /**
@@ -20,29 +20,39 @@ export function useLibraryChanges(api: LibraryApi) {
 export type CategoryCounts = Record<typeof MATERIAL_CATEGORIES[number], number> & { trash: number };
 const ZERO_COUNTS: CategoryCounts = { references: 0, tags: 0, combos: 0, notes: 0, presets: 0, artists: 0, trash: 0 };
 /** Totals of every sidebar section (one list of a single item each; the host counts). */
-export function useCategoryCounts(api: LibraryApi, enabled = true) {
+export function useCategoryCounts(api: LibraryApi, enabled = true, includeCategories = true) {
+  const trash = useLocalAssetQuery<number>(assetQueryKey(api, 'ui-trash-count'), async () => {
+    const page: TrashPage = await api.assetLibrary({ action: 'recently-deleted', limit: 1 });
+    return page.total;
+  }, enabled, 0);
   const query = useLocalAssetQuery<CategoryCounts>(assetQueryKey(api, 'ui-counts'), async () => {
     const totals = await Promise.all(MATERIAL_CATEGORIES.map(category => api.assetLibrary({ action: 'list', kinds: [...CATEGORY_KINDS[category]], limit: 1 }).then((list: AssetList) => list.total)));
-    const trash = await api.assetLibrary({ action: 'recently-deleted', limit: 1 }).then((page: TrashPage) => page.total).catch(() => 0);
-    return { ...Object.fromEntries(MATERIAL_CATEGORIES.map((category, index) => [category, totals[index]])), trash } as CategoryCounts;
-  }, enabled, ZERO_COUNTS);
-  return query.data ?? ZERO_COUNTS;
+    return { ...Object.fromEntries(MATERIAL_CATEGORIES.map((category, index) => [category, totals[index]])), trash: 0 } as CategoryCounts;
+  }, enabled && includeCategories, ZERO_COUNTS);
+  return { ...(query.data ?? ZERO_COUNTS), trash: trash.data ?? 0 };
 }
 
 export interface CollectionsState { collections: AssetCollection[]; revision: number }
-/** User collections and projects (history groups), with their member counts. */
-export function useCollections(api: LibraryApi, enabled = true, materials = false) {
-  const query = useLocalAssetQuery<CollectionsState>(assetQueryKey(api, 'collections'), () => api.assetLibrary({ action: 'collections' }), enabled);
-  const all = query.data?.collections ?? [];
-  // The host's order (creation order), as the user made them.
-  const user = useMemo(() => userCollections(all), [all]);
-  const projects = useMemo(() => projectCollections(all), [all]);
-  const ids = (materials ? user : [...user, ...projects]).map(item => item.id);
+function useMemberCounts(api: LibraryApi, ids: string[], materials: boolean, enabled: boolean) {
   const counts = useLocalAssetQuery<Record<string, number>>(assetQueryKey(api, 'ui-collection-counts', ids, materials), async () => {
-    const values = await Promise.all(ids.map(id => api.assetLibrary({ action: 'list', collectionId: id, kinds: collectionKinds(materials), limit: 1 }).then((list: AssetList) => list.total).catch(() => 0)));
-    return Object.fromEntries(ids.map((id, index) => [id, values[index]]));
+    const values = await Promise.all(ids.map(async id => {
+      const list: AssetList = await api.assetLibrary({ action: 'list', collectionId: id, kinds: collectionKinds(materials), limit: 1 });
+      return [id, list.total] as const;
+    }));
+    return Object.fromEntries(values);
   }, enabled && ids.length > 0, {});
-  return { user, projects, counts: counts.data ?? {}, loaded: query.isSuccess, error: query.error, revision: query.data?.revision ?? 0 };
+  return counts.data ?? {};
+}
+
+/** Both spaces share one directory. Work-only folders retain a route and a real count in Materials. */
+export function useCollections(api: LibraryApi, enabled = true, materials = false, countMembers = true) {
+  const query = useLocalAssetQuery<CollectionsState>(assetQueryKey(api, 'collections'), () => api.assetLibrary({ action: 'collections' }), enabled);
+  const all = query.data?.collections;
+  const user = useMemo(() => userCollections(all ?? []), [all]);
+  const projects = useMemo(() => projectCollections(all ?? []), [all]);
+  const workCounts = useMemberCounts(api, (materials ? user : [...user, ...projects]).map(item => item.id), false, enabled && countMembers);
+  const materialCounts = useMemberCounts(api, user.map(item => item.id), true, enabled && countMembers && materials);
+  return { user, projects, counts: materials ? materialCounts : workCounts, workCounts, loaded: query.isSuccess, error: query.error, revision: query.data?.revision ?? 0 };
 }
 
 /** The groups of 参考图 (the 'reference' collections, by name), in the host's order. */
@@ -58,14 +68,13 @@ export async function ensureReferenceGroup(api: LibraryApi, group: string, known
   return name;
 }
 
-/** Members read per collection for the star on a tile (pages of 100, the list contract's maximum). */
-export const MEMBERS_LIMIT = 500;
-/** The image members of one collection, page by page up to MEMBERS_LIMIT. */
-export async function collectionImageMembers(api: LibraryApi, collectionId: string): Promise<AssetItem[]> {
-  const items: AssetItem[] = [];
-  for (let offset = 0; offset < MEMBERS_LIMIT;) {
-    const list = await api.assetLibrary({ action: 'list', collectionId, kinds: ['history', 'reference_preset'], includeArchived: true, offset, limit: LIST_PAGE }) as AssetList;
-    items.push(...list.items);
+/** Page compact records to exhaustion. Only identities survive the page; no prompts or image payloads. */
+export async function collectionImageMembers(api: LibraryApi, collectionId: string, signal?: AbortSignal) {
+  const items: Pick<AssetItem, 'kind' | 'id'>[] = [];
+  for (let offset = 0;;) {
+    signal?.throwIfAborted();
+    const list: AssetList = await api.assetLibrary({ action: 'ui-list', collectionId, kinds: ['history', 'reference_preset'], archived: 'include', offset, limit: 500 });
+    for (const { kind, id } of list.items) items.push({ kind, id });
     if (!list.hasMore || !list.items.length) break;
     offset += list.items.length;
   }
@@ -74,12 +83,16 @@ export async function collectionImageMembers(api: LibraryApi, collectionId: stri
 /** Which images are in which user collections (for the star on a tile). */
 export function useMembershipIndex(api: LibraryApi, collections: readonly AssetCollection[], enabled = true): MembershipIndex {
   const ids = collections.map(item => item.id);
-  const query = useLocalAssetQuery<MembershipIndex>(assetQueryKey(api, 'ui-memberships', ids), async () => {
-    const members = await Promise.all(ids.map(id => collectionImageMembers(api, id).then(items => ({ collectionId: id, items })).catch(() => ({ collectionId: id, items: [] as AssetItem[] }))));
-    return membershipIndex(members);
-  }, enabled && ids.length > 0, new Map());
-  return query.data ?? new Map();
+  const query = useQuery({
+    queryKey: assetQueryKey(api, 'ui-memberships', ids),
+    queryFn: async ({ signal }) => membershipIndex(await Promise.all(ids.map(async collectionId => ({
+      collectionId, items: await collectionImageMembers(api, collectionId, signal),
+    })))),
+    enabled: enabled && ids.length > 0,
+  }, assetQueryClient);
+  return query.data ?? EMPTY_MEMBERS;
 }
+const EMPTY_MEMBERS: MembershipIndex = new Map();
 
 /** The host's summary of a list (ui-list summary): day counts of the result, and the filter choices of the view. */
 export interface ListSummary {
@@ -150,12 +163,21 @@ export function useLibraryItems(api: LibraryApi, request: Record<string, unknown
  * The current saved state of one item (the window's ui-read: the read action, with the file size of images whose record
  * has none): item, its image assets, links and collection memberships.
  */
-export function useItemDetail(api: LibraryApi, target: { kind: AssetItem['kind']; id: string } | null, enabled = true) {
-  return useLocalAssetQuery<AssetDetail & { memberships?: Array<{ namespace: string; collectionId: string }> }>(
-    assetQueryKey(api, 'detail', target?.kind, target?.id, undefined),
-    () => api.assetLibrary({ action: 'ui-read', kind: target!.kind, id: target!.id }),
-    !!target && enabled,
-  );
+type ItemTarget = Pick<AssetItem, 'kind' | 'id'>;
+type ItemDetail = AssetDetail & { memberships?: Array<{ namespace: string; collectionId: string }> };
+export function itemDetailOptions(api: LibraryApi, target: ItemTarget | null) {
+  return queryOptions({
+    queryKey: assetQueryKey(api, 'detail', target?.kind, target?.id, undefined),
+    queryFn: (): Promise<ItemDetail> => api.assetLibrary({ action: 'ui-read', kind: target!.kind, id: target!.id }),
+    enabled: !!target,
+  });
+}
+
+/** Only the gallery reader can paint a previous result. Canvas actions and editors always need an exact match. */
+export function useItemDetail(api: LibraryApi, target: ItemTarget | null, enabled = true, reader = false) {
+  return useQuery({ ...itemDetailOptions(api, target), enabled: !!target && enabled,
+    placeholderData: reader && target?.kind === 'history' ? keepPreviousData : undefined,
+  }, assetQueryClient);
 }
 
 /** Recently deleted in all (the window's ui-trash-totals): entries, files and their size. */

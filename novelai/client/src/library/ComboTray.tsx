@@ -12,6 +12,7 @@ import { showStepToast } from '../canvas/guarded-undo';
 import { NameDialog } from './dialogs';
 import { createItem } from './MaterialDetail';
 import type { LibraryApi } from './api';
+import { comboPrompt } from './present';
 
 /** Members a tag or combo adds to the tray (the same rule as the existing combo tray). */
 export function trayMembersOf(item: AssetItem): MaterialComponent[] {
@@ -39,9 +40,34 @@ const REFUSAL_TEXT: Partial<Record<ComboRefusal, 'tray.styleLocked' | 'tray.noCh
 
 const targetLabel = (t: UiText, target: MaterialComponent['target']) => t(`tag.target.${target}`);
 
-export function ComboTray({ api, members, onChange, onApplied }: { api: LibraryApi; members: MaterialComponent[]; onChange(members: MaterialComponent[]): void; onApplied(): void }) {
+/** A change of the tray: the new members, or a function of the members at that moment (LibraryPage's setTray). */
+export type TrayUpdate = MaterialComponent[] | ((current: MaterialComponent[]) => MaterialComponent[]);
+
+/**
+ * 清空 the tray with one undo in the toast. The undo puts the cleared members back in front of whatever was added since
+ * (it never replaces those), and only once.
+ */
+export function clearTray(members: readonly MaterialComponent[], onChange: (next: TrayUpdate) => void, t: UiText) {
+  const cleared = [...members];
+  if (!cleared.length) return;
+  onChange([]);
+  let undone = false;
+  showToast({ message: t('tray.cleared', { n: cleared.length }), tone: 'ok', durationMs: 8000, action: { label: t('c.undo'), onClick: () => {
+    if (undone) return;
+    undone = true;
+    onChange(current => [...cleared, ...current]);
+    showToast({ message: t('tray.restored', { n: cleared.length }), durationMs: 1800 });
+  } } });
+}
+
+/**
+ * The combo tray at the foot of the tag and combo lists (a flex row of the page, not floating over the cards). The
+ * corner button folds it to a one-line strip and back; 清空 is its own button with an undo.
+ */
+export function ComboTray({ api, members, onChange, onApplied }: { api: LibraryApi; members: MaterialComponent[]; onChange(next: TrayUpdate): void; onApplied(): void }) {
   const { t, lang } = useUiText();
   const [saving, setSaving] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const captions = useAppStore(state => state.charCaptions);
   const hasCharacterMembers = members.some(member => member.target === 'character');
   // Which character gets the character members: the only one, else the user picks one.
@@ -50,33 +76,39 @@ export function ComboTray({ api, members, onChange, onApplied }: { api: LibraryA
   const apply = () => {
     try {
       const refusal = applyTrayToCanvas(members, chosen || null, t);
-      if (refusal) { showToast({ message: t(REFUSAL_TEXT[refusal] ?? refusal), tone: 'warn' }); return; }
+      if (refusal) { showToast({ message: t(REFUSAL_TEXT[refusal] ?? refusal), tone: 'warn' }); if (refusal === 'cv.combo.pickChar') setCollapsed(false); return; }
       onApplied();
     } catch (failure) { showToast({ message: libraryErrorText(failure, t, lang), tone: 'danger' }); }
   };
   const weight = (index: number, value: number) => onChange(members.map((member, i) => i === index ? { ...member, weight: Math.round(Math.max(0, Math.min(10, value)) * 100) / 100 } : member));
-  return <div className="lib-tray" role="region" aria-label={t('tray.title')} data-testid="combo-tray">
-    <div className="lib-tray-row">
+  return <div className={clsx('lib-tray', collapsed && 'is-collapsed')} role="region" aria-label={t('tray.title')} data-testid="combo-tray">
+    <div className="lib-tray-head">
       <span className="lib-tray-title"><Icon name="combo" size={16} />{t('tray.title')}<span className="lib-tray-n ui-num">{members.length}</span></span>
+      {collapsed ? <>
+        <span className="lib-tray-peek ui-mono" title={comboPrompt(members)}>{comboPrompt(members)}</span>
+        <Button size="sm" variant="primary" icon="canvas" onClick={apply}>{t('tray.apply')}</Button>
+      </> : <span className="lib-tray-hint">{t('tray.hint')}</span>}
+      <IconButton size="sm" icon="down" className="lib-tray-fold" label={collapsed ? t('tray.expand') : t('tray.collapse')} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)} data-testid="combo-tray-fold" />
+    </div>
+    {!collapsed && <>
       <div className="lib-tray-items">{members.map((member, index) => <span key={`${index}-${member.text}`} className="lib-tray-item">
         <span className="ui-mono">{member.text}</span>
         <input className="lib-tray-w ui-num" type="number" min={0} max={10} step={0.1} value={member.weight} aria-label={t('tray.weightOf', { name: member.text })} onChange={event => weight(index, Number(event.target.value))} />
         <small>{targetLabel(t, member.target)}</small>
         <button type="button" className="lib-tray-x" aria-label={t('tray.remove', { name: member.text })} onClick={() => onChange(members.filter((_, i) => i !== index))}><Icon name="x" size={12} /></button>
       </span>)}</div>
-    </div>
-    {hasCharacterMembers && captions.length > 1 && <div className="lib-tray-row lib-tray-chars" role="radiogroup" aria-label={t('cv.combo.charsTo')} data-testid="tray-chars">
-      <span className="lib-tray-hint">{t('cv.combo.charsTo')}</span>
-      {captions.map((caption, index) => <button key={caption.id} type="button" role="radio" aria-checked={chosen === caption.id} className={clsx('ui-chip', chosen === caption.id && 'ui-chip--on')} title={caption.prompt} onClick={() => setCharacterId(caption.id)} data-testid={`tray-char-${index + 1}`}>{t('cv.char.n', { n: index + 1 })}</button>)}
-    </div>}
-    <div className="lib-tray-row">
-      <span className="lib-tray-hint">{t('tray.hint')}</span>
-      <div className="lib-toolbar-gap" />
-      <Button size="sm" variant="ghost" onClick={() => onChange([])}>{t('tray.clear')}</Button>
-      <Button size="sm" onClick={() => setSaving(true)}>{t('tray.save')}</Button>
-      <Button size="sm" variant="primary" icon="canvas" onClick={apply}>{t('tray.apply')}</Button>
-      <IconButton size="sm" icon="x" label={t('c.close')} onClick={() => onChange([])} className="lib-tray-close" />
-    </div>
+      {hasCharacterMembers && captions.length > 1 && <div className="lib-tray-chars" role="radiogroup" aria-label={t('cv.combo.charsTo')} data-testid="tray-chars">
+        <span className="lib-tray-hint">{t('cv.combo.charsTo')}</span>
+        {captions.map((caption, index) => <button key={caption.id} type="button" role="radio" aria-checked={chosen === caption.id} className={clsx('ui-chip', chosen === caption.id && 'ui-chip--on')} title={caption.prompt} onClick={() => setCharacterId(caption.id)} data-testid={`tray-char-${index + 1}`}>{t('cv.char.n', { n: index + 1 })}</button>)}
+      </div>}
+      <div className="lib-tray-foot">
+        <Button size="sm" variant="ghost" icon="trash" onClick={() => clearTray(members, onChange, t)} data-testid="combo-tray-clear">{t('tray.clear')}</Button>
+        <span className="lib-tray-actions">
+          <Button size="sm" onClick={() => setSaving(true)}>{t('tray.save')}</Button>
+          <Button size="sm" variant="primary" icon="canvas" onClick={apply}>{t('tray.apply')}</Button>
+        </span>
+      </div>
+    </>}
     {saving && <NameDialog title={t('tray.save')} label={t('tray.comboName')} confirmLabel={t('c.save')} onClose={() => setSaving(false)} onSubmit={async name => {
       await createItem(api, 'combo', { name, components: members });
       setSaving(false); showToast({ message: t('tray.saved', { name }), tone: 'ok' });

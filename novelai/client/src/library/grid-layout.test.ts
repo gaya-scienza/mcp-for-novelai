@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { assetQueryClient, assetQueryKey } from '../asset-library/query';
 import { createCaptureFixture } from './capture-fixture';
-import { imageAspect, itemKey } from './model';
+import { imageAspect, itemKey, rowDate } from './model';
 import { gridElements, ROW_HEIGHTS, VirtualGrid } from './VirtualGrid';
 import { anchorAt, anchorTop, blocksIn, cardColumns, DAY_GAP, firstRowAt, HEADING_HEIGHT, layoutGrid, REFERENCE_FOOT, revealTop, TILE_GAP, type LayoutSection } from './grid-layout';
 
@@ -17,12 +17,12 @@ const gallery = (aspects: number[], width = 1296, height = 760, byDay = false) =
 ], width, ROW_HEIGHTS.m, undefined, { gallery: true, height, byDay });
 
 describe('gallery', () => {
-  it('fits four today and one older picture into one row, or restores the original day groups', () => {
+  it('centres a sparse album as two rows, or restores the original day groups', () => {
     const five = album.slice(0, 5), layout = gallery(five);
-    expect(layout.blocks).toMatchObject([{ kind: 'tiles', top: 0, start: 0, end: 5 }]);
-    expect(Math.round(layout.height)).toBe(278);
+    expect(layout.blocks).toMatchObject([{ kind: 'tiles', start: 0, end: 2 }, { kind: 'tiles', start: 2, end: 5 }]);
+    expect(layout.height).toBeGreaterThan(700);
     expect(layout.keys).toEqual(['today-0', 'today-1', 'today-2', 'today-3', 'older-0']);
-    expect(layout.blockOf.get('older-0')).toBe(0);
+    expect(layout.blockOf.get('older-0')).toBe(1);
     const split = gallery(five, 1296, 760, true);
     const first = DAY_GAP + HEADING_HEIGHT, second = first + 260 + DAY_GAP;
     expect(split.blocks).toMatchObject([
@@ -32,6 +32,24 @@ describe('gallery', () => {
     expect(split.keys).toEqual(layout.keys);
     expect(split.blockOf.get('older-0')).toBe(3);
     expect(firstRowAt(split, second)?.start).toBe(4);
+  });
+
+  it('chooses the larger in-order format for three to five images and reports a day range', () => {
+    for (const aspects of [[p, p, p], [l, l, l], [1, 1, 1, 1], [p, l, 1, w, w]]) {
+      const layout = gallery(aspects);
+      expect(layout.blocks.length).toBe(aspects.length === 3 && aspects[0] === p ? 1 : 2);
+      expect(layout.blocks[0].top).toBeCloseTo(760 - layout.height);
+      for (const row of layout.blocks) {
+        if (row.kind !== 'tiles') throw new Error(row.kind);
+        expect(row.imageHeight).toBeGreaterThan(260);
+        expect(row.xs[0]).toBeGreaterThan(0);
+        expect(row.xs[0]).toBeCloseTo(1296 - row.xs.at(-1)! - row.widths.at(-1)!);
+        row.widths.forEach((width, i) => expect(width / row.imageHeight).toBeCloseTo(aspects[row.start + i]));
+      }
+    }
+    const now = new Date(2026, 4, 3, 20), first = new Date(2026, 4, 3, 15).toISOString();
+    expect(rowDate(first, new Date(2026, 4, 3, 8).toISOString(), 'en', now)).toBe('Today');
+    expect(rowDate(first, new Date(2026, 4, 2, 21).toISOString(), 'zh', now)).toBe('今天 – 昨天');
   });
 
   it.each([1296, 1008])('justifies mixed ratios at %i px, with no stretching, cropping or accumulated gap error', width => {
@@ -104,6 +122,9 @@ describe('layout', () => {
     const rows = layout.blocks.filter(block => block.kind === 'cards');
     expect(rows.map(block => block.kind === 'cards' && [block.start, block.end, block.lead, block.columns])).toEqual([[0, 3, true, 4], [3, 7, false, 4], [7, 9, false, 4]]);
     expect(rows[0].height).toBe(240);
+    const index = layoutGrid([{ type: 'cards', items, index: true }], 900, 200);
+    expect(index.blocks).toHaveLength(9);
+    expect(index.blocks.every(block => block.kind === 'cards' && block.columns === 1)).toBe(true);
     expect(rows[1].height).toBe(Math.ceil(((900 - 36) / 4) * 0.75 + 66));
     const measured = new Map([[(rows[1] as { measureKey: string }).measureKey, 400]]);
     expect(layoutGrid([{ type: 'cards', items, lead: 240 }], 900, 200, measured).blocks[1].height).toBe(400);
@@ -133,7 +154,8 @@ describe('virtual grid', () => {
     }));
     expect(html.match(/class="lib-tile-picture" style="height:260px"/g)).toHaveLength(2);
     expect(html.match(/class="lib-tile-caption"/g)).toHaveLength(1);
-    expect(html).toContain(`<b>${items[1].name}</b>`);
+    expect(html).toContain('is-reference');
+    expect(html.replace(/<[^>]+>/g, '')).toContain(items[1].name);
     expect(html).toContain(`height:${DAY_GAP + 260 + REFERENCE_FOOT}px`);
     expect(html).toMatch(/lib-tile-fav[^>]*><button[^>]*aria-haspopup="menu"/);
   });
@@ -153,7 +175,8 @@ describe('virtual grid', () => {
     assetQueryClient.clear();
     expect(plate).toContain('<img ');
     expect(plate).toContain('aria-pressed="true"');
-    expect(plate).toContain('ui-kado');
+    expect(plate).not.toContain('ui-kado');
+    expect(plate).toContain('lib-tile-tl');
     expect(plate).not.toContain('Today');
     expect(grouped).toContain('Today');
     expect(grouped).not.toContain('<img ');

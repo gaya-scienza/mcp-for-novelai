@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import clsx from 'clsx';
 import { invalidateAssetQueries } from '../asset-library/query';
-import { Button, Checkbox, ConfirmDialog, Dialog, EmptyState, Field, Icon, Progress, Spinner, TextInput, showToast } from '../ui';
+import { Button, Checkbox, ConfirmDialog, Dialog, EmptyState, Field, Icon, Spinner, TextInput, showToast } from '../ui';
 import { formatBytes, formatWhen, useUiText, type UiLang, type UiText } from '../ui/i18n';
 import { listAllTrash, PartialRunError, purgeListed, restoreListed, type LibraryApi } from './api';
 import { useTrash, useTrashTotals, type TrashTotals } from './data';
 import { libraryErrorText } from './errors';
 import { purgeSize, trashDaysLeft, trashDeletedBy, trashImpacts, type TrashEntry } from './impacts';
 import { KIND_ICONS } from './present';
-
-const RETENTION_DAYS = 30;
+import { TrashThumb } from './Thumb';
 
 export function trashImpactText(entry: TrashEntry, t: UiText): string {
   const impacts = trashImpacts(entry);
@@ -92,7 +91,7 @@ export function TrashView({ api, active = true, now = Date.now(), initialSelecte
   const purgeInfo = confirm?.kind === 'purge' ? purgeSize(confirm.entries) : null;
   const allPicked = entries.length > 0 && picked.length === entries.length;
   return <div className="lib-trash" data-testid="trash-view">
-    <header className="lib-trash-head">
+    <header className="lib-toolbar lib-trash-head">
       <div><h1>{t('tr.title')}</h1><p className="ui-muted">{t('tr.sub')}</p></div>
       <div className="lib-toolbar-gap" />
       {picked.length > 0 ? <>
@@ -118,10 +117,12 @@ export function TrashView({ api, active = true, now = Date.now(), initialSelecte
           const when = formatWhen(entry.deletedAt, lang, new Date(now));
           return <tr key={entry.trashId} className={clsx(on && 'is-sel')} data-testid={`trash-${entry.trashId}`}>
             <td className="is-check"><Checkbox checked={on} label={t('tr.selectRow', { name: entry.name })} onChange={() => toggle(entry.trashId)} /></td>
-            <td className="is-icon"><span className="lib-trash-ico"><Icon name={KIND_ICONS[entry.kind]} size={18} /></span></td>
+            <td className="is-icon"><span className="lib-trash-ico">{entry.kind === 'history' || entry.kind === 'reference_preset'
+              ? <TrashThumb api={api} active={active} icon={KIND_ICONS[entry.kind]} trashId={entry.trashId} />
+              : <Icon name={KIND_ICONS[entry.kind]} size={18} />}</span></td>
             <td><b className="lib-trash-name">{entry.name}</b><span className="ui-faint">{t(`kind.${entry.kind}`)}{entry.state === 'moving' ? ` · ${t('tr.moving')}` : ''}</span></td>
             <td className="ui-muted">{who ? t('tr.by', { who, when }) : when}</td>
-            <td><span className={clsx('lib-left', days <= 7 && 'is-warn')}><Progress value={Math.min(1, days / RETENTION_DAYS)} tone={days <= 7 ? 'warn' : 'accent'} label={trashLeftText(days, t)} /><span>{trashLeftText(days, t)}</span></span></td>
+            <td><span className={clsx('lib-left', days <= 7 && 'is-warn')}>{days <= 7 && <Icon name="alert" size={14} />}<span>{trashLeftText(days, t)}</span></span></td>
             <td className="ui-muted">{trashImpactText(entry, t)}</td>
             <td className="is-actions"><div className="lib-row-actions">
               <Button size="sm" variant="ghost" className="lib-purge" disabled={busy} onClick={() => setConfirm({ kind: 'purge', entries: [entry] })}>{t('tr.purge')}</Button>

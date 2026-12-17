@@ -9,10 +9,11 @@ import type { LibraryApi } from '../library/api';
 import type { CaptureRequest } from '../shell/capture';
 import { openSettingsSection } from '../shell/route';
 import { BatchDetail } from './BatchDetail';
+import { consumeQueueIntent, useQueueIntent, type QueueIntent } from './intent';
 import { useQueueRetention } from './retention';
 import { QueueList } from './QueueList';
 import {
-  CAPTURE_SELECTION, QUEUE_ENDED_WINDOW, batchCounts, batchGroup, etaMinutes, nextActiveBatch, queueList, queueStats, selectedBatchId, trackCompletion,
+  CAPTURE_SELECTION, QUEUE_ENDED_WINDOW, batchCounts, batchGroup, etaMinutes, nextActiveBatch, queueJump, queueList, queueStats, selectedBatchId, trackCompletion,
   type CompletionTrack, type QueueBatch, type QueueFilter,
 } from './model';
 import './queue.css';
@@ -71,18 +72,62 @@ export interface QueueViewProps {
   onRefresh?: () => Promise<unknown>;
   /** Tests: the batch selected first. */
   initialSelected?: string | null;
+  /** Tests: the filter shown first. */
+  initialFilter?: QueueFilter;
+}
+
+interface Placement { filter: QueueFilter; endedLimit: number; wanted: string | null }
+/** The page's filter, window and selection after a jump to `intent` (null while the list doesn't have its batch). */
+function placeJump(batches: readonly QueueBatch[], intent: QueueIntent | null, current: Placement): Placement | null {
+  if (!intent) return null;
+  const jump = queueJump(batches, intent.batchId, current.filter, current.endedLimit);
+  return jump ? { ...jump, wanted: intent.batchId } : null;
 }
 
 /** The page body over a monitor view (rendered on its own in tests). */
-export function QueueView({ view, hasToken, api, active, capture = null, onAction, onRefresh, initialSelected = null }: QueueViewProps) {
+export function QueueView({ view, hasToken, api, active, capture = null, onAction, onRefresh, initialSelected = null, initialFilter = 'all' }: QueueViewProps) {
   const { t, lang, language } = useUiText();
   const batches = view.batches as QueueBatch[];
-  const [filter, setFilter] = useState<QueueFilter>('all');
-  const [endedLimit, setEndedLimit] = useState(QUEUE_ENDED_WINDOW);
-  const [wanted, setWanted] = useState<string | null>(() => initialSelected ?? (capture ? CAPTURE_SELECTION[capture.page] ?? null : null));
+  const intent = useQueueIntent(state => state.intent);
+  // A jump that is already waiting when the page mounts is placed in the first render (no flash of another batch); the
+  // effect below consumes it.
+  const [first] = useState(() => {
+    const base: Placement = { filter: initialFilter, endedLimit: QUEUE_ENDED_WINDOW, wanted: initialSelected ?? (capture ? CAPTURE_SELECTION[capture.page] ?? null : null) };
+    return (capture ? null : placeJump(batches, intent, base)) ?? base;
+  });
+  const [filter, setFilter] = useState<QueueFilter>(first.filter);
+  const [endedLimit, setEndedLimit] = useState(first.endedLimit);
+  const [wanted, setWanted] = useState<string | null>(first.wanted);
   const [refreshing, setRefreshing] = useState(false);
+  const [reveal, setReveal] = useState(0);
+  const [missing, setMissing] = useState(false);
   useEffect(() => { if (capture) setWanted(CAPTURE_SELECTION[capture.page] ?? null); }, [capture?.page]);
-  const select = useCallback((batchId: string) => setWanted(batchId), []);
+  const select = useCallback((batchId: string) => { setWanted(batchId); setMissing(false); }, []);
+  const changeFilter = useCallback((next: QueueFilter) => { setFilter(next); setMissing(false); }, []);
+
+  // A jump from the gallery (openQueueBatch): select its batch precisely, under a filter that holds it and an ended
+  // window that lists it, every time (the same batch again included). A batch the list doesn't have yet gets one fresh
+  // read; still missing after it, the jump ends with a note.
+  const asked = useRef<{ seq: number; done: boolean } | null>(null);
+  const [, setSettled] = useState(0);
+  useEffect(() => {
+    if (!intent || capture || !view.loaded) return;
+    const placed = placeJump(batches, intent, { filter, endedLimit, wanted });
+    if (placed) {
+      if (!consumeQueueIntent(intent.seq)) return;
+      setFilter(placed.filter); setEndedLimit(placed.endedLimit); setWanted(placed.wanted); setMissing(false); setReveal(intent.seq);
+      return;
+    }
+    if (asked.current?.seq === intent.seq) {
+      if (asked.current.done && consumeQueueIntent(intent.seq)) setMissing(true);
+      return;
+    }
+    const ask = { seq: intent.seq, done: false };
+    asked.current = ask;
+    const settle = () => { ask.done = true; setSettled(value => value + 1); };
+    if (onRefresh) void onRefresh().catch(() => undefined).finally(settle);
+    else settle();
+  });
 
   const refresh = useCallback(() => {
     if (!onRefresh) return;
@@ -95,7 +140,7 @@ export function QueueView({ view, hasToken, api, active, capture = null, onActio
   const tracks = useCompletionTracks(batches);
   const list = useMemo(() => queueList(batches, filter, endedLimit), [batches, filter, endedLimit]);
   const stats = useMemo(() => queueStats(batches), [batches]);
-  const selectedId = selectedBatchId(batches, wanted);
+  const selectedId = selectedBatchId(batches, wanted, filter);
   const selected = batches.find(batch => batch.batchId === selectedId) ?? null;
   // What is shown stays shown (review rework 4b2 P1): the default is pinned as soon as it appears, so a batch that ends
   // keeps its detail (now ended) instead of the detail moving to the next batch under the pointer.
@@ -133,12 +178,16 @@ export function QueueView({ view, hasToken, api, active, capture = null, onActio
     const notice = view.error ? <p role="alert" className="qp-inline-error" data-testid="queue-refresh-failed">
       <Icon name="alert" size={14} />{failureText}{onRefresh && <Button size="sm" variant="ghost" onClick={refresh} busy={refreshing}>{t('c.retry')}</Button>}
     </p> : null;
+    const missingNote = missing ? <p role="status" className="qp-inline-note" data-testid="queue-jump-missing">
+      <Icon name="info" size={14} />{t('q.jumpMissing')}
+    </p> : null;
     body = <div className="qp-cols">
-      <QueueList api={api} list={list} filter={filter} onFilter={setFilter} selectedId={selectedId} onSelect={select}
-        onMore={() => setEndedLimit(limit => limit + QUEUE_ENDED_WINDOW * 2)} stats={stats} t={t} lang={lang} notice={notice}
+      <QueueList api={api} list={list} filter={filter} onFilter={changeFilter} selectedId={selectedId} onSelect={select} reveal={reveal}
+        onMore={() => setEndedLimit(limit => limit + QUEUE_ENDED_WINDOW * 2)} stats={stats} t={t} lang={lang} notice={<>{missingNote}{notice}</>}
         next={next && selected && batchGroup(selected.status) !== 'active' ? { batch: next, shownEnded: isBatchTerminal(selected.status) } : null} />
-      {selected && <BatchDetail key={selected.batchId} api={api} batch={selected} hasToken={hasToken} eta={etaMinutes(selected, tracks.get(selected.batchId))}
-        onAction={onAction} t={t} lang={lang} language={language} settleOnMount={pageChosen} projectPending={(view.unlisted ?? []).includes(selected.batchId)} />}
+      {selected ? <BatchDetail key={selected.batchId} api={api} batch={selected} hasToken={hasToken} eta={etaMinutes(selected, tracks.get(selected.batchId))}
+        onAction={onAction} t={t} lang={lang} language={language} settleOnMount={pageChosen} projectPending={(view.unlisted ?? []).includes(selected.batchId)} />
+        : <div className="qp-detail qp-detail-none" data-testid="queue-detail-none"><EmptyState icon="queue" title={t('q.detail.none')} body={t('q.detail.noneHint')} /></div>}
     </div>;
   }
   return <div className="ui-scope qp-page" data-testid="queue-page">

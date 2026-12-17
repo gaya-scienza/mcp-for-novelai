@@ -21,6 +21,8 @@ afterEach(() => { assetQueryClient.clear(); useAppStore.setState({ settings: nul
 const setLanguage = (language: 'zh-CN' | 'en-US') => useAppStore.setState({ settings: { language } as never });
 const t = (key: Parameters<typeof uiText>[1], params?: Record<string, string | number>) => uiText('zh', key, params);
 const CJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
+/** Markup as read: the prompt texts are PromptReadout runs, read here as their text. */
+const textOf = (html: string) => html.replace(/<[^>]+>/g, '');
 const stored = {
   id: 'ink', name: 'Ink', prompt: 'ink lineart, flat color', group: 'Line', createdAt: '2026-11-25T00:00:00.000Z',
   artists: [{ name: 'artist:alpha', weight: 1, enabled: true }, { name: 'artist:beta', weight: 1.3, enabled: true }, { name: 'artist:off', weight: 1, enabled: false }],
@@ -74,13 +76,17 @@ describe('the edit draft of a Style preset', () => {
 describe('the Style preset in the drawer (SSR)', () => {
   it('shows the Style as it is applied, the artists with the ones that are off, both negative texts, the settings and the labelled samples', () => {
     setLanguage('zh-CN');
-    const html = renderToStaticMarkup(<StylePresetView api={api} detail={detail()} />);
-    for (const part of ['套用后的 Style', 'artist:alpha, 1.3::artist:beta::, ink lineart, flat color', '画师', '2/3', 'artist:off', '停用', '配套负面提示词', '3d, photo', '禁文字负面词', 'text, speech bubble', '推荐参数', '步数', '28', 'Euler Ancestral', '样张', '2/6', '单人', '加说明', '从画廊添加', '导入本地图片']) expect(html, part).toContain(part);
+    const html = renderToStaticMarkup(<StylePresetView api={api} detail={detail()} />), read = textOf(html);
+    // Every prompt text is a PromptReadout (the canvas's reading), its text whole.
+    expect(html).toContain('ui-prompt-readout__tag">1.3::artist:beta::<');
+    for (const part of ['套用后的 Style', 'artist:alpha, 1.3::artist:beta::, ink lineart, flat color', '画师', '2/3', 'artist:off', '停用', '配套负面提示词', '3d, photo', '禁文字负面词', 'text, speech bubble', '推荐参数', '步数', '28', 'Euler Ancestral', '样张', '2/6', '单人', '加说明', '从画廊添加', '导入本地图片']) expect(read, part).toContain(part);
     // The pictures come from this read's URLs, not from the saved ones of an earlier run.
     expect(html).toContain('src="served://s1"'); expect(html).not.toContain('stale://');
     // A preset with only its prompt: the Style and the (empty) samples, no empty sections.
     const plain = renderToStaticMarkup(<StylePresetView api={api} detail={{ item: item({ id: 'old', name: 'Old', prompt: 'watercolor', group: '', createdAt: stored.createdAt }), assets: [], links: [] }} />);
     expect(plain).toContain('watercolor'); expect(plain).toContain('还没有样张');
+    // No samples: no 0/6 count beside the title.
+    expect(textOf(plain)).not.toMatch(/\d\/6/);
     for (const absent of ['画师', '配套负面提示词', '禁文字负面词', '推荐参数']) expect(plain, absent).not.toContain(absent);
     // Six samples: no more can be added from the library; an archived preset is only shown.
     const six = { ...stored, previewImages: Array.from({ length: 6 }, (_, index) => ({ ...stored.previewImages[0], id: `s${index}` })) };
@@ -91,7 +97,7 @@ describe('the Style preset in the drawer (SSR)', () => {
     setLanguage('zh-CN');
     const texted = { ...stored, textStylePrompt: 'no text', characterStylePrompt: 'chibi' };
     const view = renderToStaticMarkup(<StylePresetView api={api} detail={detail(texted)} />);
-    for (const part of ['无字控制词', 'artist:alpha, 1.3::artist:beta::, ink lineart, flat color, no text', '第一角色画风前缀', 'chibi']) expect(view, part).toContain(part);
+    for (const part of ['无字控制词', 'artist:alpha, 1.3::artist:beta::, ink lineart, flat color, no text', '第一角色画风前缀', 'chibi']) expect(textOf(view), part).toContain(part);
     expect(renderToStaticMarkup(<StylePresetView api={api} detail={detail()} />)).not.toContain('第一角色画风前缀');
     const form = renderToStaticMarkup(<StylePresetFields draft={{ ...stylePresetDraftOf(texted), artists: [] }} prompt="ink" onChange={() => undefined} onPrompt={() => undefined} />);
     for (const part of ['无字控制词', '>no text<', 'ink, no text', '第一角色画风前缀', '>chibi<']) expect(form, part).toContain(part);

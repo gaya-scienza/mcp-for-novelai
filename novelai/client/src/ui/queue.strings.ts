@@ -25,6 +25,14 @@ export const QUEUE_STRINGS = {
   'q.readFailed': ['队列读不出来', 'The queue couldn’t be read'],
   'q.empty.t': ['队列是空的', 'The queue is empty'],
   'q.empty.d': ['Agent 入队或在工作台点「生成」后，出图批次会出现在这里。', 'Batches show up here when an agent enqueues images or you click Generate in the workbench.'],
+  // Cards: the number of images; a run of same-named cards adds what tells them apart (prompt or mode).
+  'q.card.count': ['{n} 张', '{n} images'],
+  'q.card.count.one': ['{n} 张', '{n} image'],
+  // The right side when the filter holds no batch (it follows the list).
+  'q.detail.none': ['这个筛选下暂无批次', 'No batch under this filter'],
+  'q.detail.noneHint': ['换个筛选，或等新的批次入队。', 'Pick another filter, or wait for a new batch.'],
+  // A jump from the gallery to a batch the queue no longer has.
+  'q.jumpMissing': ['没有找到这个批次，它可能已经被清理。', 'That batch wasn’t found; it may have been cleaned up.'],
 
   // ── Status ────────────────────────────────────────────────────────────────
   'q.s.queued': ['排队', 'Queued'],
@@ -110,6 +118,21 @@ export const QUEUE_STRINGS = {
   'q.item.cancelled': ['已取消', 'Cancelled'],
   'q.item.skipped': ['未生成', 'Not generated'],
   'q.item.unknownTip': ['结果未知，可能已出图并扣费，不会重发', 'Unknown result: it may have been generated and charged, and it isn’t resent'],
+  'q.item.unknownBrief': ['可能已出图并扣费', 'May have been generated and charged'],
+  'q.item.open': ['在画廊打开', 'Open in gallery'],
+  // Images not worth a tile each, told as one count.
+  'q.rest.pending': ['还有 {n} 张等待生成', '{n} more waiting'],
+  'q.rest.cancelled': ['{n} 张已取消', '{n} cancelled'],
+  'q.rest.skipped': ['{n} 张未生成', '{n} not generated'],
+  'q.rest.range': ['第 {a}–{b} 张', 'Nos. {a}–{b}'],
+  'q.rest.single': ['第 {a} 张', 'No. {a}'],
+  // The single finished image: its parameters beside it.
+  'q.hero.facts': ['出图参数', 'Parameters'],
+  'q.hero.sampling': ['采样', 'Sampling'],
+  'q.hero.steps': ['{n} 步', '{n} steps'],
+  'q.hero.steps.one': ['{n} 步', '{n} step'],
+  'q.hero.time': ['耗时', 'Took'],
+  'q.dur.min': ['{m} 分 {s} 秒', '{m}m {s}s'],
   'q.item.thumbFailed': ['缩略图读不出来', 'The thumbnail couldn’t be read'],
 
   // ── Technical details ─────────────────────────────────────────────────────
