@@ -7,7 +7,6 @@ import { HeadAction, Section, Select, SliderField } from '../controls';
 import { useDraftGroups } from '../draft-model';
 import { DraftBadge } from '../DraftBadge';
 import { EffortToggle, modelOption, PromptSection, StyleSection } from './prompt';
-import { SourceCard } from './source';
 
 /** Why a click on 重绘 would be refused before any request (the store's own checks, shown before the click). */
 export function useInpaintBlock(): string {
@@ -18,9 +17,9 @@ export function useInpaintBlock(): string {
   const furry = useAppStore(state => state.settings?.modelMode === 'furry');
   const source = useAppStore(state => state.workbenchImage);
   const mask = useAppStore(state => state.inpaintMask);
+  if (!source) return t('cv.gen.noImage');
   if (recipe && (refs > 0 || furry)) return t('cv.ip.noRefs');
   if (recipe && recipe.model !== baseModelForInpaint(inpaintModel)) return t('cv.ip.modelMismatch');
-  if (!source) return t('cv.gen.noImage');
   if (!mask) return t('cv.ip.needMask');
   return '';
 }
@@ -70,11 +69,11 @@ export function InpaintSettings() {
   const scope = recipe ? 'inpaint' : 'base';
   const sourceMarked = groups.has('source') || groups.has('mask');
   return <>
-    <Section testId="cv-ip-source" className="cv-source-section" changed={sourceMarked} badge={sourceMarked ? <DraftBadge /> : undefined}>
-      <SourceCard mode="inpaint" next={<Seg<'original' | 'latest'> size="sm" label={t('cv.src.next')} value={sourceMode} onChange={value => void setSourceMode(value)} options={[
-        { value: 'original', label: t('cv.src.original') }, { value: 'latest', label: t('cv.src.latest') },
-      ]} />} />
+    <Section testId="cv-ip-settings" className="cv-redraw" changed={sourceMarked} badge={sourceMarked ? <DraftBadge /> : undefined}>
       <SliderField inline label={t('cv.ip.strength')} title={t(hint)} value={strength} min={0.1} max={1} step={0.01} normalize={value => Math.min(1, Math.max(0.1, value))} onChange={setStrength} testId="cv-ip-strength" />
+      <div className="cv-src-next" title={t('cv.src.nextHint')}><span>{t('cv.src.continue')}</span><Seg<'original' | 'latest'> size="sm" label={t('cv.src.next')} value={sourceMode} onChange={value => void setSourceMode(value)} options={[
+        { value: 'original', label: t('cv.src.original') }, { value: 'latest', label: t('cv.src.latest') },
+      ]} /></div>
     </Section>
     <Section testId="cv-ip-separate" className="cv-scope">
       <label className="cv-row" title={t(recipe ? 'cv.ip.separateOn' : 'cv.ip.separateOff')}>

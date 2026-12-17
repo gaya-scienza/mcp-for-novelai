@@ -6,6 +6,15 @@ import type { GenerationMode, GenerationSnapshot } from "./generation-types";
 
 export const QUEUE_UPSCALE_MODEL = "nai-diffusion-5-curated";
 
+/** One click and its estimate use the same input size, strength and V5 upscaler flag. */
+export interface EnhanceRequest { width: number; height: number; strength: number; noise: number; max: boolean }
+export function enhanceI2I({ strength, noise, max }: EnhanceRequest, extraNoiseSeed: number) {
+  return { strength, noise, extraNoiseSeed, ...(max ? { upscaledEnhance: true } : {}) };
+}
+export function enhanceSampling(magnitude: number) {
+  return { strength: Math.min(.48, .10 + magnitude * .034), noise: Math.min(.22, .018 + magnitude * .014) };
+}
+
 /** Resolve the same bounded recipe in both renderer and main from source dimensions. */
 /** manual: a manual batch item (the window's Generate), whose upscale may also be 4× (two requests). */
 export function resolvePostprocessRecipe(snapshot: GenerationSnapshot, mode: GenerationMode, source: { width: number; height: number }, options: { manual?: boolean } = {}) {
@@ -31,8 +40,9 @@ export function resolvePostprocessRecipe(snapshot: GenerationSnapshot, mode: Gen
       output = size;
     }
     Object.assign(snapshot.params, size);
-    recipe.requestedNoise = Math.min(.22, .018 + recipe.magnitude * .014);
-    snapshot.i2i = { strength: Math.min(.48, .10 + recipe.magnitude * .034), noise: 0, extraNoiseSeed: snapshot.i2i?.extraNoiseSeed ?? 0, ...(max ? { upscaledEnhance: true } : {}) };
+    const { strength, noise } = enhanceSampling(recipe.magnitude);
+    recipe.requestedNoise = noise;
+    snapshot.i2i = { strength, noise: 0, extraNoiseSeed: snapshot.i2i?.extraNoiseSeed ?? 0, ...(max ? { upscaledEnhance: true } : {}) };
     snapshot.processing = { inputWidth: size.width, inputHeight: size.height, outputWidth: output.width, outputHeight: output.height, resizedInput: size.width !== source.width || size.height !== source.height, alphaFlattened: false, ...(max ? { upscaledEnhance: true as const } : {}) };
     snapshot.unusedInputs = ["i2iParams.strength", "i2iParams.noise", "inpaintMask", "inpaintPositivePrompt", ...(hadEffort ? ["params.effort"] : [])];
     return;

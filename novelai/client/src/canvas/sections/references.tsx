@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 import clsx from 'clsx';
 import { Icon, Seg, showToast, Toggle } from '../../ui';
 import { useUiText } from '../../ui/i18n';
+import { hasDraggedFiles } from '../../drag-drop';
 import { useAppStore } from '../../store';
 import { naiPreciseReferenceCapability, preciseReferenceBaseType, preciseReferenceSameOutfit, preciseReferenceTypeOf, supportsNAIVibeTransfer, type NAIPreciseReferenceCapability, type PreciseReferenceBaseType } from '../../types';
 import { naiReferenceBucket, naiReferencePadSize } from '../../nai-dimensions';
@@ -89,18 +90,33 @@ export function ReferencesSection() {
   const fileInput = (ref: typeof vibeInput, read: (file: File) => void, testId: string, disabled: boolean) => <input ref={ref} type="file" hidden disabled={disabled} accept="image/png,image/jpeg,image/webp" data-testid={testId}
     onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) read(file); }} />;
 
-  return <Section testId="cv-references" title={t('cv.refs')} changed={marked} badge={<>{count > 0 && <span className="cv-sh-n ui-faint">{t('cv.refs.count', { n: count })}</span>}{marked ? <DraftBadge /> : null}</>}
+  const [over, setOver] = useState<'vibe' | 'precise' | null>(null);
+  const add = (kind: 'vibe' | 'precise', enabled: boolean, input: typeof vibeInput, read: (file: File) => void) => {
+    const accept = (event: DragEvent) => {
+      if (!hasDraggedFiles(event.dataTransfer)) return false;
+      event.preventDefault(); event.stopPropagation();
+      return enabled;
+    };
+    return <span className={clsx('cv-ref-add', over === kind && 'is-over')} data-image-input-area
+      onDragOver={event => { if (accept(event)) setOver(kind); }} onDragLeave={() => setOver(null)}
+      onDrop={event => {
+        setOver(null);
+        if (!accept(event)) return;
+        for (const file of event.dataTransfer.files) if (/^image\/(png|jpeg|webp)$/.test(file.type)) read(file);
+      }}>
+      <button type="button" className="cv-hact" disabled={!enabled} title={enabled ? t('cv.refs.drop') : t(`cv.refs.${kind}No`)} onClick={() => input.current?.click()} data-testid={`cv-add-${kind}`}>
+        <Icon name="plus" size={13} />{t(`cv.refs.${kind}`)}
+      </button>
+      {fileInput(input, read, `cv-${kind}-file`, !enabled)}
+    </span>;
+  };
+  const summary = [vibes.length && `${t('cv.refs.vibe')} ${vibes.length}`, precise.length && `${t('cv.refs.precise')} ${precise.length}`].filter(Boolean).join(' · ');
+  return <Section testId="cv-references" summary={summary} className="cv-refs" title={t('cv.refs')} changed={marked} badge={<>{count > 0 && <span className="cv-sh-n ui-faint">{t('cv.refs.count', { n: count })}</span>}{marked ? <DraftBadge /> : null}</>}
     actions={<>
       {count > 0 && <HeadAction icon="trash" onClick={clearAll} title={t('cv.refs.clearTip')} testId="cv-ref-clear">{t('cv.refs.clear')}</HeadAction>}
       {/* Each button with its own file input in one area: click one, then paste (image-paste.tsx picks that input). */}
-      <span className="cv-ref-add" data-image-input-area>
-        <button type="button" className="cv-hact" disabled={!vibeOk} title={vibeOk ? undefined : t('cv.refs.vibeNo')} onClick={() => vibeInput.current?.click()} data-testid="cv-add-vibe"><Icon name="plus" size={13} />{t('cv.refs.vibe')}</button>
-        {fileInput(vibeInput, readVibe, 'cv-vibe-file', !vibeOk)}
-      </span>
-      <span className="cv-ref-add" data-image-input-area>
-        <button type="button" className="cv-hact" disabled={!preciseOk} title={preciseOk ? undefined : t('cv.refs.preciseNo')} onClick={() => preciseInput.current?.click()} data-testid="cv-add-precise"><Icon name="plus" size={13} />{t('cv.refs.precise')}</button>
-        {fileInput(preciseInput, readPrecise, 'cv-precise-file', !preciseOk)}
-      </span>
+      {add('vibe', vibeOk, vibeInput, readVibe)}
+      {add('precise', preciseOk, preciseInput, readPrecise)}
       <HeadAction buttonRef={presetsButton} icon="library" pressed={presetsOpen} onClick={() => setPresetsOpen(open => !open)} testId="cv-ref-presets">{t('cv.fromLib')}</HeadAction>
     </>}>
     {vibes.map(image => <div key={image.id} className="cv-ref" data-testid="cv-vibe">

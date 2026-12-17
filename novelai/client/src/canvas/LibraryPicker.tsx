@@ -6,7 +6,6 @@ import { useAppStore } from '../store';
 import { hostErrorText } from '../host-errors';
 import type { AssetItem, AssetKind } from '../asset-library/types';
 import { artistFavoriteRecipe } from '../asset-library/apply';
-import { appendPromptChunk } from '../prompt-chunks';
 import { componentsFromEntry, materialPrompt } from '../workspace/material-library-ui';
 import type { MaterialComponent, MaterialEntry } from '../workspace/material-library-types';
 import { persistWorkspaceState } from '../store';
@@ -30,6 +29,7 @@ import { Popover, Select } from './controls';
 import type { RecipeScope } from './scope';
 import { planCombo, readComboFields, writeComboFields, type ComboScope } from './combo-apply';
 import { showStepToast } from './guarded-undo';
+import { insertPromptChunk, type PromptCaret } from './prompt-caret';
 
 /**
  * The canvas's library picker (step 4b3c; DESIGN §3.3: "画布里的「素材库」按钮只是弹出选择器，往提示词里插入"). It replaces
@@ -79,12 +79,13 @@ function ListState({ loading, error, empty, query, none }: { loading: boolean; e
 
 /**
  * The prompt's 素材库 picker: tags, combos, snippets and prompt presets for the field it was opened from, the prompt
- * templates (positive prompt) and artist picks (the base positive prompt only). Tags and snippets are added at the end
- * (appendPromptChunk); a prompt preset replaces the field; a combo goes by the use of its members (combo-apply.ts) or,
+ * templates (positive prompt) and artist picks (the base positive prompt only). Tags and snippets go in at the field's
+ * last caret or selection (insertPromptChunk; at the end when the field changed since or was never used); a prompt
+ * preset replaces the field; a combo goes by the use of its members (combo-apply.ts) or,
  * on request, all into this field; an artist pick shows its recipe first and applies it on 应用这套配方. Every step can
  * be undone from its toast while the fields it touched are unchanged since (guarded-undo.ts).
  */
-export function PromptLibraryPicker({ open, anchor, onClose, field, scope = 'base', comboScope, value, read, onChange, onTemplate, characterId, characterNumber, initialTab = 'tags' }: {
+export function PromptLibraryPicker({ open, anchor, onClose, field, scope = 'base', comboScope, value, read, onChange, caret, onTemplate, characterId, characterNumber, initialTab = 'tags' }: {
   open: boolean; anchor: RefObject<HTMLElement | null>; onClose(): void; field: PickerField; scope?: RecipeScope;
   /** Where a combo's members go (default: the recipe scope; legacyInpaint when the field is the legacy inpaint prompt). */
   comboScope?: ComboScope;
@@ -92,6 +93,8 @@ export function PromptLibraryPicker({ open, anchor, onClose, field, scope = 'bas
   /** The field's value now (for the undo); default: value as rendered. */
   read?: () => string;
   onChange(next: string): void;
+  /** The field's caret (usePromptCaret): insertions go where it last was. */
+  caret?: PromptCaret;
   onTemplate?(template: PromptTemplate): void; characterId?: string; characterNumber?: number; initialTab?: PromptTab;
 }) {
   const { t } = useUiText();
@@ -110,16 +113,23 @@ export function PromptLibraryPicker({ open, anchor, onClose, field, scope = 'bas
     onChange(next);
     showStepToast(t, message, { read: readField, after: next, restore: () => onChange(before) });
   };
+  // Inserted one after another, each after the previous one.
+  const insert = (text: string, name: string) => {
+    const now = readField();
+    const next = insertPromptChunk(now, text, caret?.span(now) ?? null);
+    apply(next.text, t('cv.lib.inserted', { name }));
+    caret?.place(next.text, next.caret, next.caret);
+  };
   const pick = (item: AssetItem) => {
     const name = itemTitle(item);
     // A preset replaces the field and closes the picker; tags and snippets can be added one after another.
     if (item.kind === 'positive_preset') { apply(insertionText(item), t('cv.lib.replaced', { name })); onClose(); }
-    else apply(appendPromptChunk(readField(), insertionText(item)), t('cv.lib.inserted', { name }));
+    else insert(insertionText(item), name);
   };
   const insertAll = (item: AssetItem) => {
     const text = safeText(item);
     if (!text) { showToast({ message: t('cv.combo.badWeight'), tone: 'warn' }); return; }
-    apply(appendPromptChunk(readField(), text), t('cv.lib.inserted', { name: itemTitle(item) }));
+    insert(text, itemTitle(item));
   };
   return <>
     <Popover open={open} anchor={anchor} onClose={onClose} label={t('cv.lib.title')} width={392} className="cv-lib-pop">
@@ -137,7 +147,7 @@ export function PromptLibraryPicker({ open, anchor, onClose, field, scope = 'bas
           : current === 'artists'
             ? <ArtistList key="artists" query={query} onApplied={onClose} />
             : <KindList key={current} tab={current} query={query} onImages={id => { onClose(); setImagesFor(id); }} onPick={pick} />}
-      {current === 'tags' && <DanbooruSearch query={query} onInsert={(text, name) => apply(appendPromptChunk(readField(), text), t('cv.lib.inserted', { name }))} />}
+      {current === 'tags' && <DanbooruSearch query={query} onInsert={insert} />}
       <div className="cv-pop-foot">
         {current === 'presets' && <Button size="sm" variant="ghost" icon="plus" onClick={() => { onClose(); setSaving(true); }}>{t('cv.lib.saveCurrent')}</Button>}
         {current === 'templates'
@@ -314,6 +324,7 @@ function KindList({ tab, query, onPick, onImages }: { tab: Exclude<PromptTab, 't
     {list.items.map(item => {
       const use = item.kind === 'tag' ? tagTarget(item, t) : '';
       return <div key={`${item.kind}:${item.id}`} className="cv-pop-item" onMouseEnter={() => setHovered(item.id)} onMouseLeave={() => setHovered(value => value === item.id ? '' : value)}>
+        {item.kind === 'tag' && item.preview && <span className="cv-lib-thumb" aria-hidden="true"><Thumb api={api()} item={item} icon="tag" /></span>}
         <button type="button" className="cv-pop-main" onClick={() => onPick(item)} title={t(replaces ? 'cv.lib.replaceTip' : 'cv.lib.addTip')} data-testid={`cv-lib-item-${item.id}`}>
           <b>{itemTitle(item)}</b>{text(item) !== itemTitle(item) && <span className="ui-mono">{text(item)}</span>}
         </button>
@@ -409,7 +420,7 @@ export function imagePickerRequest(tab: ImageTab, query: string, group: string |
  */
 export function LibraryImagePicker({ open, anchor, onClose, purpose, mode = 'i2i' }: { open: boolean; anchor: RefObject<HTMLElement | null>; onClose(): void; purpose: PickerPurpose; mode?: GenerationSourceMode }) {
   const { t, language } = useUiText();
-  const [tab, setTab] = useState<ImageTab>('references');
+  const [tab, setTab] = useState<ImageTab>(purpose === 'source' ? 'history' : 'references');
   const [group, setGroup] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const shownQuery = useDebounced(query);

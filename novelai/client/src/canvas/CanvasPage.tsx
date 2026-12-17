@@ -8,6 +8,8 @@ import { DraftLayer } from './DraftReview';
 import { PromptSection, StyleSection } from './sections/prompt';
 import { CharactersSection } from './sections/characters';
 import { ReferencesSection } from './sections/references';
+import { I2ISettings, prepareCanvasSource } from './sections/source';
+import { ParagraphIndex, type ParagraphId } from './controls';
 import { ParamStrip } from './sections/params';
 import { InpaintSettings, useInpaintBlock } from './sections/inpaint';
 import { DirectorSettings, EnhanceSettings, UpscaleSettings, runEnhance, useEnhanceTarget, useUpscaleTarget } from './sections/post';
@@ -24,21 +26,27 @@ export function CanvasPage({ inpaintStage }: CanvasPageProps) {
   const page = useRef<HTMLElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  useLayoutEffect(() => { setOpen(false); scroll.current?.scrollTo(0, 0); }, [mode]);
+  const [index] = useState(() => new Map<string, () => void>());
+  const manuscript = mode === 't2i' || mode === 'i2i';
+  const sheet = manuscript ? 'manuscript' : mode;
+  useLayoutEffect(() => { setOpen(false); scroll.current?.scrollTo(0, 0); }, [sheet]);
+  useLayoutEffect(() => { if (mode !== 't2i') void prepareCanvasSource(); }, [mode]);
   return <div className="ui-scope cv-page" data-testid="canvas-page" data-mode={mode}>
     <Stage inpaintStage={inpaintStage} overlay={<DraftLayer />} />
     <Binding column={page} />
-    <aside ref={page} className="cv-right" aria-labelledby="cv-heading" data-testid="cv-right" style={{ width: width === WS_RIGHT_DEFAULT ? undefined : width }}>
+    <aside ref={page} className="cv-right" aria-labelledby="cv-heading" data-testid="cv-right" style={{ width: width ?? undefined }}>
       <ModeSwitch />
+      {manuscript && <ManuscriptNav onJump={id => index.get(id)?.()} />}
+      {mode === 'i2i' && <I2ISettings />}
       <div className="cv-leaf">
-        <div ref={scroll} className="cv-scroll" data-testid="cv-scroll" inert={open}>
-          {mode === 't2i' || mode === 'i2i' ? <>
+        <div ref={scroll} className="cv-scroll" data-testid="cv-scroll">
+          {manuscript ? <ParagraphIndex.Provider value={index}>
             <PromptSection />
             <StyleSection />
             <CharactersSection />
             <PromptSection negative />
             <ReferencesSection />
-          </> : mode === 'inpaint' ? <InpaintSettings />
+          </ParagraphIndex.Provider> : mode === 'inpaint' ? <InpaintSettings />
             : mode === 'enhance' ? <EnhanceSettings />
             : mode === 'upscale' ? <UpscaleSettings />
             : <DirectorSettings />}
@@ -48,6 +56,25 @@ export function CanvasPage({ inpaintStage }: CanvasPageProps) {
       <ModeGenerateBar mode={mode} />
     </aside>
   </div>;
+}
+
+/** The navigation stays put above the scrolling manuscript. Count code points as in the field footer. */
+function ManuscriptNav({ onJump }: { onJump(id: ParagraphId): void }) {
+  const { t } = useUiText();
+  const positive = useAppStore(state => Array.from(state.params.positivePrompt).length);
+  const style = useAppStore(state => Array.from(state.params.stylePrompt).length);
+  const chars = useAppStore(state => state.charCaptions.length);
+  const negative = useAppStore(state => Array.from(state.params.negativePrompt).length);
+  const references = useAppStore(state => state.vibeImages.length + state.preciseReferences.length);
+  const entries: [ParagraphId, string, number][] = [
+    ['cv-prompt', t('cv.tab.pos'), positive], ['cv-style', t('cv.style'), style], ['cv-characters', t('cv.chars'), chars],
+    ['cv-neg', t('cv.tab.neg'), negative], ['cv-references', t('cv.nav.refs'), references],
+  ];
+  return <nav className="cv-paragraphs" aria-label={t('cv.nav.label')} data-testid="cv-paragraphs">
+    {entries.map(([id, label, count]) => <button type="button" key={id} onClick={() => onJump(id)} data-testid={`jump-${id}`}>
+      {label}<small className="ui-num">{count}</small>
+    </button>)}
+  </nav>;
 }
 
 /** The right sheet grows to the left. Read its rendered width, including the responsive default. */
@@ -89,14 +116,13 @@ function ModeGenerateBar({ mode }: { mode: ReturnType<typeof useCanvasMode> }) {
   const enhance = useEnhanceTarget();
   const upscale = useUpscaleTarget();
   const enhanceScale = useAppStore(state => state.enhanceScale);
-  const enhanceMagnitude = useAppStore(state => state.enhanceMagnitude);
   const hasSource = useAppStore(state => !!state.workbenchImage);
   const noSource = hasSource ? '' : t('cv.gen.noImage');
   if (mode === 't2i') return <GenerateBar feature="generate" onRun={() => void store.getState().generate()} />;
   if (mode === 'i2i') return <GenerateBar feature="i2i" disabled={!hasSource} disabledReason={noSource} onRun={() => void store.getState().generateI2I()} />;
   if (mode === 'inpaint') return <GenerateBar feature="inpaint" showCount={false} label={t('cv.ip.run')} onRun={() => void store.getState().inpaint()} disabled={!!inpaintBlock} disabledReason={inpaintBlock} />;
   if (mode === 'enhance') return <GenerateBar feature="i2i" label={enhanceScale === 'max' ? t('cv.pp.run.enhanceMax') : t('cv.pp.run.enhance', { scale: String(enhanceScale) })} onRun={() => void runEnhance()} disabled={enhance.tooLarge || !hasSource} disabledReason={enhance.reason || noSource}
-    quoteOverride={{ enhance: true, ...(enhance.max && enhance.input ? { max: { width: enhance.input.width, height: enhance.input.height, strength: Math.min(0.48, 0.10 + enhanceMagnitude * 0.034) } } : {}) }} />;
+    quoteOverride={enhance.request ?? undefined} />;
   if (mode === 'upscale') return <GenerateBar feature="upscale" showCount={false} label={t('cv.pp.run.upscale', { scale: String(upscale.scale) })} onRun={() => void store.getState().upscaleCurrentImage()} disabled={upscale.tooLarge || !hasSource} disabledReason={upscale.reason || noSource} />;
   return <GenerateBar feature="director" showCount={false} label={t('cv.pp.run.director')} onRun={() => void store.getState().runDirectorTool()} disabled={!hasSource} disabledReason={noSource} />;
 }

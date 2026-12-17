@@ -22,17 +22,17 @@ export function adoptProof(controller: WorkspaceController, item: HistoryItem) {
   return null;
 }
 
-export function AdoptProofButton({ item }: { item: HistoryItem }) {
+export function AdoptProofButton({ item, preview = false }: { item: HistoryItem; preview?: boolean }) {
   const controller = useWorkspaceController();
   const { t, language } = useUiText();
   const [review, setReview] = useState<ReturnType<typeof adoptProof>>(null);
   const adopt = () => {
     if (!controller) return;
     try { setReview(adoptProof(controller, item)); }
-    catch (error) { showToast({ message: historyApplyErrorText(error, t, language), tone: 'warn' }); }
+    catch (error) { showToast({ message: historyApplyErrorText(error, t, language, preview), tone: 'warn' }); }
   };
   return <>
-    <Button size="sm" variant="agent" title={t('cv.proof.kept')} disabled={!controller} onClick={adopt} data-testid="proof-adopt">{t('cv.proof.adopt')}</Button>
-    {review && <HistoryParametersDialog {...review} onClose={() => setReview(null)} />}
+    <Button size="sm" variant="agent" title={t('cv.proof.kept')} disabled={!controller} onClick={adopt} data-testid="proof-adopt">{t(preview ? 'cv.proof.adoptPreview' : 'cv.proof.adopt')}</Button>
+    {review && <HistoryParametersDialog {...review} preview={preview} onClose={() => setReview(null)} />}
   </>;
 }

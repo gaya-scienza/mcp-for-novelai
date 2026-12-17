@@ -169,7 +169,7 @@ export function DraftLayer() {
 }
 
 /** The last transaction follows the user; only its own proof swaps Adopt for the confirmation. */
-export function DraftUndoChip({ candidateId, children }: { candidateId?: string; children?: ReactNode }) {
+export function DraftUndoChip({ candidateId, preview = false, children }: { candidateId?: string; preview?: boolean; children?: ReactNode }) {
   const { t } = useUiText();
   const controller = useWorkspaceController();
   const view = useWorkspaceView(controller);
@@ -181,7 +181,7 @@ export function DraftUndoChip({ candidateId, children }: { candidateId?: string;
   return <>
     <button type="button" className="cv-hact cv-undo-chip" title={t(adopted ? 'hp.undoAdoptionTip' : 'cv.draft.undoTip')} data-testid="cv-draft-undo" onClick={() => undoLastApplied(controller, applied, name)}>
       <Icon name={current ? 'check' : 'undo'} size={13} />
-      {current ? <>{t('hp.adopted')} · <u>{t('cv.draft.undo')}</u></> : t(adopted ? 'hp.undoAdoption' : 'cv.draft.undoChip')}
+      {current ? <>{t(preview ? 'cv.proof.previewAdopted' : 'hp.adopted')} · <u>{t('cv.draft.undo')}</u></> : t(adopted ? 'hp.undoAdoption' : 'cv.draft.undoChip')}
     </button>
     {!current && children}
   </>;

@@ -1,12 +1,9 @@
-import { useRef, useState, type ReactNode } from 'react';
-import clsx from 'clsx';
-import { Icon, Seg, showToast } from '../../ui';
+import { useRef, useState } from 'react';
+import { Button, Icon, MenuButton, Seg, showToast, type MenuEntry } from '../../ui';
 import { useUiText } from '../../ui/i18n';
 import { useAppStore } from '../../store';
 import { hostErrorText } from '../../host-errors';
-import { droppedImagePath, hasDraggedFiles } from '../../drag-drop';
 import { stageImageInput, type ActionImage } from '../../app/ImageActions';
-import { fileOrigin } from '../../asset-library/reference-input';
 import { originLabel } from '../../library/input-labels';
 import type { InputOrigin } from '../../types';
 import type { GenerationSourceMode } from '../../workspace/source-selection';
@@ -19,77 +16,68 @@ export const imageName = (filePath?: string) => (filePath ?? '').split(/[\\/]/).
 /** The name of a prepared working copy is its id (a UUID): not worth showing. */
 export const shownName = (filePath?: string) => { const name = imageName(filePath); return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(name) ? '' : name; };
 
-/** Stages an image as the source of a mode through the canvas's source draft (as every old entry did). */
-export function useStageSource(mode: GenerationSourceMode) {
-  const { language } = useUiText();
+/** Automatic handoff never runs metadata recovery or replaces an existing editing surface. */
+export function prepareCanvasSource() {
+  const { workbenchImage, currentImage, inpaintMask, loadWorkbenchFromPath } = useAppStore.getState();
+  if (!workbenchImage && !inpaintMask && currentImage?.filePath) {
+    return loadWorkbenchFromPath(currentImage.filePath, { adoptCurrent: true });
+  }
+}
+
+/** A single source chooser: in the caption (including Inpaint's footer), or centered on an empty plate. */
+export function SourceControl({ mode, empty = false }: { mode: GenerationSourceMode; empty?: boolean }) {
+  const { t, language } = useUiText();
+  const source = useGenerationSource(mode);
+  const current = useAppStore(state => state.currentImage);
+  const clear = useAppStore(state => state.clearWorkbenchImage);
+  const generating = useAppStore(state => state.isGenerating);
+  const input = useRef<HTMLInputElement>(null);
+  const anchor = useRef<HTMLSpanElement>(null);
   const [busy, setBusy] = useState(false);
+  const [picker, setPicker] = useState(false);
   const stage = (image: ActionImage | File, origin?: InputOrigin) => {
     setBusy(true);
     void stageImageInput(image, mode, origin).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' })).finally(() => setBusy(false));
   };
-  return { busy, stage };
+  const different = current?.filePath && current.filePath !== source?.filePath;
+  const label = t(busy ? 'cv.src.preparing' : source ? 'cv.src.replace' : 'cv.src.pick');
+  const entries: MenuEntry[] = [
+    ...(different ? [{ id: 'current', label: t('cv.src.useCurrent'), icon: 'canvas' as const, onSelect: () => stage(current, { kind: 'canvas' }) }] : []),
+    { id: 'gallery', icon: 'library', label: t('cv.lib.srcBtn'), onSelect: () => setPicker(true) },
+    { id: 'file', icon: 'folder', label: t('cv.src.local'), onSelect: () => input.current?.click() },
+    ...(source ? [{ kind: 'separator' as const, id: 'sep' }, { id: 'clear', label: t('cv.src.clear'), danger: true, onSelect: () => void clear() }] : []),
+  ];
+  const origin = source?.origin && source.origin.kind !== 'canvas' ? originLabel(t, source.origin) : undefined;
+  return <span ref={anchor} className="cv-src" data-testid="cv-source" data-image-input-area title={generating ? t('cv.img.busy') : undefined}>
+    <input ref={input} type="file" hidden disabled={busy || generating} accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) stage(file); }} />
+    {empty ? <>
+      <Button icon="folder" disabled={busy || generating} onClick={() => input.current?.click()} data-testid="cv-source-pick">{label}</Button>
+      <Button icon="library" variant="ghost" disabled={busy || generating} aria-expanded={picker} onClick={() => setPicker(!picker)} data-testid="cv-source-library">{t('cv.src.gallery')}</Button>
+    </> : <>
+      {source && <span className="cv-src-state" title={origin ?? source.filePath}>
+        {different && mode !== 'inpaint' && <img src={source.fileUrl} alt="" />}
+        <span className="ui-num">{t('cv.src')} {source.width}×{source.height}</span>
+        {origin && <span className="cv-ref-origin" data-testid="cv-source-origin">{origin}</span>}
+      </span>}
+      <MenuButton entries={entries} label={label} minWidth={200} placement="top-start">{trigger =>
+        <button {...trigger} type="button" className="cv-hact" disabled={busy || generating} data-testid={source ? 'cv-source-replace' : 'cv-source-pick'}>{label}<Icon name="down" size={12} /></button>}
+      </MenuButton>
+    </>}
+    {picker && <LibraryImagePicker purpose="source" open anchor={anchor} onClose={() => setPicker(false)} mode={mode} />}
+  </span>;
 }
 
-/**
- * The source image of an image mode (prototype 16's 源图 card): replace it from a file or by dropping one, use the
- * canvas's current image, or remove it. Staging goes through the canvas's source draft (stageImageInput), as before.
- */
-export function SourceCard({ mode, next }: { mode: GenerationSourceMode; next?: ReactNode }) {
+/** The manuscript owns the next redraw policy; the actual input stays under the plate. */
+export function I2ISettings() {
   const { t } = useUiText();
-  const source = useGenerationSource(mode);
-  const current = useAppStore(state => state.currentImage);
-  const clear = useAppStore(state => state.clearWorkbenchImage);
-  const { busy, stage } = useStageSource(mode);
-  const input = useRef<HTMLInputElement>(null);
-  const libraryButton = useRef<HTMLButtonElement>(null);
-  const [over, setOver] = useState(false);
-  const [picker, setPicker] = useState(false);
-  const canUseCurrent = !!current?.filePath && current.filePath !== source?.filePath;
-  return <div className={clsx('cv-src', over && 'is-over', !source && 'is-empty')} data-testid="cv-source" data-image-paste="drop" tabIndex={0}
-    onDragOver={event => { if (!hasDraggedFiles(event.dataTransfer)) return; event.preventDefault(); setOver(true); }}
-    onDragLeave={() => setOver(false)}
-    onDrop={event => {
-      if (!hasDraggedFiles(event.dataTransfer)) return;
-      event.preventDefault(); setOver(false);
-      void droppedImagePath(event.dataTransfer).then(filePath => { if (filePath) stage({ filePath }, fileOrigin(filePath)); });
-    }}>
-    <input ref={input} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) stage(file); }} />
-    <div className="cv-src-main">
-      {source ? <>
-        <img src={source.fileUrl} alt={t('cv.src')} />
-        <div className="cv-src-tx">
-          <b title={source.filePath}>{shownName(source.filePath) || t('cv.src')}</b>
-          <div className="cv-row"><span className="ui-faint ui-num">{source.width}×{source.height}</span>
-            {source.origin && source.origin.kind !== 'canvas' && <span className="cv-ref-origin" title={originLabel(t, source.origin)} data-testid="cv-source-origin">{originLabel(t, source.origin)}</span>}
-          </div>
-        </div>
-      </> : <span className="cv-src-empty ui-muted"><Icon name="upload" size={16} />{t('cv.src.empty')}</span>}
-      <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => input.current?.click()} data-testid={source ? 'cv-source-replace' : 'cv-source-pick'}>{t(busy ? 'cv.src.preparing' : source ? 'cv.src.replace' : 'cv.src.pick')}</button>
-      {source && <button type="button" className="cv-iconbtn" aria-label={t('cv.src.clear')} title={t('cv.src.clear')} onClick={() => void clear()}><Icon name="x" size={14} /></button>}
-    </div>
-    <div className="cv-src-more">
-      {next && <div className="cv-src-next" title={t('cv.src.nextHint')}>{next}</div>}
-      {canUseCurrent && <button type="button" className="cv-hact" disabled={busy} onClick={() => stage(current!, { kind: 'canvas' })} data-testid="cv-source-current" title={t('cv.src.useCurrent')}>{t('cv.src.current')}</button>}
-      <button ref={libraryButton} type="button" className="cv-hact" disabled={busy} aria-expanded={picker} title={t('cv.lib.srcBtn')} onClick={() => setPicker(open => !open)} data-testid="cv-source-library"><Icon name="library" size={13} />{t('cv.fromLib')}</button>
-    </div>
-    <LibraryImagePicker purpose="source" open={picker} anchor={libraryButton} onClose={() => setPicker(false)} mode={mode} />
-  </div>;
-}
-
-/** Img2Img: the source card, where the next image starts from, and strength. */
-export function I2ISourceSection() {
-  const { t } = useUiText();
-  const i2iParams = useAppStore(state => state.i2iParams);
+  const strength = useAppStore(state => state.i2iParams.strength);
   const setI2IParam = useAppStore(state => state.setI2IParam);
   const sourceMode = useAppStore(state => state.i2iSourceMode);
   const setSourceMode = useAppStore(state => state.setI2ISourceMode);
-  return <section data-testid="cv-i2i-source" className="cv-stage-source" aria-label={t('cv.src')}>
-    <SourceCard mode="i2i" />
-    <div>
-      <div title={t('cv.src.nextHint')}><Seg<'original' | 'latest'> size="sm" label={t('cv.src.next')} value={sourceMode} onChange={setSourceMode} options={[
-        { value: 'original', label: t('cv.src.original') }, { value: 'latest', label: t('cv.src.latest') },
-      ]} /></div>
-      <SliderField inline label={t('cv.i2i.strength')} value={i2iParams.strength} min={0} max={1} step={0.01} onChange={value => setI2IParam('strength', value)} testId="cv-i2i-strength" />
-    </div>
+  return <section data-testid="cv-i2i-settings" className="cv-redraw" aria-label={t('cv.mode.i2i')}>
+    <SliderField inline label={t('cv.i2i.strength')} value={strength} min={0} max={1} step={0.01} onChange={value => setI2IParam('strength', value)} testId="cv-i2i-strength" />
+    <div className="cv-src-next" title={t('cv.src.nextHint')}><span>{t('cv.src.continue')}</span><Seg<'original' | 'latest'> size="sm" label={t('cv.src.next')} value={sourceMode} onChange={setSourceMode} options={[
+      { value: 'original', label: t('cv.src.original') }, { value: 'latest', label: t('cv.src.latest') },
+    ]} /></div>
   </section>;
 }

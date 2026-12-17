@@ -15,7 +15,13 @@ describe("desktop UI consistency guards", () => {
   it("keeps prompt weights editable and locates characters on the output plate, not in the manuscript", () => {
     const read = (file: string) => fs.readFileSync(path.join(projectRoot, "src/canvas", file), "utf8");
     const prompt = read("sections/prompt.tsx");
-    for (const op of ["+", "-"]) expect(prompt).toContain(`setTagLevelInPrompt(value, index, tag.level ${op} 1)`);
+    expect(prompt.match(/<PromptWeight value=/g)).toHaveLength(2);
+    const weights = read("PromptWeight.tsx");
+    expect(weights).toContain("weightTarget(value, tokens, span.start, span.end)");
+    expect(weights).toContain("applyWeight(value, target, weight, span.start, span.end)");
+    expect(weights).toContain("caret.place(next.text, next.start, next.end)");
+    expect(read("PromptTextarea.tsx")).toContain("!completionFresh(anchor, field)");
+    expect(read("LibraryPicker.tsx")).toContain("insertPromptChunk(now, text, caret?.span(now) ?? null)");
     const overlay = read("PositionOverlay.tsx");
     expect(overlay).toContain("useCanvasSize(");
     expect(overlay).toContain("setPointerCapture(");

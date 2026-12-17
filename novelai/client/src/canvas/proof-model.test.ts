@@ -4,7 +4,9 @@ import { batch, item } from '../queue/test-batch';
 import { useShellRoute } from '../shell/route';
 import { useAppStore } from '../store';
 import { consumeProofIntent, openProofInCanvas, useProofIntent } from './proof-intent';
-import { adjacentProof, advanceProofFeed, arrangeProofs, pinProof, proofOriginal, proofResults, proofRows, RECENT, selectProof, type FixedImage } from './proof-model';
+import { adjacentProof, advanceProofFeed, arrangeProofs, machineName, pinProof, proofTurn, proofOriginal, proofResults, proofRows, RECENT, selectProof, withAnchors, type FixedImage, type ProofRow } from './proof-model';
+import { draftRecipe, historyRecipe, recipeDiff, recipeSummary } from './proof-recipe';
+import type { GenerateParams, HistoryItem } from '../types';
 
 const tile = (id: string, payload = {}, createdAt = '2026-03-05T09:00:00Z') => ({ kind: 'history', id, name: `Image ${id}`, revision: 7,
   createdAt, payload: { id, width: 896, height: 1152, ...payload }, preview: { assetId: 'thumbnail', role: 'preview', cacheKey: id } }) as AssetItem;
@@ -57,6 +59,120 @@ describe('proof shelf across days and queue notifications', () => {
     expect([...arrangeProofs(frozen, hydrated, false).pendingNew]).toEqual(['x']);
     expect(arrangeProofs(null, hydrated, true).order).toEqual(['x', 'm']);
     expect(arrangeProofs(initial, hydrated, false).order).toEqual(['x', 'm']);
+  });
+});
+
+const day = (n: number) => `2026-03-${String(n).padStart(2, '0')}T09:00:00Z`;
+const slot = (id: string, n: number): ProofRow => ({ id, agent: false, createdAt: day(n), width: 832, height: 1216 });
+
+describe('paging and anchors on a held shelf', () => {
+  it('does not strand the reader on an anchor when the first list page arrives after its original', () => {
+    const old = slot('old', 1);
+    const first = arrangeProofs(null, [old], true);
+    const held = arrangeProofs(first, [slot('a', 20), slot('b', 19), old], true, new Set(['old']));
+    expect(held.order).toEqual(['a', 'b', 'old']);
+    expect(held.pendingNew.size).toBe(0);
+    expect(adjacentProof(held.order, 'old', -1)).toBe('b');
+  });
+
+  it('extends the tail with the next page instead of holding it back as new, while real arrivals still wait', () => {
+    const first = arrangeProofs(null, [slot('d', 20), slot('c', 19)], false);
+    // The reader scrolled to the end (held). The next page arrives together with a new proof at the head.
+    const fresh = [slot('new', 28), slot('d', 20), slot('c', 19), slot('b', 12), slot('a', 11)];
+    const paged = arrangeProofs(first, fresh, true);
+    expect(paged.order).toEqual(['d', 'c', 'b', 'a']);
+    expect([...paged.pendingNew]).toEqual(['new']);
+    // A tie with the frozen tail belongs to the page, not the head.
+    expect(arrangeProofs(first, [...fresh.slice(1, 3), slot('tie', 19)], true).order).toEqual(['d', 'c', 'tie']);
+    // A pending arrival stays pending, even once the reader lets go; only the explicit merge (a fresh arrangement) takes it.
+    expect([...arrangeProofs(paged, fresh, true).pendingNew]).toEqual(['new']);
+    expect(arrangeProofs(paged, fresh, false).order).toEqual(['d', 'c', 'b', 'a']);
+    expect(arrangeProofs(null, fresh, true).order).toEqual(['new', 'd', 'c', 'b', 'a']);
+  });
+
+  it('places a long page iteratively, without moving a frozen slot', () => {
+    const first = arrangeProofs(null, [slot('head', 28)], false);
+    const page = Array.from({ length: 5000 }, (_, index) => ({ ...slot(`p${index}`, 1), createdAt: `2026-01-01T00:00:${String(index).padStart(5, '0')}` })).reverse();
+    const order = arrangeProofs(first, [slot('head', 28), ...page], true).order;
+    expect(order[0]).toBe('head');
+    expect(order).toHaveLength(5001);
+    expect(order.at(-1)).toBe('p0');
+  });
+
+  it('gives a print opened from outside the page a slot at its time, so the arrows return to it', () => {
+    const rows = [slot('d', 20), slot('c', 19), slot('b', 12)];
+    expect(withAnchors(rows, [slot('mid', 15)]).map(row => row.id)).toEqual(['d', 'c', 'mid', 'b']);
+    expect(withAnchors(rows, [slot('old', 1), { ...slot('unknown', 0), createdAt: '' }]).map(row => row.id)).toEqual(['d', 'c', 'b', 'old', 'unknown']);
+    expect(withAnchors(rows, [slot('c', 19)])).toEqual(rows);
+    const held = arrangeProofs(arrangeProofs(null, rows, false), withAnchors(rows, [slot('mid', 15)]), true, new Set(['mid']));
+    expect(held.order).toEqual(['d', 'c', 'mid', 'b']);
+    expect(held.pendingNew.size).toBe(0);
+    expect(adjacentProof(held.order, 'mid', 1)).toBe('b');
+    expect(adjacentProof(held.order, 'b', -1)).toBe('mid');
+  });
+
+  it('measures the frozen tail from listed slots only, so an old anchor does not hold back the next page', () => {
+    const anchors = new Set(['old']);
+    const page = [slot('d', 20), slot('c', 19)];
+    const held = arrangeProofs(null, withAnchors(page, [slot('old', 1)]), false, anchors);
+    expect(held.order).toEqual(['d', 'c', 'old']);
+    // The next page (newer than the anchor, older than the listed tail) slots in before the anchor; older rows after it.
+    const next = withAnchors([...page, slot('b', 12), slot('a', 11), slot('older', 0)], [slot('old', 1)]);
+    const paged = arrangeProofs(held, [slot('new', 28), ...next], true, anchors);
+    expect(paged.order).toEqual(['d', 'c', 'b', 'a', 'old', 'older']);
+    expect([...paged.pendingNew]).toEqual(['new']);
+  });
+
+  it('waits for the next page at the listed end, but turns at once from an anchor outside the page', () => {
+    const order = ['d', 'c', 'b', 'old'];
+    expect(proofTurn(order, 'b', 1, { more: true, outside: false })).toEqual({ next: 'old', load: true });
+    expect(proofTurn(['d', 'c', 'b'], 'b', 1, { more: true, outside: false })).toEqual({ next: null, load: true });
+    expect(proofTurn(['d', 'c', 'b'], 'b', 1, { more: false, outside: false })).toEqual({ next: 'd', load: false });
+    // From an anchor past 16k unloaded prints: no page requests, and the arrows wrap instead of stalling.
+    expect(proofTurn(order, 'old', 1, { more: true, outside: true })).toEqual({ next: 'd', load: false });
+    expect(proofTurn(order, 'old', -1, { more: true, outside: true })).toEqual({ next: 'b', load: false });
+    expect(proofTurn(order, 'd', -1, { more: true, outside: false })).toEqual({ next: 'old', load: false });
+    const long = Array.from({ length: 20 }, (_, index) => `p${index}`);
+    expect(proofTurn(long, 'p2', 1, { more: true, outside: false })).toEqual({ next: 'p3', load: false });
+    expect(proofTurn(long, 'p14', 1, { more: true, outside: false }).load).toBe(true);
+    expect(proofTurn(['a', 'b'], 'b', 1, { more: false, outside: false, skip: 'a' }).next).toBeNull();
+  });
+
+  it('recognizes only the output template as a machine name', () => {
+    expect(machineName('act3_2026-12-16_01_nai-diffusion-5-full-2')).toEqual({ date: '2026-12-16' });
+    expect(machineName('2026-12-16_07_nai-diffusion-4-5-curated')).toEqual({ date: '2026-12-16' });
+    expect(machineName('2026-12-16_153012_03_nai-diffusion-3')).toEqual({ date: '2026-12-16' });
+    expect(machineName('红围巾_2026-12-16_01_nai-diffusion-5-full')).toEqual({ date: '2026-12-16' });
+    for (const name of ['Red scarf', 'act3 2026-12-16 nai-diffusion-5-full', '2026-12-16_morning', 'nai-diffusion-5-full']) expect(machineName(name)).toBeNull();
+  });
+});
+
+describe('recipe comparison', () => {
+  const params = { model: 'nai-diffusion-4-5-full', positivePrompt: '1girl, red scarf, snow', stylePrompt: 'watercolor', negativePrompt: 'lowres',
+    width: 832, height: 1216, steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler_ancestral', noiseSchedule: 'karras', seed: 7, seedMode: 'fixed',
+    ucPreset: 0, qualityPreset: 'standard', qualityToggle: true, variety: false, smea: false, transparentBackground: false } as unknown as GenerateParams;
+  const saved = (over: Partial<GenerateParams>, extra: Partial<HistoryItem> = {}) => historyRecipe({ id: 'h', params: { ...params, ...over }, actualSeed: 7, model: params.model,
+    characterSnapshot: { version: 1, captions: [{ prompt: 'girl', useCoords: false, x: .5, y: .5 }] }, ...extra } as HistoryItem)!;
+
+  it('lists changed fields in reading order and names at most four', () => {
+    const a = saved({});
+    const b = saved({ positivePrompt: '1girl, blue scarf, snow', stylePrompt: 'ink', steps: 30 }, { actualSeed: 9, characterSnapshot: { version: 1, captions: [{ prompt: 'boy', useCoords: false, x: .5, y: .5 }] } });
+    const changes = recipeDiff(a, b);
+    expect(changes.map(change => change.field)).toEqual(['positive', 'style', 'characters', 'seed', 'steps']);
+    expect(changes[0]).toMatchObject({ kind: 'text', before: '1girl, red scarf, snow', after: '1girl, blue scarf, snow' });
+    expect(changes[3]).toMatchObject({ kind: 'seed', before: { seed: 7, seedMode: 'fixed' }, after: { seed: 9, seedMode: 'fixed' } });
+    expect(recipeSummary(changes, field => field)).toBe('positive · style · characters · seed …');
+    expect(recipeDiff(a, saved({}))).toEqual([]);
+  });
+
+  it('compares against the manuscript, where a random seed is a difference, and skips what an older image never recorded', () => {
+    const manuscript = draftRecipe({ ...params, seedMode: 'random', width: 1024, height: 1024 }, [{ id: 'c', prompt: 'girl', negativePrompt: '', useCoords: false, x: .5, y: .5 }]);
+    const fields = recipeDiff(manuscript, saved({})).map(change => change.field);
+    expect(fields).toEqual(['seed', 'size']);
+    const legacy = historyRecipe({ id: 'old', params: { positivePrompt: 'snow' }, actualSeed: 7, model: 'nai-diffusion-3' } as unknown as HistoryItem)!;
+    expect(recipeDiff(legacy, saved({ positivePrompt: 'snow' })).map(change => change.field)).toEqual(['model']);
+    expect(historyRecipe({ id: 'import' } as HistoryItem)).toBeNull();
+    expect(recipeDiff(saved({ qualityToggle: false }), saved({})).map(change => change.field)).toEqual(['qualityPreset']);
   });
 });
 

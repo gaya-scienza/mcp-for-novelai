@@ -69,16 +69,52 @@ export function proofRows(items: readonly AssetItem[], results: ReadonlyMap<stri
 
 export type ProofOrder = { order: string[]; rows: Map<string, ProofRow>; pendingNew: Set<string> };
 /** Freeze slots, not their contents: an arriving thumbnail fills the same button. Keep even the last slot
- * when a full page of 200 slides out from under a reader. Explicit merge/scope change refreshes the page. */
-export function arrangeProofs(previous: ProofOrder | null, fresh: readonly ProofRow[], hold: boolean): ProofOrder {
+ * when a full page of 200 slides out from under a reader. Explicit merge/scope change refreshes the page.
+ * While frozen, only arrivals wait behind 新到: the next page (no newer than the frozen tail) extends the
+ * tail, and an anchor opened from the gallery or queue takes its place in time; neither shifts a slot. */
+export function arrangeProofs(previous: ProofOrder | null, fresh: readonly ProofRow[], hold: boolean, anchors: ReadonlySet<string> = new Set()): ProofOrder {
   const rows = new Map(fresh.map(row => [row.id, row]));
   if (!previous || !previous.order.length || (!hold && !previous.pendingNew.size)) return { order: [...rows.keys()], rows, pendingNew: new Set() };
-  const pendingNew = new Set(rows.keys());
-  for (const id of previous.order) {
-    pendingNew.delete(id);
-    if (!rows.has(id)) rows.set(id, previous.rows.get(id)!);
+  const known = new Set(previous.order);
+  let tail = '';
+  // The frozen tail is the last *listed* slot: an anchor from far outside the page would make the next page look new.
+  for (const id of previous.order) { const at = anchors.has(id) ? '' : previous.rows.get(id)?.createdAt; if (at && (!tail || at < tail)) tail = at; }
+  // A gallery jump can deliver its original before the first page. That page is not an arrival.
+  if (!tail && previous.order.every(id => anchors.has(id))) return { order: [...rows.keys()], rows, pendingNew: new Set() };
+  const pendingNew = new Set<string>();
+  // Each accepted row follows its nearest predecessor in the fresh order that already has a slot.
+  const after = new Map<string | null, string[]>();
+  let last: string | null = null;
+  for (const row of fresh) {
+    if (known.has(row.id)) { last = row.id; continue; }
+    if (anchors.has(row.id) || (tail && row.createdAt && row.createdAt <= tail && !previous.pendingNew.has(row.id))) {
+      after.set(last, [...after.get(last) ?? [], row.id]);
+      last = row.id;
+    } else pendingNew.add(row.id);
   }
-  return { order: previous.order, rows, pendingNew };
+  for (const id of previous.order) if (!rows.has(id)) rows.set(id, previous.rows.get(id)!);
+  if (!after.size) return { order: previous.order, rows, pendingNew };
+  const order: string[] = [];
+  const place = (key: string | null) => {
+    const stack = [...after.get(key) ?? []].reverse();
+    while (stack.length) { const id = stack.pop()!; order.push(id); stack.push(...[...after.get(id) ?? []].reverse()); }
+  };
+  place(null);
+  for (const id of previous.order) { order.push(id); place(id); }
+  return { order, rows, pendingNew };
+}
+
+/** A print opened by ID from outside the loaded page joins the sequence at its time (or at the end), so the arrows come back to it. */
+export function withAnchors(rows: readonly ProofRow[], anchors: Iterable<ProofRow>): ProofRow[] {
+  const out = [...rows];
+  const present = new Set(out.map(row => row.id));
+  for (const anchor of anchors) {
+    if (present.has(anchor.id)) continue;
+    present.add(anchor.id);
+    const index = anchor.createdAt ? out.findIndex(row => !!row.createdAt && row.createdAt < anchor.createdAt) : -1;
+    out.splice(index < 0 ? out.length : index, 0, anchor);
+  }
+  return out;
 }
 
 export type FixedImage = Readonly<{ id?: string; fileUrl: string; name: string; width: number; height: number; fromProof?: boolean }>;
@@ -105,6 +141,16 @@ export function adjacentProof(order: readonly string[], current: string, delta: 
   return null;
 }
 
+/** The arrows over a paged shelf: near the listed end, ask for the next page; at the listed end, wait for it rather than
+ * wrap past an unloaded tail. A print opened from outside the page is not that end: it turns (and wraps) at once. */
+export function proofTurn(order: readonly string[], current: string, delta: 1 | -1, { more, outside, skip }: { more: boolean; outside: boolean; skip?: string }) {
+  const index = order.indexOf(current);
+  const ahead = more && delta === 1 && !outside && index >= 0;
+  const load = ahead && index >= order.length - 6;
+  if (ahead && index === order.length - 1) return { next: null, load };
+  return { next: adjacentProof(order, current, delta, skip), load };
+}
+
 export function pinProof(state: OpenProof, image: FixedImage, order: readonly string[]): OpenProof {
   const bId = adjacentProof(order, state.bId, 1);
   return bId ? { kind: 'pair', a: image, bId, seq: state.seq + 1 } : { kind: 'single', anchor: image, bId: state.bId, seq: state.seq };
@@ -121,4 +167,12 @@ export function proofOriginal(detail: AssetDetail, historyId: string) {
   const handoff: WorkspaceHandoff | null = asset.id?.trim() && Number.isSafeInteger(item.revision) && item.revision > 0
     ? { historyId: item.id, historyRevision: item.revision, assetId: asset.id } : null;
   return { image, handoff, history: { ...history, id: item.id, fileUrl: asset.fileUrl } };
+}
+
+/** The default output template, `{date}_{seq}_{model}` with an optional prefix, a time and a de-duplication suffix
+ * (act3_2026-12-16_01_nai-diffusion-5-full-2). Such a name is a file name, not a title. */
+const MACHINE_NAME = /(?:^|_)(\d{4}-\d{2}-\d{2})_(?:\d{6}_)?\d{1,4}_[a-z0-9.-]*diffusion[a-z0-9.-]*$/i;
+export function machineName(name: string): { date: string } | null {
+  const match = MACHINE_NAME.exec(name.trim());
+  return match ? { date: match[1] } : null;
 }

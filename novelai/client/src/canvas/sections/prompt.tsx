@@ -5,7 +5,6 @@ import { useUiText } from '../../ui/i18n';
 import { useAppStore } from '../../store';
 import { relatedTags } from '../../related-tags';
 import { localizedTagLabel } from '../../prompt-data';
-import { splitPromptTags, parseWeightedTag, formatMultiplier, setTagLevelInPrompt } from '../../prompt-weight';
 import { normalizePrompt, DEFAULT_NORMALIZE_OPTIONS, NORMALIZE_LABELS, type NormalizeOptions } from '../../prompt-normalize';
 import { DEFAULT_MODEL_FOR_MODE, NAI_MODELS, supportsNAIModelMode, type GenerateParams, type ModelMode, type PromptTemplate } from '../../types';
 import { naiEffortOf, supportsNAIEffort, type NAIEffort } from '../../nai-effort';
@@ -16,6 +15,8 @@ import { setPromptField, useRecipe, type PositiveOverride, type RecipeScope } fr
 import { useDraftGroups, useDraftValue } from '../draft-model';
 import { DraftBadge } from '../DraftBadge';
 import { PromptLibraryPicker } from '../LibraryPicker';
+import { PromptWeight } from '../PromptWeight';
+import { insertPromptChunk, usePromptCaret } from '../prompt-caret';
 
 /** Writes a setting and reloads the settings (as the old panel did for the model family, locks and completion). */
 async function writeSetting(key: string, value: unknown) {
@@ -110,7 +111,9 @@ export function PromptSection({ scope = 'base', positive, negative = false, effo
   const autoComplete = useAppStore(state => state.settings?.autoComplete ?? true);
   const title = t(negative ? 'cv.tab.neg' : 'cv.tab.pos');
   const id = negative ? 'cv-negative' : 'cv-prompt';
-  const [weightsOpen, setWeightsOpen] = useState(false);
+  const caret = usePromptCaret();
+  // A locked negative prompt stays open; an unlocked empty one may fold to one line (the inpaint recipe has no lock).
+  const locked = useAppStore(state => negative && scope !== 'inpaint' && (state.settings?.lockNegativePrompt ?? false));
   const [tidyOpen, setTidyOpen] = useState(false);
   const [relatedOpen, setRelatedOpen] = useState(false);
   const libraryButton = useRef<HTMLButtonElement>(null), presetsButton = useRef<HTMLButtonElement>(null);
@@ -118,7 +121,6 @@ export function PromptSection({ scope = 'base', positive, negative = false, effo
   // Keep dialogs launched by the picker mounted after its popover closes.
   const lastPicker = useRef(picker);
   if (picker) lastPicker.current = picker;
-  const weightTags = useMemo(() => splitPromptTags(value).map(segment => parseWeightedTag(segment)), [value]);
   const related = useMemo(() => relatedTags(value, 8), [value]);
   const tagCount = useMemo(() => value.trim().split(',').filter(part => part.trim().length > 0).length, [value]);
   const charCount = useMemo(() => Array.from(value).length, [value]);
@@ -140,40 +142,34 @@ export function PromptSection({ scope = 'base', positive, negative = false, effo
     }
     showToast({ message: t('cv.templateDone', { name: template.name }) });
   }
-  function appendChip(tag: string) {
-    const current = value.trim();
-    setValue(current ? `${current.replace(/\s*,?\s*$/, '')}, ${tag}, ` : `${tag}, `);
+  function insertChip(tag: string) {
+    const next = insertPromptChunk(value, tag, caret.span(value));
+    setValue(next.text);
+    caret.place(next.text, next.caret, next.caret);
   }
 
-  return <Section testId={negative ? 'cv-neg' : 'cv-prompt'} title={title} className="cv-manuscript" changed={marked} badge={marked ? <DraftBadge /> : undefined}
+  return <Section testId={negative ? 'cv-neg' : 'cv-prompt'} title={title} className="cv-manuscript" changed={marked} summary={negative ? value : undefined} compact={negative && !locked} badge={marked ? <DraftBadge /> : undefined}
     headerControl={<span className="cv-count ui-faint" title={t('cv.wildcard')}>{t('cv.counts', { n: tagCount, c: charCount })}</span>}
     actions={<>
       {negative && scope === 'base' && <FieldLock which="neg" />}
       <HeadAction buttonRef={presetsButton} icon="preset" pressed={picker === 'presets'} title={t('cv.presetsTip')} onClick={() => setPicker(open => open === 'presets' ? '' : 'presets')} testId={`${id}-presets`}>{t('cv.presets')}</HeadAction>
       <HeadAction buttonRef={libraryButton} icon="library" pressed={picker === 'library'} title={t('cv.fromLibTip')} onClick={() => setPicker(open => open === 'library' ? '' : 'library')} testId={`${id}-library`}>{t('cv.fromLib')}</HeadAction>
     </>}>
-    <PromptTextarea value={value} onChange={setValue} model={params.model} enabled={autoComplete} rows={negative ? 1 : 3} testId={negative ? 'cv-negative' : 'cv-positive'}
+    <PromptTextarea value={value} onChange={setValue} caret={caret} model={params.model} enabled={autoComplete} rows={negative ? 1 : 3} testId={negative ? 'cv-negative' : 'cv-positive'}
       ariaLabel={title} placeholder={t(negative ? 'cv.negPlaceholder' : 'cv.posPlaceholder')} />
     <div className="cv-pfoot">
+      <PromptWeight value={value} caret={caret} onChange={setValue} />
       <HeadAction icon="wand" onClick={() => setTidyOpen(true)} disabled={!value.trim()}>{t('cv.tidy')}</HeadAction>
-      <HeadAction icon="filter" pressed={weightsOpen} title={t('cv.weightsTip')} onClick={() => setWeightsOpen(!weightsOpen)} disabled={!weightTags.length}>{t('cv.weights')}</HeadAction>
       {related.length > 0 && <HeadAction icon="tag" pressed={relatedOpen} onClick={() => setRelatedOpen(!relatedOpen)}>{t('cv.related')}</HeadAction>}
       <HeadAction pressed={autoComplete} title={t('cv.ac.tip')} onClick={() => void toggleAutoComplete()}>{t(autoComplete ? 'cv.ac.on' : 'cv.ac.off')}</HeadAction>
     </div>
     {medium && !isPositive && <p className="cv-note cv-note--warn" data-testid="cv-effort-neg">{t('cv.effort.negIgnored')}</p>}
-    {weightsOpen && weightTags.length > 0 && <div className="cv-weights" data-testid="cv-weights">
-      {weightTags.map((tag, index) => <div key={`${tag.core}-${index}`} className={clsx('cv-weight', tag.level > 0 && 'is-up', tag.level < 0 && 'is-down')}>
-        <button type="button" aria-label={t('cv.weightDown', { tag: tag.core })} onClick={() => setValue(setTagLevelInPrompt(value, index, tag.level - 1))}><Icon name="minus" size={12} /></button>
-        <span title={tag.raw}>{tag.core || t('cv.emptyTag')}{tag.level !== 0 && <em>{formatMultiplier(tag.level)}</em>}</span>
-        <button type="button" aria-label={t('cv.weightUp', { tag: tag.core })} onClick={() => setValue(setTagLevelInPrompt(value, index, tag.level + 1))}><Icon name="plus" size={12} /></button>
-      </div>)}
-    </div>}
-    {relatedOpen && related.length > 0 && <div className="cv-chips">{related.map(item => <button key={item.tag} type="button" className="cv-chip" aria-label={t('cv.relatedAdd', { tag: item.tag })} title={`${item.tag}: ${localizedTagLabel(item.tag, item.zh, language)}`} onClick={() => appendChip(item.tag)}>
+    {relatedOpen && related.length > 0 && <div className="cv-chips">{related.map(item => <button key={item.tag} type="button" className="cv-chip" aria-label={t('cv.relatedAdd', { tag: item.tag })} title={`${item.tag}: ${localizedTagLabel(item.tag, item.zh, language)}`} onClick={() => insertChip(item.tag)}>
         <span>{item.tag}</span><small>{localizedTagLabel(item.tag, item.zh, language)}</small>
       </button>)}</div>}
     <PromptLibraryPicker key={lastPicker.current} open={!!picker} anchor={picker === 'presets' ? presetsButton : libraryButton} onClose={() => setPicker('')} initialTab={picker === 'presets' ? 'presets' : 'tags'}
       field={isPositive ? 'positive' : 'negative'} scope={scope} comboScope={scope === 'inpaint' ? 'inpaint' : effortModel ? 'legacyInpaint' : 'base'}
-      value={value} read={fieldReader(scope, isPositive ? 'positive' : 'negative', !!positive)} onChange={setValue} onTemplate={isPositive ? applyTemplate : undefined} />
+      value={value} read={fieldReader(scope, isPositive ? 'positive' : 'negative', !!positive)} onChange={setValue} caret={caret} onTemplate={isPositive ? applyTemplate : undefined} />
     <TidyDialog open={tidyOpen} value={value} onClose={() => setTidyOpen(false)} onApply={next => { setValue(next); setTidyOpen(false); showToast({ message: t('cv.tidy.done') }); }} />
   </Section>;
 }
@@ -201,11 +197,15 @@ export function StyleSection({ scope = 'base' }: { scope?: RecipeScope } = {}) {
   const marked = useDraftGroups().has(scope === 'inpaint' ? 'inpaintStyle' : 'style');
   const presetsButton = useRef<HTMLButtonElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  return <Section testId="cv-style" title={t('cv.style')} changed={marked} badge={marked ? <DraftBadge /> : undefined} actions={<>
+  const caret = usePromptCaret();
+  const locked = useAppStore(state => scope !== 'inpaint' && (state.settings?.lockStylePrompt ?? false));
+  const setStyle = (next: string) => setPromptField(scope, 'stylePrompt', next);
+  return <Section testId="cv-style" title={t('cv.style')} summary={params.stylePrompt} compact={!locked} changed={marked} badge={marked ? <DraftBadge /> : undefined} actions={<>
     {scope === 'base' && <FieldLock which="style" />}
     <HeadAction buttonRef={presetsButton} icon="preset" pressed={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)} testId="cv-style-presets">{t('cv.presets')}</HeadAction>
   </>}>
-    <PromptTextarea value={params.stylePrompt} model={params.model} enabled={autoComplete} rows={1} ariaLabel={t('cv.style')} placeholder={t('cv.stylePlaceholder')} testId="cv-style-input" onChange={next => setPromptField(scope, 'stylePrompt', next)} />
+    <PromptTextarea value={params.stylePrompt} caret={caret} model={params.model} enabled={autoComplete} rows={1} ariaLabel={t('cv.style')} placeholder={t('cv.stylePlaceholder')} testId="cv-style-input" onChange={setStyle} />
+    <div className="cv-pfoot"><PromptWeight value={params.stylePrompt} caret={caret} onChange={setStyle} /></div>
     <StylePresetPicker scope={scope} open={pickerOpen} anchor={presetsButton} onClose={() => setPickerOpen(false)} />
   </Section>;
 }

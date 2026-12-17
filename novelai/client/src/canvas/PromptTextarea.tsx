@@ -4,6 +4,7 @@ import { useAppStore } from "../store";
 import { fmtCount, wordAtCursor } from "../text-utils";
 import { localizedCategoryLabel, tagDescription } from "../prompt-data";
 import type { TagSuggestion } from "../types";
+import { sourceOffset, usePromptCaret, type PromptCaret } from "./prompt-caret";
 
 // Pixel position of the caret inside a textarea (relative to the textarea's own
 // top-left), via a hidden mirror element — used to anchor the autocomplete
@@ -57,6 +58,17 @@ function completionPlacement(ta: HTMLTextAreaElement, cursor: number): CSSProper
   return { top: top + caret.height, maxHeight: Math.min(260, below) };
 }
 
+/** Where a completion was asked for: the text and the collapsed caret. */
+export interface CompletionAnchor { text: string; cursor: number }
+
+/**
+ * Whether completions asked at `anchor` still belong to the field: same text and the caret still collapsed at the same
+ * place. A late answer (160 ms debounce plus the lookup) or a caret moved since must not take Enter or Tab.
+ */
+export function completionFresh(anchor: CompletionAnchor | null, field: Pick<HTMLTextAreaElement, 'value' | 'selectionStart' | 'selectionEnd'>) {
+  return !!anchor && field.value === anchor.text && field.selectionStart === anchor.cursor && field.selectionEnd === anchor.cursor;
+}
+
 // ── PromptTextarea: textarea with Danbooru tag autocomplete ───────────────────
 export function PromptTextarea({
   value,
@@ -67,6 +79,7 @@ export function PromptTextarea({
   ariaLabel,
   rows,
   testId,
+  caret: shared,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -76,8 +89,12 @@ export function PromptTextarea({
   ariaLabel?: string;
   rows?: number;
   testId?: string;
+  /** The field's caret, shared with its weight control and library picker (usePromptCaret). */
+  caret?: PromptCaret;
 }) {
   const language = useAppStore((state) => state.settings?.language);
+  const own = usePromptCaret();
+  const caret = shared ?? own;
   const [suggestions, setSuggestions] = useState<TagSuggestion[]>([]);
   const [placement, setPlacement] = useState<CSSProperties>();
   const list = useRef<HTMLDivElement>(null);
@@ -85,12 +102,17 @@ export function PromptTextarea({
   const composingRef = useRef(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const anchorRef = useRef<CompletionAnchor | null>(null);
+  const seqRef = useRef(0);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
+  useEffect(() => () => cancelLookup(), []);
+  // Hand the field to its caret and apply a selection placed for the text just rendered.
+  useLayoutEffect(() => {
+    const field = taRef.current;
+    caret.field = field;
+    caret.flush();
+    return () => { if (caret.field === field) caret.field = null; };
+  }, [caret, value]);
 
   useLayoutEffect(() => {
     const menu = list.current;
@@ -102,61 +124,69 @@ export function PromptTextarea({
     }
   }, [activeIdx, suggestions]);
 
-  function clearSuggestions() { setSuggestions([]); }
+  /** Drops a scheduled or running lookup: its answer, if any, is ignored. */
+  function cancelLookup() {
+    seqRef.current++;
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }
+  function clearSuggestions() { anchorRef.current = null; setSuggestions([]); }
+
+  function track(ta: HTMLTextAreaElement) {
+    caret.track(value, sourceOffset(value, ta.selectionStart), sourceOffset(value, ta.selectionEnd));
+    if (anchorRef.current && !completionFresh(anchorRef.current, ta)) { cancelLookup(); clearSuggestions(); }
+  }
 
   function handleChange(e: ChangeEvent<HTMLTextAreaElement>) {
-    const text = e.target.value;
-    const cursor = e.target.selectionStart ?? text.length;
+    const ta = e.target;
+    const text = ta.value;
+    const cursor = ta.selectionStart ?? text.length;
+    caret.track(text, cursor, ta.selectionEnd ?? cursor);
     onChange(text);
+    cancelLookup();
+    clearSuggestions();
     setActiveIdx(0);
-    if (!enabled || composingRef.current) {
-      clearSuggestions();
-      if (timerRef.current) clearTimeout(timerRef.current);
-      return;
-    }
-
     const { word } = wordAtCursor(text, cursor);
-    if (word.length < 1) {
-      clearSuggestions();
-      if (timerRef.current) clearTimeout(timerRef.current);
-      return;
-    }
+    if (!enabled || composingRef.current || word.length < 1 || ta.selectionEnd !== cursor) return;
 
-    if (timerRef.current) clearTimeout(timerRef.current);
+    const seq = seqRef.current;
     timerRef.current = setTimeout(async () => {
       try {
         const res = await window.naiDesktop.suggestTags(model, word);
-        const ta = taRef.current;
-        if (!ta || ta.value !== text || document.activeElement !== ta) return;
-        if (res.length) setPlacement(completionPlacement(ta, cursor));
+        const field = taRef.current;
+        const anchor = { text, cursor };
+        if (seq !== seqRef.current || !field || document.activeElement !== field || !completionFresh(anchor, field) || !res.length) return;
+        anchorRef.current = anchor;
+        setPlacement(completionPlacement(field, cursor));
         setActiveIdx(0);
         setSuggestions(res.slice(0, 8));
       } catch {
-        setSuggestions([]);
+        if (seq === seqRef.current) clearSuggestions();
       }
     }, 160);
   }
 
   function applyTag(tag: string) {
     const ta = taRef.current;
-    if (!ta) return;
-    const cursor = ta.selectionStart ?? value.length;
+    if (!ta || !completionFresh(anchorRef.current, ta)) { clearSuggestions(); return; }
+    const cursor = ta.selectionStart;
     const { start } = wordAtCursor(value, cursor);
     // Extend forward to cover the rest of any partial word
     let end = cursor;
     while (end < value.length && /[\w-]/.test(value[end])) end++;
-    const after = value.slice(end).replace(/^\s*,\s*/, "").trimStart();
+    const after = value.slice(end).replace(/^[ \t]*,?[ \t]*/, "");
     const before = value.slice(0, start);
     const newVal = before + tag + ", " + after;
-    onChange(newVal);
-    clearSuggestions();
     const pos = start + tag.length + 2;
-    requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(pos, pos); });
+    clearSuggestions();
+    onChange(newVal);
+    caret.place(newVal, pos, pos);
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || composingRef.current) return;
     if (!suggestions.length) return;
+    // A list for another caret place never takes a key; the key does what it does without completions.
+    if (!completionFresh(anchorRef.current, e.currentTarget)) { clearSuggestions(); return; }
     if (e.key === "ArrowDown") { e.preventDefault(); setActiveIdx((i) => Math.min(i + 1, suggestions.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActiveIdx((i) => Math.max(i - 1, 0)); }
     else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); applyTag(suggestions[activeIdx].tag); }
@@ -175,17 +205,19 @@ export function PromptTextarea({
         value={value}
         placeholder={placeholder}
         onChange={handleChange}
+        onFocus={(event) => track(event.currentTarget)}
+        onSelect={(event) => track(event.currentTarget)}
         onKeyDown={handleKeyDown}
         onCompositionStart={() => {
           composingRef.current = true;
+          cancelLookup();
           clearSuggestions();
-          if (timerRef.current) clearTimeout(timerRef.current);
         }}
         onCompositionEnd={(event) => {
           composingRef.current = false;
           handleChange(event as unknown as ChangeEvent<HTMLTextAreaElement>);
         }}
-        onBlur={() => { if (timerRef.current) clearTimeout(timerRef.current); setTimeout(clearSuggestions, 180); }}
+        onBlur={() => { cancelLookup(); setTimeout(clearSuggestions, 180); }}
       />
       {suggestions.length > 0 && (
         <div ref={list} className="ac-dropdown" style={placement}>

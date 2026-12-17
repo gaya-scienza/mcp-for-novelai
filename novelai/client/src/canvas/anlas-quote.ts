@@ -3,19 +3,10 @@ import { useAppStore } from '../store';
 import { useGenerationSource } from './scope';
 import { adaptiveNAIImageSize } from '../nai-dimensions';
 import type { AnlasQuoteFeature, AnlasQuoteResult, PreciseReferenceType } from '../types';
+import { enhanceI2I, type EnhanceRequest } from '../workspace/generation-postprocess';
 
-/**
- * The cost shown before a manual generation (step 4b3: moved here unchanged from the old FeatureCostCard of App.tsx,
- * which now uses it as well): the same quote request for the same canvas state, re-read 250 ms after any input of the
- * quote changes. Only shows a number; the Generate click quotes again (store ensureAnlasBeforeRun) before it queues.
- */
-/**
- * Enhance: it always runs on High (drop a Medium effort from the quote); Max✨ also gives the request size and strength
- * of its click (the quote is read for the about-2× result).
- */
-export interface QuoteOverride { enhance: true; max?: { width: number; height: number; strength: number } }
-
-export function useAnlasQuote(feature: AnlasQuoteFeature, override?: QuoteOverride): { quote: AnlasQuoteResult | null; loading: boolean } {
+/** Reprice only billing inputs, never on an edit to the manuscript text. */
+export function useAnlasQuote(feature: AnlasQuoteFeature, enhance?: EnhanceRequest, disabled = false) {
   const account = useAppStore((state) => state.account);
   const params = useAppStore((state) => feature === "inpaint" && state.inpaintRecipe ? state.inpaintRecipe : state.params);
   const batchCount = useAppStore((state) => state.batchCount);
@@ -26,18 +17,18 @@ export function useAnlasQuote(feature: AnlasQuoteFeature, override?: QuoteOverri
   const inpaintMask = useAppStore((state) => state.inpaintMask);
   const upscaleScale = useAppStore((state) => state.upscaleScale);
   const directorTool = useAppStore((state) => state.directorTool);
-  const workbenchImage = useGenerationSource(override?.enhance ? 'enhance' : feature === 'generate' ? 't2i' : feature);
-  const vibeCount = useAppStore((state) => state.vibeImages.length);
+  const workbenchImage = useGenerationSource(enhance ? 'enhance' : feature === 'generate' ? 't2i' : feature);
+  const vibes = useAppStore((state) => state.vibeImages);
   // The types too: a model that has no Outfit references skips them, and they are not charged.
   const preciseTypes = useAppStore((state) => state.preciseReferences.map((reference) => reference.type).join("|"));
-  const [quote, setQuote] = useState<AnlasQuoteResult | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<{ key: string; quote: AnlasQuoteResult | null }>();
+  const enabled = !disabled && account.hasToken && (feature === 'generate' || !!workbenchImage);
   const balance = account.anlasBalance;
   const quoteKey = JSON.stringify({
     feature,
     model: params.model,
     effort: params.effort ?? "high",
-    override: override ?? null,
+    enhance,
     width: params.width,
     height: params.height,
     steps: params.steps,
@@ -54,7 +45,7 @@ export function useAnlasQuote(feature: AnlasQuoteFeature, override?: QuoteOverri
     workbenchPath: workbenchImage?.filePath ?? "",
     workbenchWidth: workbenchImage?.width ?? 0,
     workbenchHeight: workbenchImage?.height ?? 0,
-    vibeCount,
+    vibes: vibes.map(({ id, infoExtracted }) => [id, infoExtracted]),
     preciseTypes,
     hasToken: account.hasToken,
     tierLevel: account.tierLevel,
@@ -64,14 +55,12 @@ export function useAnlasQuote(feature: AnlasQuoteFeature, override?: QuoteOverri
 
   useEffect(() => {
     let cancelled = false;
-    if (!account.hasToken) {
-      setQuote(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+    if (!enabled) return;
+    const done = (quote: AnlasQuoteResult | null) => {
+      if (!cancelled) setResult({ key: quoteKey, quote });
+    };
     const timer = window.setTimeout(() => {
-      const quoteSize = override?.max ? { width: override.max.width, height: override.max.height } : feature === "inpaint" && workbenchImage
+      const quoteSize = enhance ? { width: enhance.width, height: enhance.height } : feature === "inpaint" && workbenchImage
         ? { width: workbenchImage.width, height: workbenchImage.height }
         : feature === "i2i" && i2iSizeMode === "adaptive" && workbenchImage
           ? adaptiveNAIImageSize(workbenchImage.width, workbenchImage.height, params)
@@ -83,9 +72,9 @@ export function useAnlasQuote(feature: AnlasQuoteFeature, override?: QuoteOverri
         positivePrompt: "quote",
         negativePrompt: "",
       };
-      if (override?.enhance) delete quoteParams.effort;
+      if (enhance) delete quoteParams.effort;
       const extras = {
-        vibeImages: Array.from({ length: vibeCount }, () => ({ base64: "", infoExtracted: 1, strength: 1 })),
+        vibeImages: vibes.map(({ base64, infoExtracted, strength }) => ({ base64, infoExtracted, strength })),
         charCaptions: [],
         preciseReferences: (preciseTypes ? preciseTypes.split("|") : []).map((type) => ({
           base64: "",
@@ -99,8 +88,8 @@ export function useAnlasQuote(feature: AnlasQuoteFeature, override?: QuoteOverri
           feature,
           params: quoteParams,
           extras,
-          batchCount,
-          i2iParams: override?.max ? { ...i2iParams, strength: override.max.strength, noise: 0, upscaledEnhance: true } : { ...i2iParams, noise: 0 },
+          batchCount: feature === "generate" || feature === "i2i" ? batchCount : 1,
+          i2iParams: enhance ? enhanceI2I(enhance, i2iParams.extraNoiseSeed) : i2iParams,
           inpaintStrength,
           inpaintNoise: 0,
           inpaintModel,
@@ -112,18 +101,15 @@ export function useAnlasQuote(feature: AnlasQuoteFeature, override?: QuoteOverri
             : null,
           account,
         })
-        .then((result) => {
-          if (!cancelled) setQuote(result);
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
+        .then(done, () => done(null));
     }, 250);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [quoteKey]);
+  }, [quoteKey, enabled]);
 
-  return { quote, loading };
+  // Never report the previous source, size or count during debounce or a disabled state.
+  const current = result?.key === quoteKey;
+  return { quote: enabled && current ? result.quote : null, loading: enabled && !current };
 }
