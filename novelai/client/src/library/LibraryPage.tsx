@@ -142,7 +142,14 @@ export function LibraryPage({ api, active, monitor, materials = false, capture =
   // A filtered result: image filters, or only archived items (the header says it is a filter's result).
   const filtering = (hasImageFilters(view) && (filtersActive(filters) || !!tagFilters)) || archivedFilter === 'only' || (view.type === 'category' && view.category === 'presets' && presetFilter !== 'all') || (isReferenceView(view) && (referenceFilter.group !== null || referenceFilter.mode !== 'all'));
   const images = useMemo(() => materials ? list.items.filter(item => isImageKind(item.kind)) : list.items, [materials, list.items]);
-  const others = useMemo(() => materials ? list.items.filter(item => !isImageKind(item.kind)) : [], [materials, list.items]);
+  const rawOthers = useMemo(() => materials ? list.items.filter(item => !isImageKind(item.kind)) : [], [materials, list.items]);
+  const indexView = materials && !!open && !isImageKind(open.kind);
+  const { coveredOthers, textOthers, others } = useMemo(() => {
+    if (indexView || !rawOthers.length) return { coveredOthers: [] as AssetItem[], textOthers: [] as AssetItem[], others: rawOthers };
+    const covered = rawOthers.filter(hasCover), text = rawOthers.filter(item => !hasCover(item));
+    if (!covered.length || !text.length) return { coveredOthers: covered, textOthers: text, others: rawOthers };
+    return { coveredOthers: covered, textOthers: text, others: [...covered, ...text] };
+  }, [rawOthers, indexView]);
   const visible = useMemo(() => others.length ? [...images, ...others] : images, [images, others]);
   const choices = useMemo(() => ({ models: list.summary?.models ?? [], agents: list.summary?.agents ?? [], months: list.summary?.months ?? [] }), [list.summary]);
   const order = useMemo(() => visible.map(itemKey), [visible]);
@@ -151,7 +158,6 @@ export function LibraryPage({ api, active, monitor, materials = false, capture =
   const activeKey = open && itemKey(open);
   const position = activeKey ? order.indexOf(activeKey) : -1;
   const detail = detailQuery.isPlaceholderData ? undefined : detailQuery.data;
-  const indexView = materials && !!open && !isImageKind(open.kind);
   const previousItem = position > 0 ? visible[position - 1] : undefined;
   const nextItem = position >= 0 ? visible[position + 1] : undefined;
   useEffect(() => {
@@ -564,10 +570,15 @@ export function LibraryPage({ api, active, monitor, materials = false, capture =
     }
     if (others.length) {
       if (images.length) out.push({ type: 'heading', key: 'other', label: t('lib.otherKinds') });
-      out.push({ type: 'cards', index: indexView, items: others.map(item => ({ key: itemKey(item), estimate: indexView ? () => 74 : cardEstimate(item) })) });
+      if (!indexView && coveredOthers.length && textOthers.length) {
+        out.push({ type: 'cards', index: false, items: coveredOthers.map(item => ({ key: itemKey(item), estimate: cardEstimate(item) })) });
+        out.push({ type: 'cards', index: false, items: textOthers.map(item => ({ key: itemKey(item), estimate: cardEstimate(item) })) });
+      } else {
+        out.push({ type: 'cards', index: indexView, items: others.map(item => ({ key: itemKey(item), estimate: indexView ? () => 74 : cardEstimate(item) })) });
+      }
     }
     return out;
-  }, [images, others, materials, indexView, days, lang, today, t]);
+  }, [images, others, coveredOthers, textOthers, materials, indexView, days, lang, today, t]);
   const selectedKeys = useMemo(() => new Set(selected.keys()), [selected]);
   let content: ReactNode;
   if (searchAll) content = <SearchAll active={active} api={api} query={query} archived={archivedFilter}

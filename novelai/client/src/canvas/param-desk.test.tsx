@@ -332,4 +332,3 @@ describe('the parameter strip and its desk', () => {
     expect(strip('t2i', true)).toContain('class="cv-param-desk"');
   });
 });
-

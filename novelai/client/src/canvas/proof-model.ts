@@ -171,7 +171,7 @@ export function proofOriginal(detail: AssetDetail, historyId: string) {
 
 /** The default output template, `{date}_{seq}_{model}` with an optional prefix, a time and a de-duplication suffix
  * (act3_2026-12-16_01_nai-diffusion-5-full-2). Such a name is a file name, not a title. */
-const MACHINE_NAME = /(?:^|_)(\d{4}-\d{2}-\d{2})_(?:\d{6}_)?\d{1,4}_[a-z0-9.-]*diffusion[a-z0-9.-]*$/i;
+const MACHINE_NAME = /(?:^|_)(\d{4}-\d{2}-\d{2})_(?:\d{6}_)?\d{1,4}_[a-z0-9.-]*(?:diffusion|director|upscale|augment)[a-z0-9.-]*$/i;
 export function machineName(name: string): { date: string } | null {
   const match = MACHINE_NAME.exec(name.trim());
   return match ? { date: match[1] } : null;

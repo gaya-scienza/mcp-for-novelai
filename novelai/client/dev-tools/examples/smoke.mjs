@@ -147,7 +147,7 @@ async function main(argv) {
     });
     await step('switch creative modes', async () => {
       await page.route('canvas');
-      for (const [mode, text] of [['i2i', '图生图'], ['inpaint', '局部重绘'], ['enhance', '增强'], ['upscale', '放大'], ['director', 'Director'], ['t2i', '文生图']]) {
+      for (const [mode, text] of [['i2i', '图生图'], ['inpaint', '局部重绘'], ['enhance', '增强'], ['upscale', '放大'], ['director', '图像处理'], ['t2i', '文生图']]) {
         const post = ['enhance', 'upscale', 'director'].includes(mode);
         if (post) await page.click('[data-testid="cv-post"]');
         await page.clickText(text, { within: post ? '[role="menu"]' : '[data-testid="canvas-mode-switch"]', exact: true });

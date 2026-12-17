@@ -139,11 +139,13 @@ function useManuscript(): RecipeSide {
 const ratio = (item: { width: number; height: number } | undefined) => item && item.width > 0 && item.height > 0 ? item.width / item.height : 0;
 
 /** One leaf of the spread. Both leaves share one view; each clamps it to its own print. */
-function Leaf({ side, item, id, aspect, view, onView, ready, waiting, onDecode }: {
-  side: 'A' | 'B'; item?: FixedImage; id: string; aspect: number; view: ZoomView; onView: Dispatch<SetStateAction<ZoomView>>;
+function Leaf({ browser, side, item, id, aspect, view, onView, ready, waiting, onDecode }: {
+  browser: ProofBrowser; side: 'A' | 'B'; item?: FixedImage; id: string; aspect: number; view: ZoomView; onView: Dispatch<SetStateAction<ZoomView>>;
   ready: boolean; waiting: ReactNode; onDecode?(ok: boolean): void;
 }) {
   const { t } = useUiText();
+  const plate = usePlate(browser, id || item?.id, item?.name ?? '');
+  const shownTitle = plate.machine ? [plate.author, plate.when].filter(Boolean).join(' · ') : plate.title || t('cv.src');
   const natural = { width: item?.width || aspect, height: item?.height || 1 };
   const zoom = useZoomSurface({ ratio: aspect, natural, view, onView });
   return <div className="cv-proof-pane" data-page={side} style={{ ['--ratio' as string]: aspect }}>
@@ -154,7 +156,7 @@ function Leaf({ side, item, id, aspect, view, onView, ready, waiting, onDecode }
       </div>
       {!ready && <div className="cv-proof-leaf-wait">{waiting}</div>}
     </div>
-    <div className="cv-proof-label"><b>{side}</b>{item && <><span title={item.name}>{titleOf(item.name) || t('cv.src')}</span>
+    <div className="cv-proof-label"><b>{side}</b>{item && <><span title={plate.title || item.name}>{shownTitle}</span>
       {side === 'A' && zoom.zoomed && <small className="ui-num">{t('cv.img.zoom', { n: Math.round(pixelScale(zoom.view.zoom, zoom.box, natural) * 100) })}</small>}
       <small className="ui-num">{item.width} × {item.height}</small></>}</div>
   </div>;
@@ -238,8 +240,8 @@ export function ProofViewport({ browser, proof }: { browser: ProofBrowser; proof
   return <div className="cv-proof-viewport" data-testid="proof-viewport" data-view={proof.kind} data-solo={solo ?? undefined}>
     {a ? <>
       <div className="cv-proof-panes" style={{ ['--sum' as string]: aAspect + bAspect }}>
-        {solo !== 'B' && <Leaf side="A" item={a} id={a.id ?? ''} aspect={aAspect} view={view} onView={setView} ready waiting={null} />}
-        {solo !== 'A' && <Leaf side="B" item={failed ? undefined : image} id={bId} aspect={bAspect} view={view} onView={setView} ready={ready} waiting={waiting} onDecode={decode} />}
+        {solo !== 'B' && <Leaf browser={browser} side="A" item={a} id={a.id ?? ''} aspect={aAspect} view={view} onView={setView} ready waiting={null} />}
+        {solo !== 'A' && <Leaf browser={browser} side="B" item={failed ? undefined : image} id={bId} aspect={bAspect} view={view} onView={setView} ready={ready} waiting={waiting} onDecode={decode} />}
       </div>
       <div className="cv-proof-foot">{diff}{actions}</div>
     </> : original && !failed && proof.kind === 'single' ?

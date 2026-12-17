@@ -50,9 +50,9 @@
 .lib-side h2 { display: flex; align-items: center; justify-content: space-between; margin: 28px 4px 4px 12px; font: 600 14px/1.5 var(--ui-title); letter-spacing: .04em; }
 .lib-side p { margin: 4px 12px; font-size: 12px; }
 .lib-side-row { display: flex; align-items: center; flex: none; min-width: 0; }
-.lib-side-row > .ui-iconbtn { margin-left: -30px; visibility: hidden; position: relative; }
+.lib-side-row > .ui-iconbtn { margin-left: -30px; opacity: 0; pointer-events: none; position: relative; }
 .lib-side-row:has(> .ui-iconbtn) .lib-side-item { padding-right: 32px; }
-.lib-side-row:is(:hover,:focus-within) > .ui-iconbtn, .lib-side-row > .ui-iconbtn[aria-expanded=true] { visibility: visible; }
+.lib-side-row:is(:hover,:focus-within) > .ui-iconbtn, .lib-side-row > .ui-iconbtn[aria-expanded=true] { opacity: 1; pointer-events: auto; }
 .lib-side-item { position: relative; display: flex; flex: none; align-items: center; gap: 10px; height: 38px; padding: 0 12px; color: var(--ui-text-2); border: 0; background: transparent; font-size: 14px; width: 100%; text-align: left; }
 .lib-side-item:hover { background: var(--ui-bg-3); color: var(--ui-text-1); }
 .lib-side-item[aria-current] { color: var(--ui-accent-text); background: var(--ui-bg-0); font-weight: 600; }
