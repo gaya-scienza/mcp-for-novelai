@@ -1,10 +1,29 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Button, Dialog, Icon, Spinner, showToast } from '../ui';
 import { useUiText } from '../ui/i18n';
+import { PromptReadout } from '../ui/PromptReadout';
 import type { ImageMetadataReport } from '../png-meta';
 import { applyReportToCanvas, readReport, reportFields, reportHasSettings } from '../library/image-meta';
 import { modelName, samplerName } from '../library/present';
 import './dialogs.css';
+
+export function MetadataPrompts({ fields }: { fields: ReturnType<typeof reportFields> }) {
+  const { t } = useUiText();
+  const prompt = (label: string, raw: string) => raw && <>
+    <div className="cv-read-l">{label}</div>
+    <div className="cv-read-text"><PromptReadout raw={raw} /></div>
+  </>;
+  return <>
+    {prompt(t('d.style'), fields.stylePrompt)}
+    {prompt(t('d.positive'), fields.positivePrompt)}
+    {prompt(t('d.negative'), fields.negativePrompt)}
+    {fields.characters.length > 0 && <div className="cv-read-characters">{t('imp.read.characters', { n: fields.characters.length })}</div>}
+    {fields.characters.map((caption, index) => <Fragment key={index}>
+      {prompt(t('d.char', { n: index + 1 }), caption.prompt)}
+      {prompt(t('d.charNegative', { n: index + 1 }), caption.negativePrompt)}
+    </Fragment>)}
+  </>;
+}
 
 /**
  * 图片原数据 of the canvas's image: the settings inside the file, read here by the renderer parser (png-meta.ts:
@@ -29,11 +48,9 @@ export function MetadataReader({ file, onClose }: { file: File; onClose(): void 
     <div className="cv-read" data-testid="metadata-reader">
       <div className="cv-read-img">{url ? <img src={url} alt={file.name} /> : <Icon name="image" size={28} />}</div>
       <div className="cv-read-body">
-        {report === undefined ? <p className="ui-muted" role="status"><Spinner size={14} /> {t('imp.read.reading')}</p> : !settings || !fields ? <p className="ui-muted">{t('imp.read.none')}</p> : <>
+        {report === undefined ? <p className="ui-muted" role="status"><Spinner size={14} /> {t('imp.read.reading')}</p> : !fields || (!settings && !fields.characters.length) ? <p className="ui-muted">{t('imp.read.none')}</p> : <>
           <p className="ui-faint">{t('imp.read.kind', { kind: report!.kind === 'novelai' ? 'NovelAI' : report!.kind === 'stable-diffusion' ? 'Stable Diffusion' : report!.kind === 'comfyui' ? 'ComfyUI' : report!.software || '—' })}</p>
-          {fields.stylePrompt && <><div className="cv-read-l">{t('d.style')}</div><div className="cv-read-text ui-mono">{fields.stylePrompt}</div></>}
-          {fields.positivePrompt && <><div className="cv-read-l">{t('d.positive')}</div><div className="cv-read-text ui-mono">{fields.positivePrompt}</div></>}
-          {fields.negativePrompt && <><div className="cv-read-l">{t('d.negative')}</div><div className="cv-read-text ui-mono">{fields.negativePrompt}</div></>}
+          <MetadataPrompts fields={fields} />
           <dl className="cv-read-kv">
             {fields.model && <div><dt>{t('d.p.model')}</dt><dd>{modelName(fields.model)}</dd></div>}
             {fields.width && fields.height && <div><dt>{t('d.p.size')}</dt><dd className="ui-num">{fields.width} × {fields.height}</dd></div>}
@@ -41,7 +58,6 @@ export function MetadataReader({ file, onClose }: { file: File; onClose(): void 
             {fields.cfgScale !== undefined && <div><dt>{t('d.p.cfg')}</dt><dd className="ui-num">{fields.cfgScale}</dd></div>}
             {fields.sampler && <div><dt>{t('d.p.sampler')}</dt><dd>{samplerName(fields.sampler)}</dd></div>}
             {fields.seed !== undefined && <div><dt>{t('d.p.seed')}</dt><dd className="ui-num">{fields.seed}</dd></div>}
-            {fields.characters.length > 0 && <div><dt>{t('imp.read.characters', { n: fields.characters.length })}</dt><dd className="ui-mono">{fields.characters.map(value => value.prompt).join(' | ')}</dd></div>}
           </dl>
         </>}
       </div>

@@ -9,9 +9,27 @@ import { localizedDesktopOptionLabel } from '../i18n';
  * built on the UI kit's menu, and an anchored popover. Text comes from the callers (src/ui/canvas.strings.ts).
  */
 
-export function Section({ title, badge, actions, children, className, changed, testId }: { title?: ReactNode; badge?: ReactNode; actions?: ReactNode; children?: ReactNode; className?: string; changed?: boolean; testId?: string }) {
-  return <section className={clsx('cv-sec', changed && 'cv-changed', className)} data-testid={testId}>
-    {title !== undefined || actions ? <div className="cv-sh"><span className="cv-sh-t">{title}{badge}</span>{actions ? <span className="cv-sh-a">{actions}</span> : null}</div> : null}
+interface SectionProps {
+  title?: ReactNode;
+  badge?: ReactNode;
+  headerControl?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+  variant?: 'chapter' | 'strip' | 'signature' | 'technical';
+  className?: string;
+  changed?: boolean;
+  testId?: string;
+  ref?: RefObject<HTMLElement | null>;
+}
+
+export function Section({ title, badge, headerControl, actions, children, variant = 'chapter', className, changed, testId, ref }: SectionProps) {
+  return <section ref={ref} tabIndex={ref ? -1 : undefined} className={clsx('cv-sec', `cv-sec--${variant}`, changed && 'cv-changed', className)} data-testid={testId}>
+    {title !== undefined || badge || headerControl || actions ? <div className="cv-sh">
+      {title !== undefined && <h2 className="cv-sh-t">{title}</h2>}
+      {badge}
+      {headerControl}
+      {actions && <div className="cv-sh-a">{actions}</div>}
+    </div> : null}
     {children}
   </section>;
 }
@@ -48,14 +66,14 @@ export function NumberField({ value, onCommit, normalize = next => next, min, ma
 }
 
 /** A range slider whose value is shown on the right of its label (and can be typed into the small field). */
-export function SliderField({ label, value, min, max, step, onChange, format, testId, normalize, disabled, title }: {
+export function SliderField({ label, value, min, max, step, onChange, format, testId, normalize, disabled, title, inline }: {
   label: string; value: number; min: number; max: number; step: number; onChange(next: number): void; format?: (value: number) => string; testId?: string; normalize?: (next: number) => number;
   /** Shown but fixed (for example by Medium effort); title says why. */
-  disabled?: boolean; title?: string;
+  disabled?: boolean; title?: string; inline?: boolean;
 }) {
   const percent = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
   const clamp = normalize ?? ((next: number) => Math.min(max, Math.max(min, next)));
-  return <div className="cv-pf cv-slider-field" data-testid={testId} title={title} data-disabled={disabled ? 'true' : undefined}>
+  return <div className={clsx('cv-pf cv-slider-field', inline && 'cv-slider-field--inline')} data-testid={testId} title={title} data-disabled={disabled ? 'true' : undefined}>
     <div className="cv-pf-l"><span>{label}</span>
       <NumberField className="cv-slider-num" label={label} value={value} min={min} max={max} step={step} normalize={clamp} onCommit={onChange} disabled={disabled} />
     </div>
@@ -74,7 +92,7 @@ export function optionLabel(language: unknown, value: string | number, fallback:
   return splitOptionLabel(localizedDesktopOptionLabel(language, value, fallback));
 }
 
-export interface SelectOption<T extends string | number> { value: T; label: string; hint?: string; disabled?: boolean }
+export interface SelectOption<T extends string | number> { value: T; label: string; triggerLabel?: string; hint?: string; disabled?: boolean }
 
 /** A select: a button showing the chosen label, opening a menu of the options (checked one marked). */
 export function Select<T extends string | number>({ value, options, onChange, label, className, disabled, testId, placement = 'bottom-start' }: {
@@ -83,8 +101,8 @@ export function Select<T extends string | number>({ value, options, onChange, la
   const current = options.find(option => option.value === value);
   const entries: MenuEntry[] = options.map(option => ({ id: String(option.value), label: option.label, hint: option.hint, disabled: option.disabled, checked: option.value === value, onSelect: () => onChange(option.value) }));
   return <MenuButton entries={entries} label={label} placement={placement} minWidth={220}>
-    {trigger => <button {...trigger} type="button" className={clsx('ui-input cv-select', className)} aria-label={label} disabled={disabled} data-testid={testId} data-value={String(value)}>
-      <span>{current?.label ?? String(value)}</span><Icon name="down" size={14} />
+    {trigger => <button {...trigger} type="button" className={clsx('ui-input cv-select', className)} aria-label={label} title={current?.label} disabled={disabled} data-testid={testId} data-value={String(value)}>
+      <span>{current?.triggerLabel ?? current?.label ?? String(value)}</span><Icon name="down" size={14} />
     </button>}
   </MenuButton>;
 }

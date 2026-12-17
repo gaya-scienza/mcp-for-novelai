@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Button, Icon, IconButton, showToast } from '../ui';
 import { uiText, useUiText, type UiText } from '../ui/i18n';
+import { PromptReadout } from '../ui/PromptReadout';
 import { useAppStore } from '../store';
 import { hostErrorText } from '../host-errors';
 import { agentClientLabel, type AgentActivity } from '../agent-clients';
@@ -9,8 +10,8 @@ import { relativeWhen } from '../settings/mcp/model';
 import { navigate } from '../shell/route';
 import { WorkspaceError } from '../workspace/protocol';
 import type { WorkspaceController, WorkspaceDraft, WorkspaceView } from '../workspace/controller';
-import { DIRECTOR_TOOLS, NAI_INPAINT_MODELS, NAI_MODELS, NAI_SAMPLERS, NAI_UC_PRESETS } from '../types';
-import { agentDraftOf, elide, isStale, promptDiff, reviewRows, useWorkspaceController, useWorkspaceView, type ReviewRow } from './draft-model';
+import { DIRECTOR_TOOLS, NAI_INPAINT_MODELS, NAI_MODELS, NAI_SAMPLERS, NAI_UC_PRESETS, type CharCaptionItem } from '../types';
+import { agentDraftOf, elide, isStale, promptDiff, reviewRows, useWorkspaceController, useWorkspaceView, type DiffPart, type ReviewRow } from './draft-model';
 import { optionLabel } from './controls';
 
 /** The event the old pending-changes entries send (queue page, old panels): it opens the review on the canvas. */
@@ -206,23 +207,55 @@ function ReviewSheet({ draft, name, when, stale, busy, onClose, onDiscard, onApp
   </aside>;
 }
 
-function DiffCard({ row, language }: { row: ReviewRow; language: string }) {
-  const { t } = useUiText();
-  const label = rowLabel(t, row);
+function PromptLine({ parts, t }: { parts: DiffPart[]; t: UiText }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!parts.length) return <span className="ui-faint">{t('cv.draft.empty')}</span>;
+  const preview = !expanded && parts.length > 80 && parts.some(part => part.op !== 'same') ? elide(parts) : parts;
+  return <>
+    <PromptReadout tokens={preview} />
+    {preview.some(part => part.op === 'gap') && <Button size="sm" variant="ghost" onClick={() => setExpanded(true)}>{t('c.showDetails')}</Button>}
+  </>;
+}
+
+/** Captions are applied in saved order. Compare both directions in each slot, including slots
+ * that only exist on one side, without conflating a missing character with an empty prompt. */
+function characterChanges(t: UiText, before: CharCaptionItem[], after: CharCaptionItem[]) {
+  const diffs = Array.from({ length: Math.max(before.length, after.length) }, (_, index) => ({
+    positive: promptDiff(before[index]?.prompt ?? '', after[index]?.prompt ?? ''),
+    negative: promptDiff(before[index]?.negativePrompt ?? '', after[index]?.negativePrompt ?? ''),
+  }));
+  const list = (captions: CharCaptionItem[], side: 'before' | 'after') => !captions.length ? t('cv.draft.chars', { n: 0 }) : captions.map((caption, index) => {
+    const { positive, negative } = diffs[index];
+    const position = caption.useCoords ? t('cv.draft.charAt', { x: caption.x.toFixed(2), y: caption.y.toFixed(2) }) : t('cv.chars.auto');
+    return <div key={index}>
+      <div className="ui-muted">{t('d.char', { n: index + 1 })} · <span className="ui-num">{position}</span></div>
+      <PromptLine parts={positive[side]} t={t} />
+      <div className="ui-muted">{t('d.charNegative', { n: index + 1 })}</div>
+      <PromptLine parts={negative[side]} t={t} />
+    </div>;
+  });
+  return { before: list(before, 'before'), after: list(after, 'after') };
+}
+
+function reviewValues(t: UiText, row: ReviewRow, language: string) {
   if (row.kind === 'text') {
     const diff = promptDiff(String(row.before ?? ''), String(row.after ?? ''));
-    const line = (parts: ReturnType<typeof elide>) => parts.length ? parts.map((part, index) => <span key={index}>{index > 0 ? ', ' : ''}<span className={part.op === 'del' ? 'cv-del' : part.op === 'ins' ? 'cv-ins' : undefined}>{part.text}</span></span>) : <span className="ui-faint">{t('cv.draft.empty')}</span>;
-    return <div className="cv-diff" data-testid={`cv-diff-${row.id}`}>
-      <div className="cv-diff-h">{label}</div>
-      <div className="cv-diff-r"><span className="cv-diff-k">{t('cv.draft.now')}</span><span className="ui-mono">{line(elide(diff.before))}</span></div>
-      <div className="cv-diff-r"><span className="cv-diff-k is-agent">{t('cv.draft.after')}</span><span className="ui-mono">{line(elide(diff.after))}</span></div>
-    </div>;
+    return { before: <PromptLine parts={diff.before} t={t} />, after: <PromptLine parts={diff.after} t={t} /> };
   }
-  const before = valueText(t, row, row.before, language), after = valueText(t, row, row.after, language);
+  if (row.id === 'charCaptions' && Array.isArray(row.before) && Array.isArray(row.after)) return characterChanges(t, row.before, row.after);
+  return {
+    before: <span className="ui-mono cv-pre">{valueText(t, row, row.before, language)}</span>,
+    after: <span className="ui-mono cv-pre"><span className="cv-ins">{valueText(t, row, row.after, language)}</span></span>,
+  };
+}
+
+export function DiffCard({ row, language }: { row: ReviewRow; language: string }) {
+  const { t } = useUiText();
+  const { before, after } = useMemo(() => reviewValues(t, row, language), [t, row, language]);
   return <div className="cv-diff" data-testid={`cv-diff-${row.id}`}>
-    <div className="cv-diff-h">{label}</div>
-    <div className="cv-diff-r"><span className="cv-diff-k">{t('cv.draft.now')}</span><span className="ui-mono cv-pre">{before}</span></div>
-    <div className="cv-diff-r"><span className="cv-diff-k is-agent">{t('cv.draft.after')}</span><span className="ui-mono cv-pre"><span className="cv-ins">{after}</span></span></div>
+    <div className="cv-diff-h">{rowLabel(t, row)}</div>
+    <div className="cv-diff-r"><span className="cv-diff-k">{t('cv.draft.now')}</span><div>{before}</div></div>
+    <div className="cv-diff-r"><span className="cv-diff-k is-agent">{t('cv.draft.after')}</span><div>{after}</div></div>
   </div>;
 }
 
@@ -241,7 +274,7 @@ const OPTION_LISTS: Record<string, ReadonlyArray<{ value: string | number; label
   model: NAI_MODELS, sampler: NAI_SAMPLERS, ucPreset: NAI_UC_PRESETS, inpaintModel: NAI_INPAINT_MODELS, directorTool: DIRECTOR_TOOLS,
 };
 
-/** One value of the review in words (never image bytes): sizes, seeds, switches, options, characters, references. */
+/** One value of the review in words (never image bytes): sizes, seeds, switches, options, references. */
 export function valueText(t: UiText, row: ReviewRow, value: unknown, language: string): string {
   if (row.kind === 'size') { const v = value as { width?: number; height?: number }; return `${v.width ?? '?'} × ${v.height ?? '?'}`; }
   if (row.kind === 'seed') { const v = value as { seed?: number; seedMode?: string }; return v.seedMode === 'random' ? t('cv.draft.random') : String(v.seed ?? ''); }
@@ -255,10 +288,6 @@ export function valueText(t: UiText, row: ReviewRow, value: unknown, language: s
   if (OPTION_LISTS[key]) { const item = OPTION_LISTS[key].find(option => option.value === value); return item ? optionLabel(language, item.value, item.label).name : String(value); }
   if (key === 'qualityPreset') return t(value === 'none' ? 'cv.quality.none' : value === 'light' ? 'cv.quality.light' : 'cv.quality.standard');
   if (key === 'directorTool' && typeof value === 'string') return t(`cv.pp.tool.${value}` as never);
-  if (key === 'charCaptions' && Array.isArray(value)) {
-    if (!value.length) return t('cv.draft.chars', { n: 0 });
-    return value.map((caption: any, index) => `${index + 1}. ${String(caption?.prompt ?? '').trim() || t('cv.draft.empty')}${caption?.useCoords ? ` · ${t('cv.draft.charAt', { x: Number(caption.x).toFixed(2), y: Number(caption.y).toFixed(2) })}` : ''}`).join('\n');
-  }
   if ((key === 'vibeImages' || key === 'preciseReferences') && typeof value === 'object') {
     const refs = value as { count?: number; references?: Array<Record<string, unknown>> };
     const list = (refs.references ?? []).map((ref, index) => `${index + 1}. ${Object.entries(ref).filter(([name]) => !['id', 'name', 'srcWidth', 'srcHeight', 'assetId'].includes(name)).map(([name, part]) => `${name} ${part}`).join(' · ')}`);

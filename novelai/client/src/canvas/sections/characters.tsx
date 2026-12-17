@@ -5,6 +5,7 @@ import { useUiText } from '../../ui/i18n';
 import { useAppStore } from '../../store';
 import { maxNAICharacterPrompts, supportsNAICharacterPrompts, type CharCaption } from '../../types';
 import { PromptTextarea } from '../PromptTextarea';
+import { useCanvasSize } from '../scope';
 import { HeadAction, NumberField, Section } from '../controls';
 import { useDraftGroups } from '../draft-model';
 import { DraftBadge } from '../DraftBadge';
@@ -24,12 +25,13 @@ const cellOf = (value: number) => Math.min(4, Math.max(0, Math.floor(value * 5))
  * per character with its prompt, negative prompt and exact coordinates. Every change goes through the store's
  * character actions, as before.
  */
-export function CharactersSection() {
+export function CharactersSection({ mode = 't2i' }: { mode?: 't2i' | 'i2i' } = {}) {
   const { t } = useUiText();
   const captions = useAppStore(state => state.charCaptions);
   const model = useAppStore(state => state.params.model);
   const width = useAppStore(state => state.params.width);
   const height = useAppStore(state => state.params.height);
+  const { size } = useCanvasSize(mode, { width, height });
   const add = useAppStore(state => state.addCharCaption);
   const update = useAppStore(state => state.updateCharCaption);
   const supported = supportsNAICharacterPrompts(model);
@@ -63,7 +65,7 @@ export function CharactersSection() {
       <span className="ui-muted">{t('cv.chars.position')}</span>
       <Seg<'auto' | 'custom'> size="sm" label={t('cv.chars.position')} value={custom ? 'custom' : 'auto'} onChange={setMode} options={[{ value: 'auto', label: t('cv.chars.auto') }, { value: 'custom', label: t('cv.chars.custom') }]} />
     </div>}
-    {supported && custom && captions.length > 0 && <PositionPad captions={captions} width={width} height={height} />}
+    {supported && custom && size && <PositionPad captions={captions} width={size.width} height={size.height} />}
     {captions.map((caption, index) => <CharacterCard key={caption.id} caption={caption} index={index} model={model} expanded={open.has(caption.id)} onToggle={() => toggle(caption.id)} />)}
   </Section>;
 }
@@ -79,7 +81,7 @@ function PositionPad({ captions, width, height }: { captions: CharCaption[]; wid
     const rect = pad.getBoundingClientRect();
     update(caption.id, { useCoords: true, x: clamp01((event.clientX - rect.left) / rect.width), y: clamp01((event.clientY - rect.top) / rect.height) });
   };
-  return <div className="cv-pad-wrap"><div className="cv-pad" aria-label={t('cv.chars.pad')} title={t('cv.chars.customHint')} style={{ aspectRatio: `${Math.max(1, width)} / ${Math.max(1, height)}`, width: aspect >= 1 ? '100%' : `${Math.max(34, aspect * 100)}%` }}>
+  return <div className="cv-pad-wrap"><div className="cv-pad" aria-label={t('cv.chars.pad')} title={t('cv.chars.customHint')} style={{ aspectRatio: `${Math.max(1, width)} / ${Math.max(1, height)}`, width: `min(100%, ${220 * aspect}px)` }}>
     {captions.map((caption, index) => <button key={caption.id} type="button" className="cv-pad-marker" data-testid={`cv-char-marker-${index + 1}`}
       style={{ left: `${(caption.useCoords ? caption.x : 0.5) * 100}%`, top: `${(caption.useCoords ? caption.y : 0.5) * 100}%` }}
       aria-label={t('cv.chars.marker', { n: index + 1 })} title={`${t('cv.char.n', { n: index + 1 })} · ${t('cv.char.at', { x: fixed(caption.x), y: fixed(caption.y) })}`}
@@ -111,9 +113,10 @@ function CharacterCard({ caption, index, model, expanded, onToggle }: { caption:
   return <div className={clsx('cv-char', expanded && 'is-open')} data-testid={`cv-char-${n}`}>
     <div className="cv-char-row">
       <button type="button" className="cv-char-head" aria-expanded={expanded} aria-label={t(expanded ? 'cv.char.collapse' : 'cv.char.expand', { n })} onClick={onToggle}>
+        <b className="ui-num">{n}</b>
         <span className="cv-char-pg" aria-hidden="true">{Array.from({ length: 25 }, (_, cell) => <i key={cell} className={clsx(cell % 5 === cellX && Math.floor(cell / 5) === cellY && 'on')} />)}</span>
-        <span className="cv-char-tx ui-mono">{caption.prompt.trim() || t('cv.char.empty')}</span>
-        <span className="ui-tag">{caption.useCoords ? t('cv.char.at', { x: fixed(caption.x), y: fixed(caption.y) }) : t('cv.chars.auto')}</span>
+        <span className="cv-char-tx ui-mono" title={caption.prompt}>{caption.prompt.trim() || t('cv.char.empty')}</span>
+        <span className="cv-char-at ui-num">{caption.useCoords ? t('cv.char.at', { x: fixed(caption.x), y: fixed(caption.y) }) : t('cv.chars.auto')}</span>
       </button>
       <button type="button" className="cv-iconbtn" aria-label={t('cv.char.remove', { n })} title={t('cv.char.remove', { n })} onClick={() => remove(caption.id)}><Icon name="x" size={14} /></button>
     </div>

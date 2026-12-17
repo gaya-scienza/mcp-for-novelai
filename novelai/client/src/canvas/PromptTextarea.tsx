@@ -1,12 +1,9 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ChangeEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ChangeEvent } from "react";
 import clsx from "clsx";
 import { useAppStore } from "../store";
 import { fmtCount, wordAtCursor } from "../text-utils";
 import { localizedCategoryLabel, tagDescription } from "../prompt-data";
 import type { TagSuggestion } from "../types";
-
-/* Moved unchanged from App.tsx (step 4b3): the prompt textarea with Danbooru tag completion, used by the new canvas
-   and the old panels that remain until they are replaced. */
 
 // Pixel position of the caret inside a textarea (relative to the textarea's own
 // top-left), via a hidden mirror element — used to anchor the autocomplete
@@ -45,6 +42,21 @@ function caretCoordinates(el: HTMLTextAreaElement, position: number): { top: num
   return result;
 }
 
+// The editing rail scrolls. At the bottom of a short window, open towards the
+// free side of the caret and scroll the suggestions, never the manuscript.
+function completionPlacement(ta: HTMLTextAreaElement, cursor: number): CSSProperties {
+  const caret = caretCoordinates(ta, cursor);
+  const top = caret.top - ta.scrollTop;
+  const field = ta.getBoundingClientRect();
+  const rail = ta.closest(".cv-scroll")!.getBoundingClientRect();
+  const above = field.top + top - rail.top - 8;
+  const below = rail.bottom - field.top - top - caret.height - 8;
+  if (below < 260 && above > below) {
+    return { top: "auto", bottom: field.height - top + 4, maxHeight: Math.min(260, above) };
+  }
+  return { top: top + caret.height, maxHeight: Math.min(260, below) };
+}
+
 // ── PromptTextarea: textarea with Danbooru tag autocomplete ───────────────────
 export function PromptTextarea({
   value,
@@ -69,9 +81,8 @@ export function PromptTextarea({
 }) {
   const language = useAppStore((state) => state.settings?.language);
   const [suggestions, setSuggestions] = useState<TagSuggestion[]>([]);
-  // Only the vertical caret position — the dropdown stays full-width so long tag
-  // text never overflows/clips horizontally.
-  const [acTop, setAcTop] = useState<number | null>(null);
+  const [placement, setPlacement] = useState<CSSProperties>();
+  const list = useRef<HTMLDivElement>(null);
   const [activeIdx, setActiveIdx] = useState(0);
   const composingRef = useRef(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -83,7 +94,17 @@ export function PromptTextarea({
     };
   }, []);
 
-  function clearSuggestions() { setSuggestions([]); setAcTop(null); }
+  useLayoutEffect(() => {
+    const menu = list.current;
+    const item = menu?.children[activeIdx] as HTMLElement | undefined;
+    if (!item || !menu) return;
+    if (item.offsetTop < menu.scrollTop) menu.scrollTop = item.offsetTop;
+    else if (item.offsetTop + item.offsetHeight > menu.scrollTop + menu.clientHeight) {
+      menu.scrollTop = item.offsetTop + item.offsetHeight - menu.clientHeight;
+    }
+  }, [activeIdx, suggestions]);
+
+  function clearSuggestions() { setSuggestions([]); }
 
   function handleChange(e: ChangeEvent<HTMLTextAreaElement>) {
     const text = e.target.value;
@@ -107,13 +128,11 @@ export function PromptTextarea({
     timerRef.current = setTimeout(async () => {
       try {
         const res = await window.naiDesktop.suggestTags(model, word);
-        setSuggestions(res.slice(0, 8));
         const ta = taRef.current;
-        if (ta && res.length > 0) {
-          const c = caretCoordinates(ta, cursor);
-          // Anchor just below the caret line (vertical only); full-width horizontally.
-          setAcTop(c.top - ta.scrollTop + c.height + 2);
-        }
+        if (!ta || ta.value !== text || document.activeElement !== ta) return;
+        if (res.length) setPlacement(completionPlacement(ta, cursor));
+        setActiveIdx(0);
+        setSuggestions(res.slice(0, 8));
       } catch {
         setSuggestions([]);
       }
@@ -170,10 +189,7 @@ export function PromptTextarea({
         onBlur={() => { if (timerRef.current) clearTimeout(timerRef.current); setTimeout(clearSuggestions, 180); }}
       />
       {suggestions.length > 0 && (
-        <div
-          className="ac-dropdown"
-          style={acTop != null ? { top: acTop } : undefined}
-        >
+        <div ref={list} className="ac-dropdown" style={placement}>
           {suggestions.map((s, i) => (
             <button
               key={s.tag}

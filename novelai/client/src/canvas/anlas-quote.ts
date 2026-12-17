@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../store';
+import { useGenerationSource } from './scope';
 import { adaptiveNAIImageSize } from '../nai-dimensions';
 import type { AnlasQuoteFeature, AnlasQuoteResult, PreciseReferenceType } from '../types';
 
@@ -25,7 +26,7 @@ export function useAnlasQuote(feature: AnlasQuoteFeature, override?: QuoteOverri
   const inpaintMask = useAppStore((state) => state.inpaintMask);
   const upscaleScale = useAppStore((state) => state.upscaleScale);
   const directorTool = useAppStore((state) => state.directorTool);
-  const workbenchImage = useAppStore((state) => state.workbenchImage);
+  const workbenchImage = useGenerationSource(override?.enhance ? 'enhance' : feature === 'generate' ? 't2i' : feature);
   const vibeCount = useAppStore((state) => state.vibeImages.length);
   // The types too: a model that has no Outfit references skips them, and they are not charged.
   const preciseTypes = useAppStore((state) => state.preciseReferences.map((reference) => reference.type).join("|"));

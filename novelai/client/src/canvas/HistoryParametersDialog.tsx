@@ -4,10 +4,16 @@ import type { AppLanguage, HistoryItem } from '../types';
 import { historyRecoveryIsBusy, useAppStore } from '../store';
 import { applyHistoryParameters, historyPlanIsStale, historyText, historyTextList, planHistoryParameters, type HistoryParameterPlan, type HistoryParameterError } from '../history-parameters';
 import { Button, Dialog, Icon } from '../ui';
+import { PromptReadout } from '../ui/PromptReadout';
 import { useUiText, type UiLang, type UiText } from '../ui/i18n';
 import './dialogs.css';
 
 const display = (value: unknown, t: UiText) => value === undefined ? t('hp.notSaved') : typeof value === 'boolean' ? value ? t('hp.on') : t('hp.off') : typeof value === 'object' ? JSON.stringify(value, null, 2) : value === '' ? t('hp.empty') : String(value);
+
+function savedValue(value: unknown, t: UiText, prompt: boolean) {
+  return prompt && typeof value === 'string' && value !== ''
+    ? <PromptReadout raw={value} /> : <pre className="ui-mono">{display(value, t)}</pre>;
+}
 
 /** An apply error: ours carry their copy key; any other (from the store or the host) renders through hostErrorText. */
 export function historyApplyErrorText(error: unknown, t: UiText, language: AppLanguage) {
@@ -35,11 +41,21 @@ export function HistoryParametersContent({ item, plan, lang, t, characters, vibe
       {!!plan.invalid.length && <p className="hp-alert" role="alert">{t('hp.invalid', { names: historyTextList(lang, plan.invalid) })}</p>}
       {plan.characters !== undefined && <section className="hp-chars" aria-label={t('hp.charsSection')}><h3>{t('hp.charsHeading')}</h3>{plan.characters.length === 0 ? <p className="ui-muted">{t('hp.charsEmpty')}</p> : plan.characters.map((caption, index) => <div className="hp-char" key={index}>
         <h4>{t('hp.character', { index: String(index + 1) })}</h4>
-        <p className="hp-label">{t('hp.positive')}</p><pre className="ui-mono">{display(caption.prompt, t)}</pre>
-        <p className="hp-label">{t('hp.negative')}</p><pre className="ui-mono">{display(caption.negativePrompt, t)}</pre>
+        <p className="hp-label">{t('hp.positive')}</p>{savedValue(caption.prompt, t, true)}
+        <p className="hp-label">{t('hp.negative')}</p>{savedValue(caption.negativePrompt, t, true)}
         <p className="ui-muted">{t('hp.coords', { state: t(caption.useCoords ? 'hp.on' : 'hp.off'), x: String(caption.x), y: String(caption.y) })}</p>
       </div>)}</section>}
-      <table className="hp-table"><thead><tr><th>{t('hp.colParam')}</th><th>{t('hp.colSaved')}</th><th>{t('hp.colApplied')}</th></tr></thead><tbody>{plan.fields.map(field => <tr key={field.key}><th scope="row">{historyText(lang, field.label)}</th><td><pre>{display(field.saved, t)}</pre></td><td><pre>{display(field.applied, t)}</pre></td></tr>)}</tbody></table>
+      <table className="hp-table">
+        <thead><tr><th>{t('hp.colParam')}</th><th>{t('hp.colSaved')}</th><th>{t('hp.colApplied')}</th></tr></thead>
+        <tbody>{plan.fields.map(field => {
+          const prompt = ['stylePrompt', 'positivePrompt', 'negativePrompt'].includes(field.key);
+          return <tr key={field.key}>
+            <th scope="row">{historyText(lang, field.label)}</th>
+            <td>{savedValue(field.saved, t, prompt)}</td>
+            <td className={JSON.stringify(field.saved) !== JSON.stringify(field.applied) ? 'hp-adjusted' : undefined}>{savedValue(field.applied, t, prompt)}</td>
+          </tr>;
+        })}</tbody>
+      </table>
       <p className="hp-note ui-faint">{t('hp.tableNote')}</p>
     </>}
   </>;

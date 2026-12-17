@@ -16,7 +16,9 @@ import { setWorkspaceRuntime } from '../workspace/runtime';
 import type { WorkspaceController, WorkspaceView } from '../workspace/controller';
 import { InpaintSettings, useInpaintBlock } from './sections/inpaint';
 import { ModelSection, PromptSection, StyleSection } from './sections/prompt';
-import { ParamsSection } from './sections/params';
+import { ParamsSection, ParamStrip } from './sections/params';
+import { I2ISourceSection } from './sections/source';
+import { Section } from './controls';
 import { CharactersSection } from './sections/characters';
 import { ReferencesSection } from './sections/references';
 import { DirectorSettings, EnhanceSettings, UpscaleSettings, fitSizeWithinPixels } from './sections/post';
@@ -110,6 +112,59 @@ describe('base sections', () => {
     expect(v1).toContain('data-prompt-assembly="v1"');
     expect(text(v1)).toContain(en('cv.asm.v1'));
     expect(v1).not.toContain(en('cv.asm.adopt'));
+  });
+});
+
+describe('manuscript rail', () => {
+  const strip = (mode: 't2i' | 'i2i' | 'inpaint') => text(renderToStaticMarkup(<ParamStrip mode={mode} target={{ current: null }} />));
+  const inputs = (html: string) => html.match(/<textarea\b[^>]*>/g) ?? [];
+
+  it('keeps the draft badge on untitled strips and the header controls outside the chapter heading', () => {
+    expect(renderToStaticMarkup(<Section variant="strip" badge="Draft" />)).toContain('>Draft<');
+    const html = renderToStaticMarkup(<Section title="Title" headerControl={<button>Control</button>} actions={<button>Go</button>} />);
+    expect(html).toContain('<h2 class="cv-sh-t">Title</h2><button>Control</button>');
+    expect(html).toContain('class="cv-sh-a"><button>Go</button>');
+  });
+
+  it('renders exactly one editable field, including Enhance when the shared tab is negative', () => {
+    expect(inputs(renderToStaticMarkup(<PromptSection />))).toEqual([expect.stringMatching(/rows="7".*data-testid="cv-positive"/)]);
+    useAppStore.setState({ promptTab: 'negative' });
+    expect(inputs(renderToStaticMarkup(<PromptSection />))).toEqual([expect.stringContaining('data-testid="cv-negative"')]);
+    const enhance = renderToStaticMarkup(<EnhanceSettings />);
+    expect(inputs(enhance)).toEqual([expect.stringMatching(/rows="3".*data-testid="cv-positive"/)]);
+    expect(enhance).toContain('>base composition</textarea>');
+    expect(enhance).not.toContain('base negative');
+    expect(useAppStore.getState().promptTab).toBe('negative');
+  });
+
+  it('shows the execution steps at Medium, preserving the editable negative for High', () => {
+    useAppStore.setState({ params: { ...DEFAULT_PARAMS, model: 'nai-diffusion-5-full', negativePrompt: 'saved UC', effort: 'medium', steps: 31 }, promptTab: 'negative' });
+    expect(strip('t2i')).toContain('14 steps');
+    expect(renderToStaticMarkup(<ParamsSection />)).toContain('data-testid="cv-effort-fixed"');
+    expect(renderToStaticMarkup(<PromptSection />)).toContain('data-testid="cv-effort-neg"');
+    expect(renderToStaticMarkup(<PromptSection />)).toContain('>saved UC</textarea>');
+    expect(useAppStore.getState().params.steps).toBe(31);
+    expect(strip('inpaint')).toContain('# 222');
+    expect(strip('inpaint')).toContain('1216×832');
+    useAppStore.setState({ inpaintRecipe: null, inpaintModel: 'nai-diffusion-5-full-inpainting' });
+    expect(strip('inpaint')).toContain('14 steps');
+  });
+
+  it('uses the same original/latest image for the thumbnail, adaptive settings, pad and index; noise seed stays in settings', () => {
+    useAppStore.setState({ i2iSourceMode: 'original', i2iSizeMode: 'adaptive', i2iOriginalImage: { ...source, width: 512, height: 768 },
+      params: { ...DEFAULT_PARAMS, width: 1024, height: 1024 }, charCaptions: [{ id: 'a', prompt: 'one', useCoords: true, x: 0, y: 1 }] });
+    const card = renderToStaticMarkup(<I2ISourceSection />);
+    expect(text(card)).toContain('512×768');
+    expect(text(card)).not.toContain(en('cv.i2i.noiseSeed'));
+    expect(text(renderToStaticMarkup(<ParamsSection imageToImage />))).toContain(en('cv.i2i.noiseSeed'));
+    expect(strip('i2i')).toContain('512×768');
+    const grid = renderToStaticMarkup(<CharactersSection mode="i2i" />);
+    expect(grid).toContain('aspect-ratio:512 / 768');
+    expect(grid).toContain('left:0%;top:100%');
+    useAppStore.setState({ i2iSourceMode: 'latest' });
+    expect(strip('i2i')).toContain('1216×832');
+    useAppStore.setState({ i2iSizeMode: 'custom' });
+    expect(strip('i2i')).toContain('1024×1024');
   });
 });
 

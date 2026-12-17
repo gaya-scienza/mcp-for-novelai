@@ -1,6 +1,8 @@
 import { useCallback } from 'react';
 import { useAppStore } from '../store';
 import type { GenerateParams } from '../types';
+import type { CreativeMode } from '../app/workbench-navigation';
+import { adaptiveNAIImageSize } from '../nai-dimensions';
 
 /**
  * Which recipe a section edits (the old PromptAndParams paramsScope): base = the canvas's parameters (Txt2Img,
@@ -34,3 +36,21 @@ export function setPromptField(scope: RecipeScope, key: 'stylePrompt' | 'positiv
 
 /** An override of the positive prompt (legacy inpaint: its own positive prompt beside the shared base fields). */
 export interface PositiveOverride { value: string; onChange(next: string): void }
+
+/** The image frozen by the manual click, which can differ from the most recent result on the stage. */
+export function useGenerationSource(mode: CreativeMode) {
+  return useAppStore(state => {
+    if (mode === 't2i' || !state.workbenchImage) return null;
+    const original = (mode === 'i2i' && state.i2iSourceMode === 'original') || (mode === 'inpaint' && state.inpaintSourceMode === 'original');
+    return original ? state.i2iOriginalImage ?? state.workbenchImage : state.workbenchImage;
+  });
+}
+
+/** The size controls, position pad and jump strip all describe the same output. */
+export function useCanvasSize(mode: 't2i' | 'i2i' | 'inpaint', params: Pick<GenerateParams, 'width' | 'height'>) {
+  const source = useGenerationSource(mode);
+  const sizeMode = useAppStore(state => state.i2iSizeMode);
+  const adaptive = mode === 'i2i' && sizeMode === 'adaptive' && !!source;
+  const size = adaptive ? adaptiveNAIImageSize(source.width, source.height, params) : mode === 'inpaint' ? source : params;
+  return { source, sizeMode, adaptive, size };
+}

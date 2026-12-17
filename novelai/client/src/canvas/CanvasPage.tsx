@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { useUiText } from '../ui/i18n';
 import { useAppStore, WS_LEFT_DEFAULT, WS_LEFT_MAX, WS_LEFT_MIN } from '../store';
 import { ModeSwitch, useCanvasMode } from './ModeSwitch';
@@ -8,7 +8,7 @@ import { DraftLayer } from './DraftReview';
 import { ModelSection, PromptSection, StyleSection } from './sections/prompt';
 import { CharactersSection } from './sections/characters';
 import { ReferencesSection } from './sections/references';
-import { ParamsSection } from './sections/params';
+import { ParamsSection, ParamStrip } from './sections/params';
 import { OutputSection } from './sections/output';
 import { I2ISourceSection } from './sections/source';
 import { InpaintSettings, useInpaintBlock } from './sections/inpaint';
@@ -30,26 +30,30 @@ export function CanvasPage({ inpaintStage }: CanvasPageProps) {
   const mode = useCanvasMode();
   const width = useAppStore(state => state.wsLeftWidth);
   const left = useRef<HTMLElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const paramsRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { scroll.current?.scrollTo(0, 0); }, [mode]);
   // The default width stays the stylesheet's (384, or 352 in a narrower window); a width the user dragged to is kept.
   const style = width !== WS_LEFT_DEFAULT ? { '--cv-left-w': `${width}px` } as CSSProperties : undefined;
   return <div className="ui-scope cv-page" data-testid="canvas-page" data-mode={mode} style={style}>
     <aside ref={left} className="cv-left" aria-label={t('cv.left')} data-testid="cv-left">
       <ModeSwitch />
-      <div className="cv-scroll" data-testid="cv-scroll">
+      <div ref={scroll} className="cv-scroll" data-testid="cv-scroll">
         {mode === 't2i' || mode === 'i2i' ? <>
-          {mode === 'i2i' && <I2ISourceSection />}
           <ModelSection />
+          {mode === 'i2i' && <I2ISourceSection />}
           <PromptSection />
           <StyleSection />
-          <CharactersSection />
+          <CharactersSection mode={mode} />
           <ReferencesSection />
-          <ParamsSection imageToImage={mode === 'i2i'} />
+          <ParamsSection ref={paramsRef} imageToImage={mode === 'i2i'} />
           <OutputSection />
-        </> : mode === 'inpaint' ? <InpaintSettings />
+        </> : mode === 'inpaint' ? <InpaintSettings paramsRef={paramsRef} />
           : mode === 'enhance' ? <EnhanceSettings />
           : mode === 'upscale' ? <UpscaleSettings />
           : <DirectorSettings />}
       </div>
+      {(mode === 't2i' || mode === 'i2i' || mode === 'inpaint') && <ParamStrip mode={mode} target={paramsRef} />}
       <ModeGenerateBar mode={mode} />
     </aside>
     <LeftResizer column={left} />

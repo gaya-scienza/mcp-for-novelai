@@ -3,6 +3,7 @@ import type { AssetCollection, AssetDetail, AssetItem } from '../asset-library/t
 import { libraryErrorText } from './errors';
 import { Button, Disclosure, Icon, IconButton, MenuButton, Tabs, Tag, UiPortal, showToast, type MenuEntry } from '../ui';
 import { formatBytes, formatWhen, useUiText, type UiText } from '../ui/i18n';
+import { PromptReadout } from '../ui/PromptReadout';
 import { setCustomTags, type LibraryApi } from './api';
 import { imageCreatedAt, imageMode, imageSource, type BatchIndex } from './model';
 import { fileName, itemTitle, modelName, samplerName, ucName } from './present';
@@ -98,7 +99,10 @@ export function ImageDetail({ api, detail, batches, projects, collections, tab, 
 function CopyText({ label, text, t }: { label: ReactNode; text: string; t: UiText }) {
   return <div className="lib-ptext-wrap">
     <div className="lib-plabel">{label}</div>
-    <div className="lib-ptext ui-mono">{text}<IconButton className="lib-ptext-cp" size="sm" icon="copy" label={t('c.copy')} onClick={() => { void navigator.clipboard?.writeText(text).then(() => showToast({ message: t('c.copied'), tone: 'ok', durationMs: 1800 })); }} /></div>
+    <div className="lib-ptext">
+      <PromptReadout raw={text} />
+      <IconButton className="lib-ptext-cp" size="sm" icon="copy" label={t('c.copy')} onClick={() => { void navigator.clipboard?.writeText(text).then(() => showToast({ message: t('c.copied'), tone: 'ok', durationMs: 1800 })); }} />
+    </div>
   </div>;
 }
 

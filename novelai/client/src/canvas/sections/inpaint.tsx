@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import { ConfirmDialog, Seg, Toggle, showToast } from '../../ui';
 import { useUiText } from '../../ui/i18n';
 import { useAppStore } from '../../store';
 import { baseModelForInpaint, NAI_INPAINT_MODELS, type NAIInpaintModel } from '../../types';
-import { HeadAction, Labeled, Section, Select, SliderField, optionLabel } from '../controls';
+import { HeadAction, Section, Select, SliderField } from '../controls';
 import { useDraftGroups } from '../draft-model';
 import { DraftBadge } from '../DraftBadge';
-import { EffortToggle, PromptSection, StyleSection } from './prompt';
+import { EffortToggle, modelOption, PromptSection, StyleSection } from './prompt';
 import { ParamsSection } from './params';
 import { SourceCard } from './source';
 
@@ -32,7 +32,7 @@ export function useInpaintBlock(): string {
  * off keeps only the positive prompt separate and shares the rest with Txt2Img). The brush, its size, colour and
  * opacity are on the stage's mask tool bar. The prompt, Style and settings sections edit the recipe in use.
  */
-export function InpaintSettings() {
+export function InpaintSettings({ paramsRef }: { paramsRef?: RefObject<HTMLElement | null> } = {}) {
   const { t, language } = useUiText();
   const sourceMode = useAppStore(state => state.inpaintSourceMode);
   const setSourceMode = useAppStore(state => state.setInpaintSourceMode);
@@ -47,7 +47,7 @@ export function InpaintSettings() {
   const groups = useDraftGroups();
   const [dropOpen, setDropOpen] = useState(false);
   const block = useInpaintBlock();
-  const options = NAI_INPAINT_MODELS.map(item => { const label = optionLabel(language, item.value, item.label); return { value: item.value as NAIInpaintModel, label: label.name, hint: label.hint }; });
+  const options = NAI_INPAINT_MODELS.map(item => modelOption(language, item));
   // The old 恢复官网默认, unchanged.
   const restoreDefaults = () => {
     const state = useAppStore.getState();
@@ -63,29 +63,31 @@ export function InpaintSettings() {
   const hint = strength < 0.6 ? 'cv.ip.strengthLow' : strength > 0.9 ? 'cv.ip.strengthFull' : 'cv.ip.strengthHigh';
   const scope = recipe ? 'inpaint' : 'base';
   const settingsMarked = groups.has('inpaint');
+  const sourceMarked = groups.has('source') || groups.has('mask');
   return <>
-    <Section testId="cv-ip-source" title={t('cv.src')} changed={groups.has('source') || groups.has('mask')} badge={groups.has('source') || groups.has('mask') ? <DraftBadge /> : undefined}>
-      <SourceCard mode="inpaint" />
-      <Labeled label={t('cv.src.next')}>
-        <Seg<'original' | 'latest'> full size="sm" label={t('cv.src.next')} value={sourceMode} onChange={value => void setSourceMode(value)} options={[{ value: 'original', label: t('cv.src.original') }, { value: 'latest', label: t('cv.src.latest') }]} />
-      </Labeled>
+    <Section testId="cv-ip-model" variant="strip" className="cv-model" changed={settingsMarked} badge={settingsMarked ? <DraftBadge /> : undefined}
+      headerControl={<>
+        <Select<NAIInpaintModel> label={t('cv.ip.model')} value={model} options={options} onChange={setModel} testId="cv-ip-model-select" />
+        <EffortToggle executionModel={model} scope={scope} />
+      </>}
+      actions={<HeadAction icon="restore" title={t('cv.ip.defaultsTip')} onClick={restoreDefaults}>{t('cv.ip.defaults')}</HeadAction>} />
+    <Section testId="cv-ip-source" variant="strip" className="cv-source-section" changed={sourceMarked} badge={sourceMarked ? <DraftBadge /> : undefined}>
+      <SourceCard mode="inpaint" next={<Seg<'original' | 'latest'> size="sm" label={t('cv.src.next')} value={sourceMode} onChange={value => void setSourceMode(value)} options={[
+        { value: 'original', label: t('cv.src.original') }, { value: 'latest', label: t('cv.src.latest') },
+      ]} />} />
+      <SliderField inline label={t('cv.ip.strength')} title={t(hint)} value={strength} min={0.1} max={1} step={0.01} normalize={value => Math.min(1, Math.max(0.1, value))} onChange={setStrength} testId="cv-ip-strength" />
     </Section>
-    <Section testId="cv-ip-model" title={t('cv.ip.model')} changed={settingsMarked} badge={settingsMarked ? <DraftBadge /> : undefined} actions={<HeadAction icon="restore" title={t('cv.ip.defaultsTip')} onClick={restoreDefaults}>{t('cv.ip.defaults')}</HeadAction>}>
-      <Select<NAIInpaintModel> label={t('cv.ip.model')} value={model} options={options} onChange={setModel} testId="cv-ip-model-select" />
-      <EffortToggle executionModel={model} scope={scope} />
-      <SliderField label={t('cv.ip.strength')} value={strength} min={0.1} max={1} step={0.01} normalize={value => Math.min(1, Math.max(0.1, value))} onChange={setStrength} testId="cv-ip-strength" />
-      <small className={strength < 0.6 ? 'cv-hint cv-hint--warn' : 'cv-hint ui-faint'}>{t(hint)}</small>
-    </Section>
-    <Section testId="cv-ip-separate">
-      <div className="cv-switch-row">
-        <div className="cv-grow"><b>{t('cv.ip.separate')}</b><small className="ui-faint">{t(recipe ? 'cv.ip.separateOn' : 'cv.ip.separateOff')}</small></div>
+    <Section testId="cv-ip-separate" variant="strip" className="cv-scope">
+      <label className="cv-row" title={t(recipe ? 'cv.ip.separateOn' : 'cv.ip.separateOff')}>
+        <span>{t('cv.ip.separate')}</span>
+        <small className="ui-faint cv-grow">{t(recipe ? 'cv.ip.scopeOnly' : 'cv.ip.scopeShared')}</small>
         <Toggle checked={!!recipe} label={t('cv.ip.separate')} onChange={on => { if (on) setRecipe({}); else setDropOpen(true); }} />
-      </div>
+      </label>
       {block === t('cv.ip.noRefs') && <p className="cv-note cv-note--warn">{block}</p>}
     </Section>
     <PromptSection key={scope} scope={scope} positive={recipe ? undefined : { value: positive, onChange: setPositive }} draftGroup={recipe ? 'inpaintPrompt' : ['inpaintPrompt', 'prompt']} effortModel={model} />
     <StyleSection key={`style-${scope}`} scope={scope} />
-    <ParamsSection key={`params-${scope}`} scope={scope} lockSizeToSource effortModel={model} />
+    <ParamsSection key={`params-${scope}`} ref={paramsRef} scope={scope} lockSizeToSource effortModel={model} />
     <ConfirmDialog open={dropOpen} title={t('cv.ip.separateDrop')} description={t('cv.ip.separateDropBody')} confirmLabel={t('cv.ip.separateDropOk')} cancelLabel={t('c.cancel')}
       onConfirm={() => { setRecipe(null); setDropOpen(false); }} onCancel={() => setDropOpen(false)} />
   </>;

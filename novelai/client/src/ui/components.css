@@ -218,3 +218,10 @@
 .ui-disclosure--open .ui-disclosure__caret { transform: rotate(90deg); }
 .ui-disclosure__body { padding-block: 8px; }
 .ui-disclosure__body .ui-mono { color: var(--ui-text-2); line-height: 1.8; }
+
+/* Inline, selectable prompt text and review marks. The source owns every space and comma. */
+.ui-prompt-readout { white-space: pre-wrap; user-select: text; overflow-wrap: anywhere; color: var(--ui-copy); font: 13px/1.65 var(--ui-mono); font-variant-numeric: tabular-nums; }
+.ui-prompt-readout__prose { font: 16px/1.55 var(--ui-prose); }
+.ui-prompt-readout [data-op="ins"] { color: var(--ui-accent); background: var(--ui-accent-soft); }
+.ui-prompt-readout [data-op="del"] { color: var(--ui-text-2); background: var(--ui-bg-3); text-decoration: line-through; }
+.ui-prompt-readout [data-op="gap"] { color: var(--ui-text-3); }

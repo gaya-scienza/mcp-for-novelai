@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { getWorkspaceRuntime, subscribeWorkspaceRuntime } from '../workspace/runtime';
 import type { WorkspaceController, WorkspaceDraft, WorkspaceView } from '../workspace/controller';
 import type { UiStringKey } from '../ui/strings';
+import { tokenizePrompt, type PromptToken } from '../prompt-reading';
 
 /**
  * The canvas's view of drafts (step 4b3, DESIGN §6): the live workspace controller's view (revision, draft, undo), the
@@ -113,36 +114,53 @@ export function reviewRows(draft: WorkspaceDraft, current: { width?: number; hei
   return rows;
 }
 
-/** Comma-separated prompt parts (the unit the old weight editor and the review compare). */
-export const promptParts = (text: string) => text.split(',').map(part => part.trim()).filter(Boolean);
+export interface DiffPart extends PromptToken { op: 'same' | 'del' | 'ins' }
 
-export interface DiffPart { text: string; op: 'same' | 'del' | 'ins' }
-/** The parts of a prompt before and after, with the removed and added ones marked (longest common subsequence). */
+// A fixed 512 KiB ceiling. Even the longest possible LCS in this table fits in a Uint16.
+const MAX_LCS_CELLS = 256 * 1024;
+
+/** Both sides always reconstruct their source, down to repeated commas and whitespace. Trim
+ * common ends before running LCS; an oversized middle stays marked as one replacement. */
 export function promptDiff(before: string, after: string): { before: DiffPart[]; after: DiffPart[] } {
-  const a = promptParts(before), b = promptParts(after);
-  const n = a.length, m = b.length;
-  const table = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
-  const left: DiffPart[] = [], right: DiffPart[] = [];
+  const a = tokenizePrompt(before).map<DiffPart>(token => ({ ...token, op: 'del' }));
+  const b = tokenizePrompt(after).map<DiffPart>(token => ({ ...token, op: 'ins' }));
+  const diff = { before: a, after: b };
+  let start = 0, endA = a.length, endB = b.length;
+  while (start < endA && start < endB && a[start].text === b[start].text) {
+    a[start].op = b[start].op = 'same';
+    start++;
+  }
+  while (endA > start && endB > start && a[endA - 1].text === b[endB - 1].text) {
+    a[--endA].op = b[--endB].op = 'same';
+  }
+  const n = endA - start, m = endB - start, stride = m + 1;
+  if (!n || !m || (n + 1) * stride > MAX_LCS_CELLS) return diff;
+  const table = new Uint16Array((n + 1) * stride);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    const cell = i * stride + j;
+    table[cell] = a[start + i].text === b[start + j].text
+      ? table[cell + stride + 1] + 1 : Math.max(table[cell + stride], table[cell + 1]);
+  }
   let i = 0, j = 0;
   while (i < n && j < m) {
-    if (a[i] === b[j]) { left.push({ text: a[i], op: 'same' }); right.push({ text: b[j], op: 'same' }); i++; j++; }
-    else if (table[i + 1][j] >= table[i][j + 1]) { left.push({ text: a[i], op: 'del' }); i++; }
-    else { right.push({ text: b[j], op: 'ins' }); j++; }
+    const cell = i * stride + j;
+    if (a[start + i].text === b[start + j].text) {
+      a[start + i].op = b[start + j].op = 'same';
+      i++; j++;
+    } else if (table[cell + stride] >= table[cell + 1]) i++;
+    else j++;
   }
-  while (i < n) left.push({ text: a[i++], op: 'del' });
-  while (j < m) right.push({ text: b[j++], op: 'ins' });
-  return { before: left, after: right };
+  return diff;
 }
 
-/** Long unchanged runs shrink to "…" so the review shows where a prompt changed (prototype 14). */
-export function elide(parts: DiffPart[], keep = 1): Array<DiffPart | { text: '…'; op: 'gap' }> {
-  const out: Array<DiffPart | { text: '…'; op: 'gap' }> = [];
+/** Only the compact preview elides unchanged runs. Keep a neighboring tag plus its separator. */
+export function elide(parts: DiffPart[], keep = 2) {
+  const out: Array<DiffPart | { text: '…'; kind: 'separator'; op: 'gap' }> = [];
   const near = (index: number) => parts.slice(Math.max(0, index - keep), index + keep + 1).some(part => part.op !== 'same');
   let gap = false;
   parts.forEach((part, index) => {
     if (part.op !== 'same' || near(index) || parts.length <= 6) { out.push(part); gap = false; }
-    else if (!gap) { out.push({ text: '…', op: 'gap' }); gap = true; }
+    else if (!gap) { out.push({ text: '…', kind: 'separator', op: 'gap' }); gap = true; }
   });
   return out;
 }

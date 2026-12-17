@@ -23,16 +23,20 @@ async function writeSetting(key: string, value: unknown) {
   await useAppStore.getState().refreshSettings();
 }
 
+/** Keep the full localized name and hint in the menu, not in the writing rail. */
+export function modelOption<T extends string>(language: string, item: { value: T; label: string }) {
+  const { name, hint } = optionLabel(language, item.value, item.label);
+  const triggerLabel = name.replace(/^NAI Diffusion /, '').replace(/ Inpaint$/, '').replace(/^([0-9])/, 'V$1');
+  return { value: item.value, label: name, hint, triggerLabel };
+}
+
 /** Model: the family switch (anime / Furry, which on V4 and later adds fur dataset) and the model of that family. */
 export function ModelSection() {
   const { t, language } = useUiText();
   const model = useAppStore(state => state.params.model);
   const modelMode: ModelMode = useAppStore(state => state.settings?.modelMode ?? 'anime');
   const setParam = useAppStore(state => state.setParam);
-  const options = NAI_MODELS.filter(item => supportsNAIModelMode(item.value, modelMode)).map(item => {
-    const label = optionLabel(language, item.value, item.label);
-    return { value: item.value as GenerateParams['model'], label: label.name, hint: label.hint };
-  });
+  const options = NAI_MODELS.filter(item => supportsNAIModelMode(item.value, modelMode)).map(item => modelOption(language, item));
   // The old panel's switchModelMode, unchanged: a modern model stays when it serves the new family.
   async function switchFamily(mode: ModelMode) {
     if (mode === modelMode) return;
@@ -41,12 +45,13 @@ export function ModelSection() {
     showToast({ message: t(mode === 'furry' ? 'cv.family.furryDone' : 'cv.family.animeDone') });
   }
   const marked = useDraftGroups().has('model');
-  return <Section title={t('cv.model')} testId="cv-model" changed={marked} badge={marked ? <DraftBadge /> : undefined} actions={<Seg<ModelMode> size="sm" label={t('cv.family')} value={modelMode} onChange={value => void switchFamily(value)} options={[
-    { value: 'anime', label: t('cv.family.anime') }, { value: 'furry', label: t('cv.family.furry') },
-  ]} />}>
+  return <Section variant="strip" className="cv-model" testId="cv-model" changed={marked} badge={marked ? <DraftBadge /> : undefined} headerControl={<>
     <Select<GenerateParams['model']> label={t('cv.model')} value={model} options={options} onChange={value => setParam('model', value)} testId="cv-model-select" />
+    <Seg<ModelMode> size="sm" label={t('cv.family')} value={modelMode} onChange={value => void switchFamily(value)} options={[
+      { value: 'anime', label: t('cv.family.anime') }, { value: 'furry', label: t('cv.family.furry') },
+    ]} />
     <EffortToggle executionModel={model} />
-  </Section>;
+  </>} />;
 }
 
 /**
@@ -59,10 +64,11 @@ export function EffortToggle({ executionModel, scope = 'base' }: { executionMode
   const { params, setParam } = useRecipe(scope);
   if (!supportsNAIEffort(executionModel)) return null;
   const effort = naiEffortOf(params, executionModel);
-  return <div className="cv-switch-row" data-testid="cv-effort" title={t('cv.effort.tip')}>
-    <div className="cv-grow"><b>{t('cv.effort')}</b><small className="ui-faint">{t(effort === 'medium' ? 'cv.effort.fixed' : 'cv.effort.hint')}</small></div>
-    <Seg<NAIEffort> size="sm" label={t('cv.effort')} value={effort} onChange={value => setParam('effort', value === 'medium' ? 'medium' : 'high')} options={[
-      { value: 'high', label: t('cv.effort.high') }, { value: 'medium', label: t('cv.effort.medium') },
+  const high = t('cv.effort.high'), medium = t('cv.effort.medium');
+  return <div data-testid="cv-effort">
+    <Seg<NAIEffort> size="sm" label={t('cv.effort')} value={effort} onChange={value => setParam('effort', value)} options={[
+      { value: 'high', label: 'High', ariaLabel: high, title: `${high} · ${t('cv.effort.hint')}` },
+      { value: 'medium', label: <span>Med<span className="cv-effort-tail">ium</span></span>, ariaLabel: medium, title: `${medium} · ${t('cv.effort.tip')}` },
     ]} />
   </div>;
 }
@@ -153,16 +159,17 @@ export function PromptSection({ scope = 'base', positive: override, draftGroup =
     setValue(current ? `${current.replace(/\s*,?\s*$/, '')}, ${tag}, ` : `${tag}, `);
   }
 
-  return <Section testId="cv-prompt" title={t('cv.prompt')} changed={marked} badge={marked ? <DraftBadge /> : undefined} actions={<>
-    {!isPositive && lockable && <HeadAction icon={negLock.locked ? 'lock' : 'unlock'} pressed={negLock.locked} title={t('cv.lockTip')} onClick={() => void negLock.toggle()}>{t(negLock.locked ? 'cv.unlock' : 'cv.lock')}</HeadAction>}
-    <HeadAction buttonRef={presetsButton} icon="preset" pressed={picker === 'presets'} title={t('cv.presetsTip')} onClick={() => setPicker(open => open === 'presets' ? '' : 'presets')} testId="cv-prompt-presets">{t('cv.presets')}</HeadAction>
-    <HeadAction buttonRef={libraryButton} icon="library" pressed={picker === 'library'} title={t('cv.fromLibTip')} onClick={() => setPicker(open => open === 'library' ? '' : 'library')} testId="cv-prompt-library">{t('cv.fromLib')}</HeadAction>
-  </>}>
-    <Seg<'positive' | 'negative'> full label={t('cv.tab.label')} value={tab} onChange={setTab} options={[
-      { value: 'positive', label: t('cv.tab.pos') }, { value: 'negative', label: <>{t('cv.tab.neg')}{lockable && negLock.locked ? <Icon name="lock" size={12} /> : null}</> },
-    ]} />
+  return <Section testId="cv-prompt" className="cv-manuscript" changed={marked} badge={marked ? <DraftBadge /> : undefined}
+    headerControl={<Seg<'positive' | 'negative'> className="cv-ptabs" label={t('cv.tab.label')} value={tab} onChange={setTab} options={[
+      { value: 'positive', label: t('cv.tab.pos') }, { value: 'negative', label: <>{t('cv.tab.neg')}{isPositive && lockable && negLock.locked ? <Icon name="lock" size={12} /> : null}</> },
+    ]} />}
+    actions={<>
+      {!isPositive && lockable && <HeadAction icon={negLock.locked ? 'lock' : 'unlock'} pressed={negLock.locked} title={t('cv.lockTip')} onClick={() => void negLock.toggle()}><span className="cv-lock-label">{t(negLock.locked ? 'cv.unlock' : 'cv.lock')}</span></HeadAction>}
+      <HeadAction buttonRef={presetsButton} icon="preset" pressed={picker === 'presets'} title={t('cv.presetsTip')} onClick={() => setPicker(open => open === 'presets' ? '' : 'presets')} testId="cv-prompt-presets">{t('cv.presets')}</HeadAction>
+      <HeadAction buttonRef={libraryButton} icon="library" pressed={picker === 'library'} title={t('cv.fromLibTip')} onClick={() => setPicker(open => open === 'library' ? '' : 'library')} testId="cv-prompt-library">{t('cv.fromLib')}</HeadAction>
+    </>}>
     <div className="cv-pbox">
-      <PromptTextarea value={value} onChange={setValue} model={model} enabled={autoComplete} rows={5} testId={isPositive ? 'cv-positive' : 'cv-negative'}
+      <PromptTextarea value={value} onChange={setValue} model={model} enabled={autoComplete} rows={7} testId={isPositive ? 'cv-positive' : 'cv-negative'}
         ariaLabel={t(isPositive ? 'cv.tab.pos' : 'cv.tab.neg')} placeholder={t(isPositive ? 'cv.posPlaceholder' : 'cv.negPlaceholder')} className="cv-prompt-text" />
       <div className="cv-pfoot">
         <button type="button" className="cv-hact" onClick={() => setTidyOpen(true)} disabled={!value.trim()}><Icon name="wand" size={13} />{t('cv.tidy')}</button>
@@ -218,11 +225,12 @@ export function StyleSection({ scope = 'base' }: { scope?: RecipeScope } = {}) {
   const marked = useDraftGroups().has(scope === 'inpaint' ? 'inpaintStyle' : 'style');
   const presetsButton = useRef<HTMLButtonElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  return <Section testId="cv-style" title={t('cv.style')} changed={marked} badge={marked ? <DraftBadge /> : undefined} actions={<HeadAction buttonRef={presetsButton} icon="preset" pressed={pickerOpen} onClick={() => setPickerOpen(open => !open)}>{t('cv.presets')}</HeadAction>}>
-    <div className="cv-stylebox">
-      <TextInput className="cv-style-input ui-mono" value={style} aria-label={t('cv.style')} placeholder={t('cv.stylePlaceholder')} data-testid="cv-style-input" onChange={event => setPromptField(scope, 'stylePrompt', event.target.value)} />
+  return <Section testId="cv-style" variant="signature" title={t('cv.style')} changed={marked} badge={marked ? <DraftBadge /> : undefined}
+    headerControl={<TextInput className="cv-style-input ui-mono" value={style} title={style || undefined} aria-label={t('cv.style')} placeholder={t('cv.stylePlaceholder')} data-testid="cv-style-input" onChange={event => setPromptField(scope, 'stylePrompt', event.target.value)} />}
+    actions={<>
       {lockable && <button type="button" className={clsx('cv-iconbtn', lock.locked && 'is-on')} aria-pressed={lock.locked} aria-label={t(lock.locked ? 'cv.unlock' : 'cv.lock')} title={t('cv.lockTip')} onClick={() => void lock.toggle()}><Icon name={lock.locked ? 'lock' : 'unlock'} size={14} /></button>}
-    </div>
+      <HeadAction buttonRef={presetsButton} icon="preset" pressed={pickerOpen} onClick={() => setPickerOpen(open => !open)}>{t('cv.presets')}</HeadAction>
+    </>}>
     <StylePresetPicker scope={scope} open={pickerOpen} anchor={presetsButton} onClose={() => setPickerOpen(false)} />
   </Section>;
 }
