@@ -12,7 +12,7 @@ import { BatchDetail } from './BatchDetail';
 import { useQueueRetention } from './retention';
 import { QueueList } from './QueueList';
 import {
-  CAPTURE_SELECTION, QUEUE_ENDED_WINDOW, batchCounts, batchGroup, captureShowsEmpty, etaMinutes, nextActiveBatch, queueList, queueStats, selectedBatchId, trackCompletion,
+  CAPTURE_SELECTION, QUEUE_ENDED_WINDOW, batchCounts, batchGroup, etaMinutes, nextActiveBatch, queueList, queueStats, selectedBatchId, trackCompletion,
   type CompletionTrack, type QueueBatch, type QueueFilter,
 } from './model';
 import './queue.css';
@@ -56,10 +56,7 @@ const UNAVAILABLE: QueueMonitorView = { loaded: false, batches: [], error: 'The 
 export function QueuePage({ monitor, api, active, capture = null }: QueuePageProps) {
   const view = useQueueView(monitor);
   const hasToken = useAppStore(state => state.account.hasToken);
-  const captureEmpty = captureShowsEmpty(capture);
-  // Without a queue bridge (older preload) there is nothing to read: say so instead of loading forever.
-  const shown: QueueMonitorView = !monitor ? UNAVAILABLE : captureEmpty ? { ...view, batches: [] } : view;
-  return <QueueView view={shown} hasToken={hasToken} api={api} capture={capture}
+  return <QueueView view={monitor ? view : UNAVAILABLE} hasToken={hasToken} api={api} capture={capture}
     onAction={(action, batchId) => monitor ? monitor[action](batchId) : Promise.reject(new Error('The queue is not available in this window.'))}
     onRefresh={monitor ? () => monitor.refresh() : undefined} active={active} />;
 }

@@ -45,15 +45,15 @@ describe('BrandMark', () => {
     expect(html.match(/focusable="false"/g)).toHaveLength(2);
   });
 
-  it('only the full variant reverses the star and connector out of a solid tile', () => {
-    const star = renderToStaticMarkup(<BrandMark size={18} />);
+  it('only the full variant reverses the folded plates out of a solid tile', () => {
+    const mark = renderToStaticMarkup(<BrandMark size={18} />);
     const full = renderToStaticMarkup(<BrandMark size={96} full />);
-    expect(star).toContain('fill="currentColor"');
-    expect(star).not.toMatch(/<rect|<circle/);
+    expect(mark).toContain('fill="currentColor"');
+    expect(mark).not.toMatch(/<rect|<circle/);
     expect(full).toMatch(/<rect [^>]*fill="currentColor"/);
     expect(full).toContain('fill="var(--ui-on-accent)"');
     expect(full).toContain('stroke="var(--ui-on-accent)"');
-    expect(full).toContain('<circle');
+    expect(full.match(/<path /g)).toHaveLength(2);
     expect(full).toContain('width="96"');
   });
 });

@@ -10,7 +10,7 @@ export function useProofData(): ProofData {
   return useContext(ProofDataContext) ?? { api: window.naiDesktop, monitor: windowQueueMonitor(), active: true };
 }
 
-type ProofIntent = { seq: number; batchId: string; historyId: string };
+type ProofIntent = { seq: number; batchId?: string; historyId: string };
 export const useProofIntent = create<{ intent: ProofIntent | null }>(() => ({ intent: null }));
 let sequence = 0;
 export function openProofInCanvas(target: Omit<ProofIntent, 'seq'>) {

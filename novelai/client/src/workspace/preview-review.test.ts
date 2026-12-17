@@ -68,7 +68,7 @@ function setup() {
 const displayChanges = [
   () => useAppStore.setState({ currentImage: preview, comparisonBeforeImage: preview,
     comparisonSurface: "generate:t2i", activeCanvasSurface: "postprocess:director",
-    activeTab: "postprocess", promptTab: "negative", generateMode: "i2i", postprocessMode: "director" }),
+    activeTab: "postprocess", generateMode: "i2i", postprocessMode: "director" }),
   () => useAppStore.setState({ brushSize: 41, brushOpacity: .45, brushColor: "#224466", brushMode: "erase", brushShape: "square" }),
   () => {
     const state = useAppStore.getState();
@@ -109,7 +109,7 @@ describe("display changes preserve reviewed recipes and creative transactions", 
     expect(h.apply).toHaveBeenCalledTimes(1);
     expect((await h.review(1)).reviewInput).toEqual(reviewed.reviewInput);
     expect(useAppStore.getState()).toMatchObject({ currentImage: preview, brushSize: 41,
-      brushOpacity: .45, brushMode: "erase", activeTab: "postprocess", promptTab: "negative" });
+      brushOpacity: .45, brushMode: "erase", activeTab: "postprocess" });
   });
 
   it.each(["prompt", "mask bytes", "workbench source"] as const)("keeps real %s changes revision-bearing and rejects old reviews and drafts", async change => {

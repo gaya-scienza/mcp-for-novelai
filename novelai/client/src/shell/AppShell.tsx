@@ -4,9 +4,9 @@ import { ToastHost, showToast } from '../ui';
 import { useUiText } from '../ui/i18n';
 import { useAppStore } from '../store';
 import { compactRemoteErrorText } from '../error-message';
-import { createQueueMonitor, windowQueueMonitor } from '../workspace/queue-monitor';
+import { windowQueueMonitor } from '../workspace/queue-monitor';
 import type { CaptureFixture } from '../library/capture-fixture';
-import { hostCapture } from './capture';
+import { capturePage, captureQueue, hostCapture } from './capture';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
 import { LibraryPage } from '../library/LibraryPage';
 import type { LibraryApi } from '../library/api';
@@ -15,7 +15,7 @@ import { TopBar } from './TopBar';
 import { QueuePage } from '../queue/QueuePage';
 import { SettingsPage } from '../settings/SettingsPage';
 import { Onboarding, OnboardingFailure } from '../onboarding/Onboarding';
-import { navigate, useShellRoute, type ShellPage, type ShellRoute } from './route';
+import { navigate, SHELL_ROUTES, useShellRoute, type ShellRoute } from './route';
 import type { CaptureRequest } from './capture';
 import './shell.css';
 
@@ -28,44 +28,33 @@ export interface AppShellProps {
   capture?: CaptureRequest | null;
 }
 
-/** The page a capture name opens (the library is the default; settings and the guide are handled below). */
-const capturePage = (page: string): ShellPage | null => page === 'shell-canvas' ? 'canvas'
-  : page === 'shell-queue' || page === 'queue' || page.startsWith('queue-') ? 'queue'
-  : page === 'shell-settings' || page.startsWith('settings-') ? 'settings' : null;
 /** The settings section a capture name opens (settings-mcp-codex → mcp; settings-about-update → about). */
 const captureSection = (page: string) => page.startsWith('settings-') ? page.slice('settings-'.length).split('-')[0] : undefined;
 
-/**
- * The frame of the new interface (steps 4b1, 4b2): the 48px top bar and the pages library | canvas | queue | settings,
- * with the first-run guide above everything. The app starts on the library. Pages stay mounted once shown and are
- * hidden (not unmounted) when another page is open, so the canvas keeps its size, state and dialogs.
- */
+/** Canvas stays mounted from launch. Other pages keep their local state after their first visit. */
 export function AppShell({ canvas, overlays, libraryApi, capture = null }: AppShellProps) {
   const { t, lang } = useUiText();
   const page = useShellRoute(state => state.page);
   const settingsSection = useShellRoute(state => state.settingsSection);
   const showOnboarding = useAppStore(state => state.showOnboarding);
-  const [visited, setVisited] = useState<Record<ShellPage, boolean>>({ library: true, canvas: true, queue: false, settings: false });
+  const target = capture ? capturePage(capture.page) : 'library';
+  const [visited, setVisited] = useState<Partial<Record<ShellRoute, boolean>>>({ canvas: true, [target]: true });
   // Capture runs show the sample library and queue (capture-fixture.ts, loaded only then) instead of the host's.
   const [fixture, setFixture] = useState<CaptureFixture | null>(null);
   const sample = !!capture && !hostCapture(capture.page);
   useEffect(() => {
-    if (!capture || !sample) return;
+    if (!sample) return;
     let live = true;
     void import('../library/capture-fixture').then(module => { if (live) setFixture(module.createCaptureFixture(capture.lang ?? 'zh', new Date(), capture.page === 'library-clear-archived-round' ? { archivedTotal: 112 } : {})); });
     return () => { live = false; };
   }, [capture]);
-  const captureMonitor = useMemo(() => {
-    if (!fixture) return null;
-    const monitor = createQueueMonitor({ call: async method => method === 'list_queue' ? { ok: true, result: { batches: fixture.batches } } as never : { ok: false, error: { code: 'capture', message: 'Not available in UI capture' } } as never });
-    void monitor.refresh().catch(() => undefined);
-    return monitor;
-  }, [fixture]);
-  const monitor = captureMonitor ?? windowQueueMonitor();
+  const monitor = useMemo(() => sample ? fixture && captureQueue(capture.page, fixture.batches) : windowQueueMonitor(), [sample, fixture, capture]);
+  useEffect(() => { if (sample && monitor) void monitor.refresh(); }, [sample, monitor]);
   const api = fixture?.api ?? libraryApi;
-  const go = (next: ShellRoute) => navigate(next);
-
-  useEffect(() => { setVisited(previous => previous[page] ? previous : { ...previous, [page]: true }); }, [page]);
+  const ready = !sample || !!fixture;
+  useEffect(() => {
+    if (ready) setVisited(previous => previous[page] ? previous : { ...previous, [page]: true });
+  }, [page, ready]);
 
   // Capture runs open the page they name, in the language they name, with sample data (see capture.ts).
   const captured = useRef(false);
@@ -77,8 +66,7 @@ export function AppShell({ canvas, overlays, libraryApi, capture = null }: AppSh
     // The about page of the prototype announces a newer release (a sample: capture runs never ask GitHub).
     if (capture.page === 'settings-about-update') useAppStore.setState({ updateInfo: { status: 'available', hasUpdate: true, currentVersion: '0.1.0', latestVersion: '0.2.0', releaseUrl: 'https://github.com/lwyq1209/mcp-for-novelai/releases/latest' } });
     useAppStore.getState().setShowOnboarding(capture.page.startsWith('onboarding-'));
-    const target = capturePage(capture.page);
-    if (target) navigate(target, target === 'settings' ? captureSection(capture.page) : undefined);
+    navigate(target, target === 'settings' ? captureSection(capture.page) : undefined);
   }, [capture]);
 
   // The old settings entries (store.showSettings: a run without a token, the canvas's account button) open the page.
@@ -100,20 +88,21 @@ export function AppShell({ canvas, overlays, libraryApi, capture = null }: AppSh
   }, [toast, toastKey]);
 
   return <div className="as-shell" data-route={page}>
-    <TopBar route={page} onNavigate={go} onOpenAccount={() => navigate('settings', 'account')} monitor={monitor} capture={!!capture} />
+    <TopBar route={page} onNavigate={navigate} onOpenAccount={() => navigate('settings', 'account')} monitor={monitor} capture={!!capture} />
     <main className="as-pages">
-      <section className={clsx('as-page', page === 'library' && 'is-active')} aria-hidden={page !== 'library' || undefined} inert={page !== 'library'} data-page="library">
-        <AppErrorBoundary scope="page:library">{(!sample || fixture) && <LibraryPage api={api} active={page === 'library'} monitor={monitor} capture={capture} sampleImport={fixture?.importFile} />}</AppErrorBoundary>
-      </section>
-      <section className={clsx('as-page', page === 'canvas' && 'is-active')} aria-hidden={page !== 'canvas' || undefined} inert={page !== 'canvas'} data-page="canvas">
-        <ProofDataContext.Provider value={{ api, monitor, active: page === 'canvas' && (!sample || !!fixture) }}>{canvas}</ProofDataContext.Provider>
-      </section>
-      {visited.queue && <section className={clsx('as-page', page === 'queue' && 'is-active')} aria-hidden={page !== 'queue' || undefined} inert={page !== 'queue'} data-page="queue">
-        <AppErrorBoundary scope="page:queue">{(!sample || fixture) && <QueuePage monitor={monitor} api={api} active={page === 'queue'} capture={capture} />}</AppErrorBoundary>
-      </section>}
-      {visited.settings && <section className={clsx('as-page', page === 'settings' && 'is-active')} aria-hidden={page !== 'settings' || undefined} inert={page !== 'settings'} data-page="settings">
-        <AppErrorBoundary scope="page:settings"><SettingsPage section={settingsSection} active={page === 'settings'} capture={capture} /></AppErrorBoundary>
-      </section>}
+      {SHELL_ROUTES.map(route => {
+        const active = page === route;
+        if (!active && !visited[route]) return null;
+        return <section key={route} className={clsx('as-page', active && 'is-active')} aria-hidden={!active || undefined} inert={!active} data-page={route}>
+          {route === 'canvas'
+            ? <ProofDataContext.Provider value={{ api, monitor, active: active && ready }}>{canvas}</ProofDataContext.Provider>
+            : ready && <AppErrorBoundary scope={`page:${route}`}>
+              {route === 'settings' ? <SettingsPage section={settingsSection} active={active} capture={capture} />
+                : route === 'queue' ? <QueuePage monitor={monitor} api={api} active={active} capture={capture} />
+                : <LibraryPage api={api} active={active} monitor={monitor} materials={route === 'materials'} capture={target === route ? capture : null} sampleImport={fixture?.importFile} />}
+            </AppErrorBoundary>}
+        </section>;
+      })}
     </main>
     <ToastHost closeLabel={t('c.close')} lang={lang} />
     {overlays}

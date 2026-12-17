@@ -75,7 +75,7 @@ describe('the Style preset in the drawer (SSR)', () => {
   it('shows the Style as it is applied, the artists with the ones that are off, both negative texts, the settings and the labelled samples', () => {
     setLanguage('zh-CN');
     const html = renderToStaticMarkup(<StylePresetView api={api} detail={detail()} />);
-    for (const part of ['套用后的 Style', 'artist:alpha, 1.3::artist:beta::, ink lineart, flat color', '画师', '2/3', 'artist:off', '停用', '配套负面提示词', '3d, photo', '禁文字负面词', 'text, speech bubble', '推荐参数', '步数', '28', 'Euler Ancestral', '样张', '2/6', '单人', '加说明', '从素材库添加', '导入本地图片']) expect(html, part).toContain(part);
+    for (const part of ['套用后的 Style', 'artist:alpha, 1.3::artist:beta::, ink lineart, flat color', '画师', '2/3', 'artist:off', '停用', '配套负面提示词', '3d, photo', '禁文字负面词', 'text, speech bubble', '推荐参数', '步数', '28', 'Euler Ancestral', '样张', '2/6', '单人', '加说明', '从画廊添加', '导入本地图片']) expect(html, part).toContain(part);
     // The pictures come from this read's URLs, not from the saved ones of an earlier run.
     expect(html).toContain('src="served://s1"'); expect(html).not.toContain('stale://');
     // A preset with only its prompt: the Style and the (empty) samples, no empty sections.
@@ -85,7 +85,7 @@ describe('the Style preset in the drawer (SSR)', () => {
     // Six samples: no more can be added from the library; an archived preset is only shown.
     const six = { ...stored, previewImages: Array.from({ length: 6 }, (_, index) => ({ ...stored.previewImages[0], id: `s${index}` })) };
     expect(renderToStaticMarkup(<StylePresetView api={api} detail={detail(six)} />)).toMatch(/<button[^>]*disabled=""[^>]*data-testid="style-preset-add-sample"|data-testid="style-preset-add-sample"[^>]*disabled=""/);
-    expect(renderToStaticMarkup(<StylePresetView api={api} detail={{ ...detail(), item: item(stored, { archived: true }) }} />)).not.toContain('从素材库添加');
+    expect(renderToStaticMarkup(<StylePresetView api={api} detail={{ ...detail(), item: item(stored, { archived: true }) }} />)).not.toContain('从画廊添加');
   });
   it('shows and edits the text-suppressing Style tags at the end of the applied Style and the first-character prefix', () => {
     setLanguage('zh-CN');

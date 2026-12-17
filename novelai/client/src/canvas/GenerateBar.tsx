@@ -18,26 +18,19 @@ const MAX_COUNT = 999;
  */
 export const CLICK_REST_MS = 800;
 
-/** The cost on the button: a quote of 0 is free, an estimate reads "≈ n", an official quote reads "n". */
+/** The cost beside the button: a quote of 0 is free, an estimate reads "≈ n", an official quote reads "n". */
 export function costText(t: UiText, quote: AnlasQuoteResult | null, loading: boolean) {
+  if (loading) return t('cv.gen.costLoading');
   if (quote?.ok && typeof quote.amount === 'number') {
     if (quote.amount === 0) return t('cv.gen.free');
     return quote.source === 'estimate-formula' || quote.source === 'estimate-fixed' ? t('cv.gen.cost', { n: quote.amount }) : t('cv.gen.costExact', { n: quote.amount });
   }
-  if (loading) return t('cv.gen.costLoading');
   if (quote?.reason === 'missing-image') return t('cv.gen.noImage');
   if (quote?.reason === 'missing-params') return t('cv.gen.badParams');
   if (quote?.reason === 'image-too-large') return t('cv.gen.tooLarge');
   return t('cv.gen.costUnknown');
 }
 
-/**
- * The generate bar at the bottom of the left column (prototype 13, 16): the number of images, the button with the
- * estimated cost, and the queue around it. A click is the 4a manual path (the store's generate / generateI2I …:
- * balance and quote, then one manual batch under one new request key; a click while one is being prepared does
- * nothing). When images are ahead in the shared queue the button reads 加入队列 and says how many run first; this
- * canvas's running batch can be paused or stopped here.
- */
 export function GenerateBar({ feature, label, onRun, disabled = false, disabledReason = '', showCount = true, quoteOverride }: {
   feature: AnlasQuoteFeature; label?: string; onRun(): void; disabled?: boolean; disabledReason?: string; showCount?: boolean;
   /** Enhance Max✨: the size and strength its click sends (quoted at the about-2× result, paid on Opus too). */
@@ -80,18 +73,18 @@ export function GenerateBar({ feature, label, onRun, disabled = false, disabledR
   const estimate = quote?.source === 'estimate-formula' || quote?.source === 'estimate-fixed';
   const costTip = quote?.ok && typeof quote.amount === 'number' ? t(estimate ? 'cv.gen.costTip.estimate' : 'cv.gen.costTip.official', { b: balance }) : t('cv.gen.costTip.none', { b: balance });
   const tip = [ahead > 0 && t('cv.gen.ahead', { n: ahead }), costTip, quote?.insufficient && t('cv.gen.insufficient')].filter(Boolean).join(' · ');
-  const buttonLabel = swallowed && resting ? t('cv.gen.received') : preparing ? t('cv.gen.preparing') : ahead > 0 ? t('cv.gen.enqueue') : label ?? t('cv.gen');
+  const cost = costText(t, quote, loading);
+  const buttonLabel = swallowed && resting ? t('cv.gen.received') : preparing ? t('cv.gen.preparing') : ahead > 0 ? t('cv.gen.enqueue') : label;
 
   return <div className="cv-genbar" data-testid="cv-genbar">
-    {current && <div className="cv-gnote cv-gnote--run" data-testid="cv-manual-status">
+    {current && <div className="cv-gnote" data-testid="cv-manual-status">
       <span className={clsx('cv-dot', current.status === 'running' && 'is-live')} />
       <span className="cv-grow">{t(current.status === 'paused' ? 'cv.gen.paused' : current.status === 'queued' ? 'cv.gen.waiting' : 'cv.gen.running', { done: current.done + current.failed, total: current.count })}
         {others > 0 ? ` · ${t('cv.gen.more1', { n: others })}` : ''}{isGenerating && spent != null ? ` · ${t('cv.gen.spent', { n: spent })}` : ''}</span>
       <button type="button" className="cv-hact" onClick={() => void togglePause()} data-testid="cv-manual-pause"><Icon name={current.status === 'paused' ? 'play' : 'pause'} size={12} />{t(current.status === 'paused' ? 'cv.gen.resume' : 'cv.gen.pause')}</button>
       <button type="button" className="cv-hact cv-hact--danger" title={t('cv.gen.stopTip')} onClick={() => void cancel()} data-testid="cv-manual-stop"><Icon name="stop" size={12} />{t('cv.gen.stop')}</button>
     </div>}
-    {/* Queue depth lives in the proof strip's fixed slot. A background enqueue must never resize the editor. */}
-    {disabled && disabledReason && <div className="cv-gnote cv-gnote--warn">{disabledReason}</div>}
+    {disabled && disabledReason && cost !== disabledReason && <div className="cv-gnote cv-gnote--warn">{disabledReason}</div>}
     <div className="cv-gn">
       {showCount && <div className="cv-stepper" role="group" aria-label={t('cv.gen.countLabel')}>
         <button type="button" aria-label={t('cv.gen.fewer')} disabled={count <= 1} onClick={() => setCount(count - 1)}><Icon name="minus" size={14} /></button>
@@ -99,12 +92,13 @@ export function GenerateBar({ feature, label, onRun, disabled = false, disabledR
         <button type="button" aria-label={t('cv.gen.more')} disabled={count >= MAX_COUNT} onClick={() => setCount(count + 1)}><Icon name="plus" size={14} /></button>
       </div>}
       {account.hasToken
-        ? <Tooltip content={tip}><button type="button" className={clsx('cv-genbtn', resting && 'is-resting', swallowed && resting && 'is-received')} data-testid="cv-generate" disabled={disabled || preparing} aria-busy={preparing || undefined} aria-disabled={resting || undefined}
+        ? <><small data-testid="cv-cost" className="cv-cost ui-num" title={tip}>{cost}</small>
+          <Tooltip content={tip}><button type="button" className={clsx('cv-genbtn', resting && 'is-resting', swallowed && resting && 'is-received')} data-testid="cv-generate" disabled={disabled || preparing} aria-busy={preparing || undefined} aria-disabled={resting || undefined}
           data-quote-amount={quote?.ok && typeof quote.amount === 'number' ? quote.amount : ''} data-quote-source={quote?.source ?? ''} data-ahead={ahead}
           onClick={run}>
-          <Icon name="sparkle" size={17} /><span>{buttonLabel}</span><small data-testid="cv-cost">{costText(t, quote, loading)}</small>
-        </button></Tooltip>
-        : <button type="button" className="cv-genbtn" data-testid="cv-connect" onClick={() => navigate('settings', 'account')}><Icon name="key" size={16} /><span>{t('cv.gen.connect')}</span></button>}
+          <Icon name="sparkle" size={17} />{buttonLabel ?? <><span className="cv-gen-default">{t('cv.gen')}</span><span className="cv-gen-draft">{t('cv.gen.draft')}</span></>}
+        </button></Tooltip></>
+        : <button type="button" className="cv-genbtn cv-connect" data-testid="cv-connect" onClick={() => navigate('settings', 'account')}><Icon name="key" size={16} /><span>{t('cv.gen.connect')}</span></button>}
     </div>
   </div>;
 }

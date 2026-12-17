@@ -1,5 +1,5 @@
 // The generated icon set (scripts/build-icons.mjs from build/icon-source/) is complete and wired into packaging,
-// the title bar uses the star-only small icon, and no screenshot of the NovelAI website ships any more.
+// the title bar uses the in-app mark, and no screenshot of the NovelAI website ships any more.
 import { existsSync, readFileSync } from "node:fs";
 import { PNG } from "pngjs";
 import { describe, expect, it } from "vitest";
@@ -73,8 +73,7 @@ describe("brand assets", () => {
     expect(build.mac.icon).toBe("build/icon.icns");
     expect(build.win.icon).toBe("build/icon.ico");
     expect(build.linux.icon).toBe("build/icon.png");
-    // Step 4c2: the top bar draws the small brand star (BrandMark); icon-small.png stays the favicon.
-    expect(readFileSync(file("src/shell/TopBar.tsx"), "utf8")).toContain("<BrandMark size={18} />");
+    expect(readFileSync(file("src/shell/TopBar.tsx"), "utf8")).toContain("<BrandMark ");
     expect(readFileSync(file("index.html"), "utf8")).toContain('<link rel="icon" type="image/png" href="/icon-small.png" />');
   });
 

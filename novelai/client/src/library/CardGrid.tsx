@@ -1,7 +1,7 @@
 import { memo, type MouseEvent } from 'react';
 import clsx from 'clsx';
 import type { AssetItem } from '../asset-library/types';
-import { Checkbox, Icon, IconButton, Tag } from '../ui';
+import { Checkbox, IconButton, Tag } from '../ui';
 import type { UiText } from '../ui/i18n';
 import type { LibraryApi } from './api';
 import { Thumb } from './Thumb';
@@ -39,6 +39,6 @@ export const Card = memo(function Card({ api, item, index, t, selected, selectin
     </button>
     <span className="lib-card-check"><Checkbox variant="overlay" checked={selected} label={t('tile.select')} onChange={() => onSelect(item, 'toggle')} /></span>
     {onAddToTray && !selecting && !item.archived && (item.kind === 'tag' || item.kind === 'combo') && <span className="lib-card-add"><IconButton tone="overlay" size="sm" icon="plus" label={t('tile.addToTray')} onClick={() => onAddToTray(item)} /></span>}
-    {!cover && item.kind === 'note' && <span className="lib-card-kind" aria-hidden="true"><Icon name="note" size={14} /></span>}
+    {(selected || active) && <i className="ui-kado" />}
   </div>;
 });

@@ -89,7 +89,7 @@ export function EnhanceSettings() {
   const { source, target, input, max, limit, reason } = useEnhanceTarget();
   const marked = useDraftGroups().has('enhance');
   return <>
-    <Section testId="cv-pp-source" variant="strip" className="cv-source-section"><SourceCard mode="enhance" /></Section>
+    <Section testId="cv-pp-source" className="cv-source-section"><SourceCard mode="enhance" /></Section>
     <Section testId="cv-pp-enhance" title={t('cv.post.enhance')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
       <div className="cv-row cv-enhance-size">
         <Seg<'1' | '2' | 'max'> size="sm" label={t('cv.pp.scale')} value={String(scale) as '1' | '2' | 'max'} onChange={value => useAppStore.setState({ enhanceScale: value === 'max' ? 'max' : Number(value) as 1 | 2 })} options={[
@@ -106,10 +106,8 @@ export function EnhanceSettings() {
     </Section>
     <Section testId="cv-pp-prompt" title={t('cv.prompt')} actions={<button type="button" className="cv-link" onClick={() => selectCreativeMode('t2i')}>{t('cv.pp.editPrompt')} →</button>}>
       <small className="cv-hint ui-muted">{t('cv.pp.usesPrompt')}</small>
-      <div className="cv-pbox">
-        <PromptTextarea value={prompt} onChange={next => setPromptField('base', 'positivePrompt', next)} model={model} enabled={autoComplete} rows={3} testId="cv-positive"
-          ariaLabel={t('cv.tab.pos')} placeholder={t('cv.posPlaceholder')} className="cv-prompt-text" />
-      </div>
+      <PromptTextarea value={prompt} onChange={next => setPromptField('base', 'positivePrompt', next)} model={model} enabled={autoComplete} rows={3} testId="cv-positive"
+          ariaLabel={t('cv.tab.pos')} placeholder={t('cv.posPlaceholder')} />
     </Section>
   </>;
 }
@@ -138,7 +136,7 @@ export function UpscaleSettings() {
     return <button key={value} type="button" className={clsx('cv-size', scale === value && 'is-on')} aria-pressed={scale === value} data-testid={`cv-pp-upscale-${value}`} onClick={() => setScale(value)}><b>{value}×</b>{size ? <span className="ui-num">{size}</span> : null}</button>;
   };
   return <>
-    <Section testId="cv-pp-source" variant="strip" className="cv-source-section"><SourceCard mode="upscale" /></Section>
+    <Section testId="cv-pp-source" className="cv-source-section"><SourceCard mode="upscale" /></Section>
     <Section testId="cv-pp-upscale" title={t('cv.post.upscale')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
       <div className="cv-sizes" role="group" aria-label={t('cv.pp.scale')}>{option(2)}{option(4)}</div>
       {source && output && <p className={clsx('cv-note', limit && 'cv-note--warn')} data-testid="cv-pp-size">{limit || (prepared?.resized
@@ -163,7 +161,7 @@ export function DirectorSettings() {
   const prepared = source ? fitSizeWithinPixels(source.width, source.height, MAX_NAI_DIRECTOR_INPUT_PIXELS) : null;
   const marked = useDraftGroups().has('director');
   return <>
-    <Section testId="cv-pp-source" variant="strip" className="cv-source-section"><SourceCard mode="director" /></Section>
+    <Section testId="cv-pp-source" className="cv-source-section"><SourceCard mode="director" /></Section>
     <Section testId="cv-pp-director" title={t('cv.pp.tool')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
       <div className="cv-tools" role="radiogroup" aria-label={t('cv.pp.tool')} onKeyDown={event => {
         const next = segNextValue(DIRECTOR_TOOLS, tool, event.key);

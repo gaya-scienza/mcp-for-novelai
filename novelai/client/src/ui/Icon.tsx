@@ -116,31 +116,17 @@ export function Icon({ name, size = 16, className, title }: IconProps) {
 
 export interface BrandMarkProps {
   size: number;
-  /** Reverse the star and connector out of a solid ink block. */
+  /** Reverse the folded plates out of a solid ink block. */
   full?: boolean;
   className?: string;
 }
 
-/** The small mark is a single silhouette; no per-instance SVG paint servers. */
 export function BrandMark({ size, full = false, className }: BrandMarkProps) {
   const ink = full ? 'var(--ui-on-accent)' : 'currentColor';
-  return (
-    <svg
-      className={className ? `ui-brandmark ${className}` : 'ui-brandmark'}
-      width={size}
-      height={size}
-      viewBox={full ? '0 0 512 512' : '80 76 324 324'}
-      aria-hidden="true"
-      focusable="false"
-    >
-      {full && <rect width="512" height="512" rx="16" fill="currentColor" />}
-      <path d="M242 88 C275 205 275 205 392 238 C275 271 275 271 242 388 C209 271 209 271 92 238 C209 205 209 205 242 88Z" fill={ink} />
-      {full && (
-        <g stroke={ink} fill="none">
-          <path d="M330 330 L378 378" strokeWidth="26" strokeLinecap="round" />
-          <circle cx="392" cy="392" r="34" strokeWidth="22" />
-        </g>
-      )}
-    </svg>
-  );
+  return <svg className={className ? `ui-brandmark ${className}` : 'ui-brandmark'} width={size} height={size}
+    viewBox={full ? '-6 -5 34 34' : '-1 0 24 24'} aria-hidden="true" focusable="false">
+    {full && <rect x="-6" y="-5" width="34" height="34" rx="1" fill="currentColor" />}
+    <path d="M0 0h12L0 12Z" fill={ink} />
+    <path d="M13 1.75h4.25v17.5H1.75V13M5 22h15V5" fill="none" stroke={ink} strokeWidth="1.5" />
+  </svg>;
 }

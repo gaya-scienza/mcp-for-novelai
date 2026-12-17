@@ -35,7 +35,7 @@ export interface ReferenceDetailProps {
   detail: AssetDetail;
   onPrev?(): void;
   onNext?(): void;
-  /** 加到画布参考栏 (with its own values). */
+  /** 加到工作台参考栏 (with its own values). */
   onAddToCanvas(item: AssetItem): void;
   /** ▾: as Precise / as Vibe, and the canvas's source of a mode. */
   canvasEntries: MenuEntry[];
@@ -49,7 +49,7 @@ export interface ReferenceDetailProps {
 /**
  * The drawer of a 参考图: the image (full screen, drag out as its file), its group and values, edited in place (name,
  * group, mode and Precise kind with the same-outfit switch, strength 0–5 or 0–1, fidelity or information, notes),
- * 加到画布参考栏 ▾, and 用过它的成图 (the host's uses of this reference: history images whose input snapshot names it).
+ * 加到工作台参考栏 ▾, and 用过它的成图 (the host's uses of this reference: history images whose input snapshot names it).
  */
 export function ReferenceDetail({ api, detail, onPrev, onNext, onAddToCanvas, canvasEntries, collectEntries, collected, onDelete, onOpenHistory }: ReferenceDetailProps) {
   const { t, lang } = useUiText();

@@ -1,60 +1,50 @@
-import clsx from 'clsx';
 import type { AssetCollection } from '../asset-library/types';
-import { Icon, IconButton, MenuButton, Tooltip, type IconName, type MenuEntry } from '../ui';
+import { Icon, IconButton, MenuButton, type IconName, type MenuEntry } from '../ui';
 import { formatNumber, useUiText } from '../ui/i18n';
-import type { UiStringKey } from '../ui/strings';
 import type { CategoryCounts } from './data';
-import { sameView, type LibraryCategory, type LibraryView } from './model';
+import { DEFAULT_VIEW, sameView, type LibraryView } from './model';
 
-const IMAGE_SECTIONS: Array<{ category: LibraryCategory; icon: IconName; label: UiStringKey }> = [
-  { category: 'history', icon: 'history', label: 'side.history' },
-  { category: 'references', icon: 'image', label: 'side.references' },
-];
-const PROMPT_SECTIONS: Array<{ category: LibraryCategory; icon: IconName; label: UiStringKey }> = [
-  { category: 'tags', icon: 'tag', label: 'side.tags' },
-  { category: 'combos', icon: 'combo', label: 'side.combos' },
-  { category: 'notes', icon: 'note', label: 'side.notes' },
-  { category: 'presets', icon: 'preset', label: 'side.presets' },
-  { category: 'artists', icon: 'palette', label: 'side.artists' },
-];
-
-export interface SidebarProps {
+interface DirectoryProps {
   view: LibraryView;
   onView(view: LibraryView): void;
-  counts: CategoryCounts;
   collections: readonly AssetCollection[];
-  projects: readonly AssetCollection[];
   memberCounts: Readonly<Record<string, number>>;
   onNewCollection(): void;
-  collectionMenu(collection: AssetCollection): MenuEntry[];
-  projectMenu(project: AssetCollection): MenuEntry[];
 }
 
-/** The library's section list (prototype 01): images, prompt materials, collections, projects, Recently deleted. */
-export function Sidebar({ view, onView, counts, collections, projects, memberCounts, onNewCollection, collectionMenu, projectMenu }: SidebarProps) {
+/** Projects and collection contents are reached from the gallery's title, not a second rail. */
+export function GalleryTitle({ view, onView, collections, projects, memberCounts, onNewCollection, title }: DirectoryProps & { projects: readonly AssetCollection[]; title: string }) {
   const { t, lang } = useUiText();
-  const item = (target: LibraryView, icon: IconName, label: string, count: number | undefined, key: string, menu?: { label: string; entries: MenuEntry[] }) => {
+  const section = (type: 'collection' | 'project', items: readonly AssetCollection[]): MenuEntry[] => items.length ? [
+    { kind: 'heading', id: type, label: t(type === 'project' ? 'side.projects' : 'side.collections') },
+    ...items.map(({ id, name }) => ({ id, icon: type === 'project' ? 'group' as const : 'star' as const, checked: view.type === type && view.id === id,
+      label: <span className="lib-dir-name"><span>{name}</span><small className="ui-num">{formatNumber(memberCounts[id], lang)}</small></span>, onSelect: () => onView({ type, id }) })),
+  ] : [];
+  const entries: MenuEntry[] = [
+    { id: 'all', icon: 'library', checked: sameView(view, DEFAULT_VIEW), label: t('side.history'), onSelect: () => onView(DEFAULT_VIEW) },
+    ...section('collection', collections), ...section('project', projects), { id: 'sep', kind: 'separator' },
+    { id: 'new', icon: 'plus', label: t('side.newCollection'), onSelect: onNewCollection },
+  ];
+  return <MenuButton label={t('lib.directory')} entries={entries} minWidth={260}>{trigger =>
+    <button type="button" {...trigger} className="lib-title" data-testid="gallery-title" title={title}><span>{title}</span><Icon name="down" size={18} /></button>}
+  </MenuButton>;
+}
+
+/** Materials are indexed by use. The same folders as the gallery, here showing only their material members. */
+export function Sidebar({ view, onView, counts, collections, memberCounts, onNewCollection }: DirectoryProps & { counts: CategoryCounts }) {
+  const { t, lang } = useUiText();
+  const row = (target: LibraryView, icon: IconName, label: string, count: number, key: string) => {
     const on = sameView(view, target);
-    return <div key={key} className={clsx('lib-side-row', on && 'is-on')}>
-      <button type="button" className="lib-side-item" aria-current={on ? 'page' : undefined} onClick={() => onView(target)}>
-        <Icon name={icon} size={16} /><span className="lib-side-name">{label}</span>
-        {count !== undefined && <span className="lib-side-n ui-num">{formatNumber(count, lang)}</span>}
-      </button>
-      {menu && <MenuButton label={menu.label} entries={menu.entries} placement="bottom-end">{trigger => <IconButton {...trigger} className="lib-side-more" size="sm" icon="more" label={menu.label} />}</MenuButton>}
-    </div>;
+    return <button key={key} type="button" className="lib-side-item" aria-current={on ? 'page' : undefined} onClick={() => onView(target)}>
+      {on && <i className="ui-kado" />}<Icon name={icon} size={16} /><span>{label}</span><small className="ui-num">{formatNumber(count, lang)}</small>
+    </button>;
   };
   return <nav className="lib-side" aria-label={t('side.label')}>
-    <h2 className="lib-side-h">{t('side.images')}</h2>
-    {IMAGE_SECTIONS.map(section => item({ type: 'category', category: section.category }, section.icon, t(section.label), counts[section.category], section.category))}
-    <h2 className="lib-side-h">{t('side.prompting')}</h2>
-    {PROMPT_SECTIONS.map(section => item({ type: 'category', category: section.category }, section.icon, t(section.label), counts[section.category], section.category))}
-    <h2 className="lib-side-h"><span>{t('side.collections')}</span><IconButton size="sm" icon="plus" label={t('side.newCollection')} onClick={onNewCollection} /></h2>
-    {collections.length === 0 && <p className="lib-side-empty">{t('side.noCollections')}</p>}
-    {collections.map(collection => item({ type: 'collection', id: collection.id }, 'collection', collection.name, memberCounts[collection.id], collection.id, { label: t('side.collectionMenu', { name: collection.name }), entries: collectionMenu(collection) }))}
-    <h2 className="lib-side-h"><Tooltip content={t('side.projectsTip')} placement="bottom"><span className="lib-side-h-tip" tabIndex={0}>{t('side.projects')}<Icon name="info" size={12} /></span></Tooltip></h2>
-    {projects.length === 0 && <p className="lib-side-empty">{t('side.noProjects')}</p>}
-    {projects.map(project => item({ type: 'project', id: project.id }, 'group', project.name, memberCounts[project.id], project.id, { label: t('side.projectMenu', { name: project.name }), entries: projectMenu(project) }))}
-    <div className="lib-side-spacer" />
-    <div className="lib-side-foot">{item({ type: 'trash' }, 'trash', t('side.trash'), counts.trash, 'trash')}</div>
+    {([['references', 'image'], ['presets', 'preset'], ['tags', 'tag'], ['combos', 'combo'], ['notes', 'note'], ['artists', 'palette']] as const).map(([category, icon]) =>
+      row({ type: 'category', category }, icon, t(`side.${category}`), counts[category], category))}
+    <h2>{t('side.collections')}<IconButton size="sm" icon="plus" label={t('side.newCollection')} onClick={onNewCollection} /></h2>
+    {collections.map(({ id, name }) => row({ type: 'collection', id, materials: true }, 'collection', name, memberCounts[id], id))}
+    {!collections.length && <p className="ui-faint">{t('side.noCollections')}</p>}
+    <div className="lib-side-foot">{row({ type: 'trash' }, 'trash', t('side.trash'), counts.trash, 'trash')}</div>
   </nav>;
 }

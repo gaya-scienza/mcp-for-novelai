@@ -1,15 +1,15 @@
 /* Settings: a fixed index beside a single scrolling text column. */
 .sp-page { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.sp-nav { width: 232px; flex: none; border-right: 1px solid var(--ui-line); padding: 24px 12px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
-.sp-nav h1 { margin: 0 12px 16px; font: 600 20px/1.4 var(--ui-title); }
+.sp-nav { width: clamp(240px, 18vw, 268px); flex: none; border-right: 1px solid var(--ui-line); padding: 26px 16px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+.sp-nav h1 { margin: 0 12px 16px; font: 600 23px/1.4 var(--ui-title); }
 .sp-nav-item { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 4px 12px; border: 0; border-radius: var(--ui-r-control); background: transparent; color: var(--ui-text-2); width: 100%; text-align: left; transition: background-color var(--ui-t-fast), color var(--ui-t-fast); }
 .sp-nav-item:hover { background: var(--ui-bg-3); color: var(--ui-text-1); }
-.sp-nav-item.is-on { background: var(--ui-accent-soft); color: var(--ui-accent-hi); font-weight: 600; border-inline-start: 2px solid var(--ui-accent); padding-inline-start: 10px; }
+.sp-nav-item.is-on { background: var(--ui-bg-2); color: var(--ui-accent-text); font-weight: 600; }
 .sp-nav-item:active { background: var(--ui-bg-4); transition: none; }
 .sp-nav-dot { margin-left: auto; width: 7px; height: 7px; border-radius: var(--ui-r-round); background: var(--ui-accent); }
 
 .sp-content { flex: 1; min-width: 0; overflow-y: auto; }
-.sp-inner { max-width: 820px; padding: 24px 40px 64px; }
+.sp-inner { max-width: 880px; padding: 26px clamp(32px, 4vw, 64px) 64px; }
 .sp-section { display: flex; flex-direction: column; gap: 24px; }
 .sp-section > h2 { margin: 0; font: 600 24px/1.4 var(--ui-title); }
 .sp-group { min-width: 0; border-top: 1px solid var(--ui-line); }

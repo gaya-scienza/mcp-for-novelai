@@ -283,7 +283,7 @@ describe('review rework: bulk deletes delete exactly what the confirmation showe
     try { await h.actions.previewDelete(h.api, items); } catch (error) { failure = error; }
     expect(failure).toBeTruthy();
     const text = libraryErrorText(failure, await zh(), 'zh');
-    expect(text).toBe('素材库没法处理这次请求（一次最多 500 项）。');
+    expect(text).toBe('无法处理这次请求（一次最多 500 项）。');
     expect(text).not.toMatch(/data must|additional properties/);
   });
 

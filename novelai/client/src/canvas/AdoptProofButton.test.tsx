@@ -6,8 +6,10 @@ import { dismissToast, getToasts } from '../ui';
 import { createRendererWorkspace } from '../workspace/adapter';
 import { setWorkspaceRuntime } from '../workspace/runtime';
 import { adoptProof, AdoptProofButton } from './AdoptProofButton';
-import { DraftUndoChip } from './DraftReview';
+import { DraftUndoChip, undoLastApplied } from './DraftReview';
 import { HistoryParametersDialog } from './HistoryParametersDialog';
+import { HandoffStatus } from './ProofViewport';
+import type { ProofBrowser } from './ProofStrip';
 
 // Read the live state on the server and render dialog portals inline.
 vi.mock('../store', async importOriginal => {
@@ -25,7 +27,6 @@ const image: HistoryItem = {
 const setSetting = vi.fn(async () => {});
 let controller: ReturnType<typeof createRendererWorkspace>;
 beforeEach(() => {
-  vi.useFakeTimers();
   vi.stubGlobal('window', { naiDesktop: { setSetting }, addEventListener: vi.fn(), removeEventListener: vi.fn(), setTimeout });
   vi.stubGlobal('document', { querySelector: () => null });
   setSetting.mockClear();
@@ -36,43 +37,56 @@ beforeEach(() => {
 afterEach(() => {
   setWorkspaceRuntime(null); controller.dispose();
   for (const toast of getToasts()) dismissToast(toast.id);
-  vi.useRealTimers(); vi.unstubAllGlobals();
+  vi.unstubAllGlobals();
 });
 
 describe('proof adoption controls', () => {
-  it('adopts in one click on equal locked prompts, starting from the latest draft, and keeps the undo chip beyond eight seconds', () => {
+  it('adopts in one click on equal locked prompts, replacing only the adopted B action with one persistent undo', () => {
     const button = renderToStaticMarkup(<AdoptProofButton item={image} />);
-    for (const token of ['proof-adopt', 'ui-btn--sm', 'ui-btn--primary', '采用配方']) expect(button).toContain(token);
+    for (const token of ['proof-adopt', 'ui-btn--sm', 'ui-btn--agent', '采用 B 的参数']) expect(button).toContain(token);
     expect(setSetting).not.toHaveBeenCalled();
     useAppStore.setState({ params: { ...DEFAULT_PARAMS, positivePrompt: 'last edit' }, isGenerating: true, activeTab: 'inpaint' });
     expect(adoptProof(controller, image)).toBeNull();
     expect(useAppStore.getState()).toMatchObject({ params: { positivePrompt: 'summer', seedMode: 'fixed', seed: 0 }, activeTab: 'inpaint' });
     expect(setSetting).toHaveBeenCalledExactlyOnceWith('lastGenerationState', expect.anything());
-    expect(getToasts()[0]).toMatchObject({ durationMs: 8000, action: { onClick: expect.any(Function) } });
-    vi.advanceTimersByTime(7999); expect(getToasts()).toHaveLength(1);
-    vi.advanceTimersByTime(1); expect(getToasts()).toHaveLength(0);
-    expect(renderToStaticMarkup(<DraftUndoChip />)).toContain('撤销采用');
-    const action = controller.getView().lastApplied!;
-    controller.undoAction(action.actionId, action.revision);
+    expect(getToasts()).toHaveLength(0);
+    const actions = (id: string) => renderToStaticMarkup(<DraftUndoChip candidateId={id}><AdoptProofButton item={{ ...image, id }} /></DraftUndoChip>);
+    expect(actions(image.id)).toContain('已采用 B 的参数');
+    expect(actions(image.id)).not.toContain('proof-adopt');
+    const next = actions('next');
+    expect(next).toContain('撤销采用');
+    expect(next).toContain('proof-adopt');
+    expect(next).not.toContain('已采用 B 的参数');
+    undoLastApplied(controller, controller.getView().lastApplied!);
     expect(useAppStore.getState().params.positivePrompt).toBe('last edit');
     expect(renderToStaticMarkup(<DraftUndoChip />)).toBe('');
   });
 
-  it('guards the exact original toast when a second adoption or an edit follows', () => {
+  it('guards the exact original action when a second adoption or an edit follows', () => {
     adoptProof(controller, image);
-    const first = getToasts()[0].action!;
+    const first = controller.getView().lastApplied!;
     adoptProof(controller, { ...image, params: { ...image.params, positivePrompt: 'winter' } });
-    const second = getToasts()[0].action!;
-    first.onClick();
+    const second = controller.getView().lastApplied!;
+    undoLastApplied(controller, first);
     expect(useAppStore.getState().params.positivePrompt).toBe('winter');
-    second.onClick();
+    undoLastApplied(controller, second);
     expect(useAppStore.getState().params.positivePrompt).toBe('summer');
     adoptProof(controller, image);
-    const third = getToasts().find(toast => toast.action)!.action!;
+    const third = controller.getView().lastApplied!;
     useAppStore.setState({ params: { ...DEFAULT_PARAMS, positivePrompt: 'manual change' } });
-    third.onClick();
+    undoLastApplied(controller, third);
     expect(useAppStore.getState().params.positivePrompt).toBe('manual change');
     expect(renderToStaticMarkup(<DraftUndoChip />)).toBe('');
+  });
+
+  it('labels the shared original by its folio instead of misidentifying the next B', () => {
+    controller.setHandoff({ historyId: 'b', historyRevision: 3, assetId: 'original' });
+    const mark = (bId: string) => renderToStaticMarkup(<HandoffStatus browser={{
+      state: { kind: 'pair', a: { id: 'a' }, bId }, shelf: { order: ['a', 'b', 'c'], rows: new Map() },
+    } as unknown as ProofBrowser} />);
+    expect(mark('b')).toContain('已交回 B');
+    expect(mark('c')).toContain('已交回 02');
+    expect(mark('c')).not.toContain('已交回 B');
   });
 
   it('names only differing locks and disables adoption, while the existing history entry is unchanged', () => {
@@ -101,7 +115,7 @@ describe('proof adoption controls', () => {
     const ready = adoptProof(controller, legacy)!;
     ready.adoption(ready.initialPlan);
     expect(useAppStore.getState().params.positivePrompt).toBe('summer');
-    getToasts()[0].action!.onClick();
+    undoLastApplied(controller, controller.getView().lastApplied!);
     expect(useAppStore.getState().params.positivePrompt).toBe('new edit');
   });
 });

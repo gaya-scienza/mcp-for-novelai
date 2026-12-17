@@ -4,7 +4,7 @@ import { hostErrorText, readHostError } from '../host-errors';
 import { upstreamText } from './upstream';
 import type { LibraryApi } from '../library/api';
 import { openInLibrary } from '../library/intent';
-import { Button, Dialog, Disclosure, Dot, Icon, IconButton, Progress, type IconName } from '../ui';
+import { Button, Dialog, Disclosure, Dot, Icon, IconButton, type IconName } from '../ui';
 import type { UiLang, UiText } from '../ui/i18n';
 import type { AppLanguage } from '../types';
 import { queueActions, type QueueAction } from '../workspace/queue-monitor';
@@ -12,7 +12,7 @@ import { ItemGrid } from './ItemGrid';
 import { StatusTag, enqueuedText, isAgentBatch, sourceLabel } from './QueueList';
 import {
   ACTION_SETTLE_MS, QUEUE_ACTIONS_CONFIRMED, STATUS_TEXT, actionStateKey, batchCounts, batchNotes, batchProject, batchProjectId, batchTitle, cancelImpact, itemsTsv, modeLabelKey,
-  progressTone, shortId, type BatchNote, type QueueBatch,
+  shortId, type BatchNote, type QueueBatch,
 } from './model';
 import { isBatchTerminal } from '../workspace/batch-types';
 
@@ -108,7 +108,7 @@ export function BatchDetail({ api, batch, hasToken, eta, onAction, t, lang, lang
   return <div className="qp-detail" data-testid={`queue-detail-${batch.batchId}`} data-status={batch.status}>
     <header className="qp-detail-head">
       <div className="qp-detail-title">
-        <h2 title={title}>{title}</h2>
+        <h2 title={title}>{project ? <><span className="ui-sr-only">{t('q.m.project')}</span><span data-testid={`queue-project-${batch.batchId}`}>{project}</span></> : title}</h2>
         <StatusTag batch={batch} t={t} />
         <div ref={actsRef} className={clsx('qp-acts', settling && 'is-settling', changed && 'is-changed')} data-settling={settling || undefined}
           role="group" aria-label={t('q.actsLabel')} tabIndex={-1} data-testid={`queue-acts-${batch.batchId}`}
@@ -129,19 +129,11 @@ export function BatchDetail({ api, batch, hasToken, eta, onAction, t, lang, lang
       </div>
       <dl className="qp-meta">
         <div><dt>{t('q.m.source')}</dt><dd><Dot tone={isAgentBatch(batch) ? 'agent' : 'neutral'} />{sourceLabel(batch, t)}</dd></div>
-        <div><dt>{t('q.m.project')}</dt><dd data-testid={`queue-project-${batch.batchId}`} data-pending={!project && projectPending ? 'true' : undefined}>{project || (projectPending ? t('q.m.projectLoading') : t('c.none'))}</dd></div>
+        {!project && <div><dt>{t('q.m.project')}</dt><dd data-testid={`queue-project-${batch.batchId}`} data-pending={projectPending || undefined}>{projectPending ? t('q.m.projectLoading') : t('c.none')}</dd></div>}
         <div><dt>{t('q.m.mode')}</dt><dd>{t(modeLabelKey(batch.mode))}</dd></div>
-        <div><dt>{t('q.m.count')}</dt><dd className="qp-num">{batch.count}</dd></div>
         <div><dt>{t('q.m.interval')}</dt><dd className="qp-num">{t('q.m.sec', { n: batch.intervalSeconds })}</dd></div>
         <div><dt>{t('q.m.enqueued')}</dt><dd className="qp-num">{enqueuedText(batch.createdAt, lang)}</dd></div>
       </dl>
-      <div className="qp-total">
-        <Progress value={batch.count ? counts.succeeded / batch.count : 0} tone={progressTone(batch)} label={t('q.progressLabel', { done: counts.succeeded, total: batch.count })} />
-        <span className="qp-num" data-testid={`queue-progress-${batch.batchId}`}>
-          {t('q.progress', { done: counts.succeeded, total: batch.count })}
-          {eta !== null && <> · {eta === 0 ? t('q.etaSoon') : t('q.eta', { n: eta })}</>}
-        </span>
-      </div>
     </header>
     <div className="qp-detail-body">
       {failure !== null && <p role="alert" className="qp-note qp-note--danger" data-testid={`queue-action-error-${batch.batchId}`}>
@@ -155,7 +147,7 @@ export function BatchDetail({ api, batch, hasToken, eta, onAction, t, lang, lang
         <Icon name="key" size={16} className="qp-note-ic" /><span className="qp-note-text">{t('q.resumeNoToken')}</span>
       </p>}
       {batchNotes(batch).map(note => <BatchNoteView key={note.kind} note={note} t={t} language={language} onCheck={openCheck} />)}
-      <ItemGrid api={api} batch={batch} t={t} language={language} />
+      <ItemGrid api={api} batch={batch} done={counts.succeeded} eta={eta} t={t} language={language} />
       <TechInfo batch={batch} t={t} />
     </div>
     <Dialog open={confirming === 'cancel'} onClose={() => { if (!busy) setConfirming(null); }} title={t('q.cancel.title')} tone="danger" icon="stop" busy={busy === 'cancel'}
@@ -206,17 +198,13 @@ export function BatchNoteView({ note, t, language, onCheck }: { note: BatchNote;
         {upstream && <span className="qp-upstream" data-testid={`queue-upstream-${note.testId?.replace(/^queue-failed-/, '') ?? ''}`}>{upstream}</span>}</>;
       break;
     }
-    case 'error': text = null; break;
+    case 'error': text = hostErrorText(note.error, language); break;
   }
-  return <NoteBody note={note} text={text} language={language} onCheck={note.kind === 'unknown' ? onCheck : undefined} t={t} />;
-}
-function NoteBody({ note, text, language, onCheck, t }: { note: BatchNote; text: ReactNode; language: AppLanguage; onCheck?(): void; t: UiText }) {
-  const shown = note.kind === 'error' ? hostErrorText(note.error, language) : text;
   const role = note.tone === 'danger' || note.tone === 'warn' ? 'alert' : 'status';
   return <div role={note.kind === 'pause' || note.kind === 'queued' ? 'note' : role} className={clsx('qp-note', `qp-note--${note.tone}`)} data-testid={note.testId} data-note={note.kind}>
     <Icon name={NOTE_ICON[note.kind]} size={16} className="qp-note-ic" />
-    <span className="qp-note-text">{shown}{note.code && <code className="qp-code">{note.code}</code>}</span>
-    {onCheck && <Button size="sm" variant="ghost" onClick={onCheck}>{t('q.note.check')}</Button>}
+    <span className="qp-note-text">{text}{note.code && <code className="qp-code">{note.code}</code>}</span>
+    {note.kind === 'unknown' && <Button size="sm" variant="ghost" onClick={onCheck}>{t('q.note.check')}</Button>}
   </div>;
 }
 const TECH_ITEMS_SHOWN = 20;

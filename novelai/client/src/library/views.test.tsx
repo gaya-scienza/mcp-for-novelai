@@ -13,7 +13,9 @@ import type { AssetItem } from '../asset-library/types';
 import { useAppStore } from '../store';
 import { uiText } from '../ui/i18n';
 import { createCaptureFixture } from './capture-fixture';
-import { Sidebar } from './Sidebar';
+import { LibraryPage } from './LibraryPage';
+import { consumeLibraryIntent, openInLibrary, useLibraryIntent } from './intent';
+import { useShellRoute } from '../shell/route';
 import { VirtualGrid } from './VirtualGrid';
 import type { LayoutSection } from './grid-layout';
 import { SelectionBar } from './SelectionBar';
@@ -38,16 +40,33 @@ function grid(api: ReturnType<typeof createCaptureFixture>['api'], options: { im
 }
 
 describe('library views on the sample data (SSR)', () => {
-  it('the sidebar lists sections with counts, collections, projects (with the historyGroup hint) and Recently deleted', async () => {
+  it('starts in All works without a directory, and keeps material categories and trash on their own page', () => {
     setLanguage('zh-CN');
-    const fixture = createCaptureFixture('zh', now);
-    const { collections } = await fixture.api.assetLibrary({ action: 'collections' });
-    const html = renderToStaticMarkup(<Sidebar view={{ type: 'category', category: 'history' }} onView={() => undefined} counts={{ history: 1284, references: 36, tags: 212, combos: 18, notes: 9, presets: 24, artists: 41, trash: 8 }}
-      collections={collections.filter((value: any) => value.namespace === 'user')} projects={collections.filter((value: any) => value.namespace === 'history')} memberCounts={{ 'user:c1': 24 }}
-      onNewCollection={() => undefined} collectionMenu={() => []} projectMenu={() => []} />);
-    for (const text of ['历史成图', '参考图', '标签', '组合', '心得', '预设', '画师收藏', '收藏夹', '项目', '最近删除', '1,284', '夏日企划', 'cafe-scene']) expect(html).toContain(text);
-    expect(html).toContain('aria-current="page"');
-    expect(html).toContain('historyGroup');
+    const { api } = createCaptureFixture('zh', now);
+    const gallery = renderToStaticMarkup(<LibraryPage api={api} active monitor={null} />);
+    for (const text of ['全部作品', 'gallery-title', '搜索作品', 'gallery-filters', 'library-view']) expect(gallery).toContain(text);
+    expect(gallery).not.toContain('lib-side');
+    const materials = renderToStaticMarkup(<LibraryPage materials api={api} active monitor={null} />);
+    for (const text of ['参考图', '标签', '组合', '心得', '预设', '画师收藏', '收藏夹', '最近删除', '搜索素材', 'aria-current="page"', 'reference-add']) expect(materials).toContain(text);
+    expect(materials).not.toMatch(/全部作品|gallery-title|gallery-filters/);
+  });
+
+  it('only the target space may consume a jump; a stale or repeated jump cannot steal the next one', () => {
+    openInLibrary({ view: { type: 'trash' } });
+    expect(useShellRoute.getState().page).toBe('materials');
+    const stale = useLibraryIntent.getState().intent!;
+    openInLibrary({ open: { kind: 'style_preset', id: 'p' }, query: 'test' });
+    const materials = useLibraryIntent.getState().intent!;
+    expect(materials).toMatchObject({ view: { type: 'category', category: 'presets' }, query: 'test' });
+    expect(consumeLibraryIntent(stale, true)).toBe(false);
+    expect(consumeLibraryIntent(materials, false)).toBe(false);
+    expect(consumeLibraryIntent(materials, true)).toBe(true);
+    expect(consumeLibraryIntent(materials, true)).toBe(false);
+    for (let i = 0; i < 2; i++) {
+      openInLibrary({ open: { kind: 'history', id: 'h' } });
+      expect(useShellRoute.getState().page).toBe('library');
+      expect(consumeLibraryIntent(useLibraryIntent.getState().intent!, false)).toBe(true);
+    }
   });
 
   it('the image grid always shows the agent dot and the collection star; selection marks tiles', async () => {

@@ -5,7 +5,6 @@ import { useUiText } from '../../ui/i18n';
 import { hostErrorText } from '../../host-errors';
 import { useAppStore } from '../../store';
 import { saveAssetSetting } from '../../asset-library/legacy-settings';
-import { openInLibrary } from '../../library/intent';
 import { StylePresetImagesManager } from '../StylePresetImages';
 import type { StylePromptPreset } from '../../types';
 import { Popover, Select } from '../controls';
@@ -92,7 +91,6 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
       </div>
       <div className="cv-pop-foot">
         <Button size="sm" variant="ghost" icon="plus" onClick={() => { onClose(); setSaving(true); }}>{t('cv.style.saveCurrent')}</Button>
-        <Button size="sm" variant="ghost" icon="library" onClick={() => { onClose(); openInLibrary({ view: { type: 'category', category: 'presets' } }); }}>{t('cv.style.manage')}</Button>
       </div>
     </Popover>
     {imagesFor && <StylePresetImagesManager presetId={imagesFor} onClose={() => setImagesFor('')} />}

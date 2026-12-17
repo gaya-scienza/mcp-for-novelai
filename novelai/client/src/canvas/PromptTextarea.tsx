@@ -64,7 +64,6 @@ export function PromptTextarea({
   model,
   enabled,
   placeholder,
-  className,
   ariaLabel,
   rows,
   testId,
@@ -74,7 +73,6 @@ export function PromptTextarea({
   model: string;
   enabled: boolean;
   placeholder?: string;
-  className?: string;
   ariaLabel?: string;
   rows?: number;
   testId?: string;
@@ -169,7 +167,8 @@ export function PromptTextarea({
     <div className="prompt-ac-wrap">
       <textarea
         ref={taRef}
-        className={clsx("prompt-box", className)}
+        className="cv-prompt-text"
+        spellCheck={false}
         aria-label={ariaLabel}
         rows={rows}
         data-testid={testId}

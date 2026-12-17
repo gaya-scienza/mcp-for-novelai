@@ -285,8 +285,6 @@ export function parseKeyCombo(combo, platform = process.platform) {
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────────────────────────────────────────
-const NAV_LABELS = { library: ['素材库', 'Library'], canvas: ['画布', 'Canvas'], queue: ['队列', 'Queue'] };
-const SETTINGS_LABELS = ['设置', 'Settings'];
 
 /**
  * A text from the window without the invisible structure suffix host errors carry there (src/host-errors/bridge.ts):
@@ -519,32 +517,10 @@ export class Page {
   }
 
   async route(name, { timeoutMs = 10_000, force = false } = {}) {
-    if (name === 'settings') {
-      const selector = SETTINGS_LABELS.map(label => `.as-topbar button[aria-label="${label}"]`).join(', ');
-      await this.click(selector, { timeoutMs, force });
-      await this.wait(`${SETTINGS_LABELS.map(label => `.as-topbar button[aria-label="${label}"][aria-pressed="true"]`).join(', ')}`, { timeoutMs });
-      await this.moveMouseAway();
-      return { ok: true, route: name };
-    }
-    const labels = NAV_LABELS[name];
-    if (!labels) throw new ToolError('usage', 'route takes library, canvas, queue or settings.');
-    const index = Object.keys(NAV_LABELS).indexOf(name);
-    const clicked = await pollUntil(() => this.evaluate((labels, index) => {
-      const items = [...document.querySelectorAll('.as-nav .as-nav-item')];
-      const match = items.find(item => labels.some(label => (item.innerText || '').includes(label))) ?? items[index];
-      if (!match) return null;
-      window.__devToolsTarget = match;
-      const rect = match.getBoundingClientRect();
-      const x = rect.left + Math.min(rect.width / 2, 40), y = rect.top + rect.height / 2, hit = document.elementFromPoint(x, y);
-      return { x, y, current: match.getAttribute('aria-current') === 'page', hitOk: Boolean(hit && match.contains(hit)), hit: hit ? `${hit.tagName.toLowerCase()}.${String(hit.className).slice(0, 60)}` : null };
-    }, labels, index).catch(() => null), { timeoutMs });
-    if (!clicked) throw new ToolError('not_found', 'The top bar navigation was not found.');
-    if (!clicked.hitOk && !force) throw new ToolError('obscured', `The ${name} navigation item is covered by ${clicked.hit} (a dialog or overlay is open).`, clicked);
-    await this.mouse('mouseMoved', clicked.x, clicked.y);
-    await this.mouse('mousePressed', clicked.x, clicked.y);
-    await this.mouse('mouseReleased', clicked.x, clicked.y);
-    const ok = await pollUntil(() => this.evaluate(() => window.__devToolsTarget?.getAttribute('aria-current') === 'page'), { timeoutMs });
-    if (!ok) throw new ToolError('route_failed', `The ${name} page did not become current.`);
+    if (!['library', 'canvas', 'materials', 'queue', 'settings'].includes(name)) throw new ToolError('usage', 'route takes library, canvas, materials, queue or settings.');
+    const selector = `.as-topbar [data-nav="${name}"]`;
+    await this.click(selector, { timeoutMs, force });
+    await this.wait(`${selector}[aria-current="page"]`, { timeoutMs });
     await this.moveMouseAway();
     return { ok: true, route: name };
   }

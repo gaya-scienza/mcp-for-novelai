@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Icon, IconButton, MenuButton, Tooltip, UiPortal, showToast, type MenuEntry } from '../ui';
+import { Icon, IconButton, MenuButton, showToast, type MenuEntry } from '../ui';
 import { useUiText } from '../ui/i18n';
 import { useAppStore } from '../store';
 import { hostErrorText } from '../host-errors';
@@ -14,13 +14,16 @@ import { openInLibrary } from '../library/intent';
 import type { GenerationSourceMode } from '../workspace/source-selection';
 import type { GenerationPreviewEvent, HistoryItem } from '../types';
 import { ImageView } from './ImageView';
-import { imageName, shownName } from './sections/source';
+import { I2ISourceSection, imageName, shownName } from './sections/source';
 import { useCanvasMode, isPostMode } from './ModeSwitch';
 import { DraftUndoChip } from './DraftReview';
 import { ProofStrip, useProofBrowser } from './ProofStrip';
-import { CurrentHandoff, HandoffStatus, ProofHeader, ProofViewport } from './ProofViewport';
+import { CurrentHandoff, HandoffStatus, PlateInfo, PlateTitle, ProofViewport } from './ProofViewport';
+import { PositionOverlay } from './PositionOverlay';
+import { useGenerationSource } from './scope';
+import './stage.css';
 
-/** Whether the shown history image was made with the settings on the left (the old WorkbenchContext rule). */
+/** Whether the shown history image was made with the manuscript settings. */
 function useMatch(shown: HistoryItem | null) {
   // A keystroke that doesn't change the match must not rerender the entire proof shelf.
   return useAppStore(state => {
@@ -30,34 +33,23 @@ function useMatch(shown: HistoryItem | null) {
   });
 }
 
-/**
- * The stage of the canvas (prototype 13–16): the header (current image, whether it matches the settings, the shared
- * canvas note, compare, fit, full screen, image actions), the viewport with the image or the running generation, and
- * the shared proof strip. The proof browser covers both the ordinary viewport and the mask editor without
- * feeding its selection back into either one.
- */
+/** A proof temporarily covers the current result or mask without writing to either. */
 export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; overlay?: ReactNode }) {
   const { t, language } = useUiText();
   const mode = useCanvasMode();
   const currentImage = useAppStore(state => state.currentImage);
-  const workbenchImage = useAppStore(state => state.workbenchImage);
+  const source = useGenerationSource(mode);
   const comparisonBefore = useAppStore(state => state.comparisonBeforeImage);
   const comparisonSurface = useAppStore(state => state.comparisonSurface);
   const activeSurface = useAppStore(state => state.activeCanvasSurface);
   const activeTab = useAppStore(state => state.activeTab);
   const superDrop = useAppStore(state => state.settings?.superDrop ?? false);
   const inpaint = mode === 'inpaint';
-  const imageMode = mode === 'i2i' || mode === 'enhance' || isPostMode(mode);
-  // The old ImageCanvas: with no current image, an image mode shows its source.
-  const sourcePreview = !inpaint && !currentImage && imageMode ? workbenchImage : null;
+  const imageMode = mode === 'i2i' || isPostMode(mode);
   const comparisonHere = (activeTab === 'generate' && comparisonSurface?.startsWith('generate:')) || (activeTab === 'postprocess' && comparisonSurface?.startsWith('postprocess:'));
   const before = !inpaint && comparisonHere && comparisonSurface === activeSurface ? comparisonBefore : null;
   const shownHistory = inpaint ? null : currentImage;
   const match = useMatch(shownHistory);
-  const [compare, setCompare] = useState(true);
-  const [fitSignal, setFitSignal] = useState(0);
-  const [zoom, setZoom] = useState(1);
-  const [full, setFull] = useState(false);
   const [paramsItem, setParamsItem] = useState<HistoryItem | null>(null);
   const [dropOver, setDropOver] = useState(false);
   const [readFile, setReadFile] = useState<File | null>(null);
@@ -66,12 +58,10 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
   // While an image is generated the image can not become a source (as before): with 用最新结果 the result would
   // replace the source just chosen.
   const generating = useAppStore(state => state.isGenerating);
-  const onZoom = useCallback((value: number) => setZoom(value), []);
   // Inpaint's canvas stays mounted once shown (its stroke history and size survive a mode switch, as before).
   const [inpaintVisited, setInpaintVisited] = useState(inpaint);
   useEffect(() => { if (inpaint) setInpaintVisited(true); }, [inpaint]);
-  useEffect(() => { setCompare(true); }, [before?.fileUrl]);
-  const shown = inpaint ? workbenchImage : currentImage ?? sourcePreview;
+  const shown = shownHistory ?? source;
   const name = shown ? (shownHistory ? imageName(shown.filePath) : shownName(shown.filePath)) : '';
   const browser = useProofBrowser(shown && { id: shownHistory?.id, name, fileUrl: shown.fileUrl, width: shown.width, height: shown.height });
   const proof = browser.state;
@@ -99,46 +89,45 @@ export function Stage({ inpaintStage, overlay }: { inpaintStage?: ReactNode; ove
     ...(shown?.filePath ? [{ id: 'folder', icon: 'folder' as const, label: t('cv.img.folder'), onSelect: () => void window.naiDesktop.openInExplorer(shown.filePath) }] : []),
   ] : [];
 
+  const menu = actionImage && <span ref={moreAnchor} className="cv-more-anchor"><MenuButton entries={entries} label={t('cv.img.more')} placement="top-end" minWidth={220}>
+    {trigger => <IconButton {...trigger} icon="more" label={t('cv.img.more')} />}
+  </MenuButton></span>;
   return <section className="cv-stage" data-testid="cv-stage" data-proof-open={proofOpen || undefined}>
-    <div className="cv-stage-head">
-      {proofOpen ? <ProofHeader browser={browser} proof={proof} /> : <>
-        <div className="cv-cur">
-          <span className="ui-muted">{sourcePreview || inpaint ? t('cv.currentSource') : t('cv.current')}</span>
-          <b title={shown?.filePath} data-testid="cv-current-name">{name || (shown ? `${shown.width} × ${shown.height}` : t('cv.noImage'))}</b>
-          {match !== null && <span className={clsx('ui-tag', match ? 'ui-tag--ok' : 'ui-tag--warn')} data-testid="cv-match">{t(match ? 'cv.matches' : 'cv.changed')}</span>}
-        </div>
-        <DraftUndoChip />
-        <HandoffStatus browser={browser} currentId={shownHistory?.id} />
-        {shownHistory && <CurrentHandoff key={shownHistory.id} historyId={shownHistory.id} />}
-        <Tooltip content={t('cv.sharedTip')} placement="bottom"><span className="cv-shared" tabIndex={0}><Icon name="agent" size={13} />{t('cv.shared')}<Icon name="info" size={13} /></span></Tooltip>
-        {!inpaint && <>
-          {before && <IconButton icon="compare" label={t("cv.img.compare")} active={compare} onClick={() => setCompare(value => !value)} />}
-          {zoom > 1 && <span className="cv-zoom ui-num ui-faint">{t('cv.img.zoom', { n: Math.round(zoom * 100) })}</span>}
-          <IconButton icon="fit" label={t('cv.img.fit')} disabled={zoom === 1} onClick={() => setFitSignal(value => value + 1)} />
-          <IconButton icon="expand" label={t('cv.img.full')} disabled={!shown} onClick={() => setFull(true)} />
-        </>}
-        <span ref={moreAnchor} className="cv-more-anchor"><MenuButton entries={entries} label={t('cv.img.more')} placement="bottom-end" minWidth={220}>{trigger => <IconButton {...trigger} icon="more" label={t('cv.img.more')} disabled={!actionImage} />}</MenuButton></span>
-      </>}
-    </div>
     {overlay}
-    <div className="cv-vhost">
-    <div className={clsx('cv-viewport', dropOver && 'is-over', (inpaint || proofOpen) && 'is-hidden')} aria-hidden={inpaint || proofOpen || undefined} inert={inpaint || proofOpen} data-image-paste="drop" tabIndex={-1}
-      onDragOver={event => { if (!dropEnabled || !hasDraggedFiles(event.dataTransfer)) return; event.preventDefault(); setDropOver(true); }}
-      onDragLeave={() => setDropOver(false)}
-      onDrop={event => {
-        event.preventDefault(); setDropOver(false);
-        if (!dropEnabled) return;
-        void droppedImagePath(event.dataTransfer).then(filePath => { if (filePath) void stageImageInput({ filePath }, undefined, fileOrigin(filePath)).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' })); });
-      }}>
-      {dropOver && <div className="cv-drop"><span>{t('cv.drop')}</span></div>}
-      {!inpaint && <GenerationOverlay />}
-      {!inpaint && (shown ? <ImageView image={shown} before={currentImage ? before : null} compare={compare} fitSignal={fitSignal} onZoom={onZoom} alt={t('cv.img.alt')} /> : <EmptyStage post={isPostMode(mode) || mode === 'i2i'} />)}
+    <div className={clsx('cv-binding', proof.kind === 'pair' && 'is-spread')}>
+      <ProofStrip browser={browser} />
+      <div className="cv-paper">
+        <div className="cv-vhost">
+          <div className={clsx('cv-viewport', dropOver && 'is-over', (inpaint || proofOpen) && 'is-hidden')} aria-hidden={inpaint || proofOpen || undefined} inert={inpaint || proofOpen} data-image-paste="drop" tabIndex={-1}
+            onDragOver={event => { if (!dropEnabled || !hasDraggedFiles(event.dataTransfer)) return; event.preventDefault(); setDropOver(true); }}
+            onDragLeave={() => setDropOver(false)}
+            onDrop={event => {
+              event.preventDefault(); setDropOver(false);
+              if (!dropEnabled) return;
+              void droppedImagePath(event.dataTransfer).then(filePath => { if (filePath) void stageImageInput({ filePath }, undefined, fileOrigin(filePath)).catch(error => showToast({ message: hostErrorText(error, language), tone: 'danger' })); });
+            }}>
+            {dropOver && <div className="cv-drop"><span>{t('cv.drop')}</span></div>}
+            {!inpaint && <GenerationOverlay />}
+            {!inpaint && (shown ? <ImageView image={shown} before={currentImage ? before : null} alt={t('cv.img.alt')}
+              title={<PlateTitle browser={browser} image={browser.shown!} current />}
+              meta={<><PlateInfo browser={browser} image={shown} history={shownHistory} />
+                {match !== null && <span className="cv-match" data-testid="cv-match">{t(match ? 'cv.matches' : 'cv.changed')}</span>}
+                {!proofOpen && shownHistory && <CurrentHandoff key={shownHistory.id} historyId={shownHistory.id} />}</>}
+              tools={<>{!before && browser.compareCurrent && <IconButton icon="compare" label={t('cv.proof.compare')} onClick={browser.compareCurrent} data-testid="cv-compare" />}{menu}</>} />
+              : <EmptyStage post={imageMode} />)}
+          </div>
+          {inpaintVisited && <div className={clsx('cv-viewport cv-viewport--inpaint', (!inpaint || proofOpen) && 'is-hidden')} aria-hidden={!inpaint || proofOpen || undefined} inert={!inpaint || proofOpen}>{inpaintStage}</div>}
+          {proofOpen && <ProofViewport key={proof.kind} browser={browser} proof={proof} />}
+        </div>
+        {!proofOpen && <div className="cv-page-marks">
+          <DraftUndoChip />
+          <HandoffStatus browser={browser} />
+          {inpaint && menu}
+        </div>}
+        {mode === 'i2i' && <I2ISourceSection />}
+      </div>
     </div>
-    {inpaintVisited && <div className={clsx('cv-viewport cv-viewport--inpaint', (!inpaint || proofOpen) && 'is-hidden')} aria-hidden={!inpaint || proofOpen || undefined} inert={!inpaint || proofOpen}>{inpaintStage}</div>}
-    {proofOpen && <ProofViewport browser={browser} proof={proof} />}
-    </div>
-    <ProofStrip browser={browser} />
-    {full && shown && <FullScreen src={shown.fileUrl} alt={name} onClose={() => setFull(false)} />}
+    <PositionOverlay image={proofOpen ? null : shown} />
     {paramsItem && <HistoryParametersDialog item={paramsItem} onClose={() => setParamsItem(null)} />}
     {readFile && <MetadataReader file={readFile} onClose={() => setReadFile(null)} />}
     {collecting && shownHistory && <CollectPicker open anchor={moreAnchor} onClose={() => setCollecting(false)} historyId={shownHistory.id} />}
@@ -196,17 +185,4 @@ function GenerationOverlay() {
       </div>
     </> : <div className="cv-gen-wait"><span className="cv-spinner" /><div><b>{t(waiting[0])}</b><small className="ui-muted">{t(waiting[1])}</small></div></div>}
   </div>;
-}
-
-function FullScreen({ src, alt, onClose }: { src: string; alt: string; onClose(): void }) {
-  const { t } = useUiText();
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } };
-    window.addEventListener('keydown', key, true);
-    return () => window.removeEventListener('keydown', key, true);
-  }, [onClose]);
-  return <UiPortal><div className="cv-full" role="dialog" aria-modal="true" aria-label={t('cv.img.full')} onClick={onClose}>
-    <img src={src} alt={alt} onClick={event => event.stopPropagation()} />
-    <IconButton className="cv-full-close" icon="x" label={t('cv.img.close')} onClick={onClose} />
-  </div></UiPortal>;
 }

@@ -4,8 +4,8 @@ import { contrast, styles, token, tokens } from '../test-support/ui-tokens';
 describe('Kado UI tokens (WCAG 2.x)', () => {
   it('resolves the paper, ink, jade and risk palette', () => {
     const palette = {
-      'bg-0': '#ffffff', 'bg-1': '#ffffff', 'bg-2': '#f5f8f6', 'bg-3': '#ecf0ed', line: '#dfe5e1',
-      'control-edge': '#78867e', mat: '#eff7f2', lightbox: '#1c201e', scrim: 'rgba(28, 32, 30, 0.22)',
+      'bg-0': '#ffffff', 'bg-1': '#ffffff', 'bg-2': '#f7f7f5', 'bg-3': '#eeeeec', line: '#e2e3df',
+      'control-edge': '#78867e', mat: '#f1f1ef', lightbox: '#1c201e', scrim: 'rgba(28, 32, 30, 0.22)',
       'text-1': '#1c1c1a', copy: '#3b3b38', 'text-2': '#4f5b55', 'text-3': '#656e68',
       accent: '#087463', 'accent-hi': '#005948', 'accent-soft': '#e0f3ec', 'on-accent': '#ffffff',
       warn: '#80451c', danger: '#a13831',

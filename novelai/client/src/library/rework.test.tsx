@@ -136,7 +136,7 @@ describe('host refusals in the user’s words', () => {
     expect(libraryErrorText(changed, zh, 'zh', new Map([['history:h1', 'cafe_01.png']]))).toBe('「cafe_01.png」刚被改动过（例如被 Agent 改名或移动）。');
     expect(libraryErrorText(changed, en, 'en')).toBe('An item changed just now (an agent may have renamed or moved it).');
     const invalid = { code: 'invalid_argument', reason: 'library.invalid_request', params: { detail: 'data must NOT have additional properties, data/action must be equal to constant' } };
-    expect(libraryErrorText(invalid, zh, 'zh')).toBe('素材库没法处理这次请求（一次最多 500 项）。');
+    expect(libraryErrorText(invalid, zh, 'zh')).toBe('无法处理这次请求（一次最多 500 项）。');
     expect(libraryErrorText({ reason: 'trash.entry_not_found', params: { trashId: '64361313-3c41-4d75-b80d-fe7d495acb04' } }, zh, 'zh')).not.toMatch(/[0-9a-f]{8}-/);
   });
 });

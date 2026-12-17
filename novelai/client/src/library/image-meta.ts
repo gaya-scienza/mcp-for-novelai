@@ -43,7 +43,7 @@ export function reportFields(report: ImageMetadataReport) {
 }
 
 /**
- * 复用到画布 from an image's own settings: the prompt, characters and parameters it carries replace the canvas's;
+ * 复用到工作台 from an image's own settings: the prompt, characters and parameters it carries replace the canvas's;
  * the canvas's reference images stay (they are not inside the image). Nothing is generated.
  */
 export function applyReportToCanvas(report: ImageMetadataReport) {

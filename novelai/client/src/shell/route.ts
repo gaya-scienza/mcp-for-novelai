@@ -1,14 +1,9 @@
 import { create } from 'zustand';
 
-/**
- * The pages of the new frame. The app opens on the library. Settings is a page of its own (step 4b2, user decision 5)
- * with seven sections; the old section names of the settings dialog (openSettings('api') …) open the matching
- * section. Presentation only: never stored with a recipe or sent to the host.
- */
-export type ShellRoute = 'library' | 'canvas' | 'queue' | 'settings';
-export type ShellPage = ShellRoute;
-export const SHELL_ROUTES: readonly ShellRoute[] = ['library', 'canvas', 'queue', 'settings'];
-export const DEFAULT_SHELL_PAGE: ShellPage = 'library';
+export const SPACES = ['library', 'canvas', 'materials'] as const;
+export const SHELL_ROUTES = [...SPACES, 'queue', 'settings'] as const;
+export type ShellRoute = typeof SHELL_ROUTES[number];
+export const DEFAULT_SHELL_PAGE: ShellRoute = 'library';
 
 /** The seven sections of the settings page, in the order of its navigation. */
 export const SETTINGS_SECTIONS = ['account', 'mcp', 'queue', 'canvas', 'storage', 'appearance', 'about'] as const;
@@ -24,7 +19,7 @@ export const settingsSectionOf = (value: unknown): SettingsSection => typeof val
 
 export const isShellRoute = (value: unknown): value is ShellRoute => typeof value === 'string' && (SHELL_ROUTES as readonly string[]).includes(value);
 
-interface ShellRouteState { page: ShellPage; settingsSection: SettingsSection }
+interface ShellRouteState { page: ShellRoute; settingsSection: SettingsSection }
 export const useShellRoute = create<ShellRouteState>(() => ({ page: DEFAULT_SHELL_PAGE, settingsSection: DEFAULT_SETTINGS_SECTION }));
 
 /** Opens a page of the frame; settings may name a section (an old dialog section name works too). */
@@ -36,8 +31,3 @@ export function navigate(route: ShellRoute, section?: string) {
 
 /** Opens the settings page at a section (the old openSettings(section) entries). */
 export const openSettingsSection = (section?: string) => navigate('settings', section ?? useShellRoute.getState().settingsSection);
-
-/** The route the top bar shows as current. */
-export function visibleRoute(page: ShellPage): ShellRoute {
-  return page;
-}

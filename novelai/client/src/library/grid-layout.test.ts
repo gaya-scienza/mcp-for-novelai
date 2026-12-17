@@ -1,44 +1,98 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { anchorAt, anchorTop, blocksIn, cardColumns, DAY_GAP, HEADING_HEIGHT, justifiedRows, layoutGrid, revealTop, rowFrames, TILE_GAP, type LayoutSection } from './grid-layout';
+import { assetQueryClient, assetQueryKey } from '../asset-library/query';
+import { createCaptureFixture } from './capture-fixture';
+import { imageAspect, itemKey } from './model';
+import { gridElements, ROW_HEIGHTS, VirtualGrid } from './VirtualGrid';
+import { anchorAt, anchorTop, blocksIn, cardColumns, DAY_GAP, firstRowAt, HEADING_HEIGHT, layoutGrid, REFERENCE_FOOT, revealTop, TILE_GAP, type LayoutSection } from './grid-layout';
 
-/** oss/lib-1103: the geometry of the virtual grid, without a DOM. */
 const tiles = (prefix: string, aspects: number[]) => aspects.map((aspect, index) => ({ key: `${prefix}${index}`, aspect }));
 const days = (groups: Array<[string, number[]]>): LayoutSection => ({ type: 'days', headings: true, groups: groups.map(([key, aspects]) => ({ key, label: key, count: aspects.length, items: tiles(`${key}-`, aspects) })) });
 
-describe('justified rows', () => {
-  it('break where the bases and gaps no longer fit, as flex-wrap does; a wide image gets its own row', () => {
-    // width 1000, row height 200: bases 200·aspect, gaps 6.
-    expect(justifiedRows([1, 1, 1, 1, 1], 1000, 200)).toEqual([[0, 4], [4, 5]]); // 4·200+3·6 = 818; a fifth needs 1024
-    expect(justifiedRows([1.5, 1.5, 1.5], 1000, 200)).toEqual([[0, 3]]); // 900 + 12 = 912
-    expect(justifiedRows([0.68, 6, 0.68], 1000, 200)).toEqual([[0, 1], [1, 2], [2, 3]]);
-    expect(justifiedRows([], 1000, 200)).toEqual([]);
+const p = 832 / 1216, l = 1216 / 832, w = 1344 / 768;
+const album = [l, p, p, 1, p, l, p, 1, p, l, w, 1, p, l, p, 1, p, w, p, 1, p, w, p, 1];
+const gallery = (aspects: number[], width = 1296, height = 760, byDay = false) => layoutGrid([
+  days([['today', aspects.slice(0, 4)], ['older', aspects.slice(4)]]),
+], width, ROW_HEIGHTS.m, undefined, { gallery: true, height, byDay });
+
+describe('gallery', () => {
+  it('fits four today and one older picture into one row, or restores the original day groups', () => {
+    const five = album.slice(0, 5), layout = gallery(five);
+    expect(layout.blocks).toMatchObject([{ kind: 'tiles', top: 0, start: 0, end: 5 }]);
+    expect(Math.round(layout.height)).toBe(278);
+    expect(layout.keys).toEqual(['today-0', 'today-1', 'today-2', 'today-3', 'older-0']);
+    expect(layout.blockOf.get('older-0')).toBe(0);
+    const split = gallery(five, 1296, 760, true);
+    const first = DAY_GAP + HEADING_HEIGHT, second = first + 260 + DAY_GAP;
+    expect(split.blocks).toMatchObject([
+      { kind: 'day', top: DAY_GAP, label: 'today', count: 4 }, { kind: 'tiles', top: first, end: 4 },
+      { kind: 'day', top: second, label: 'older', count: 1 }, { kind: 'tiles', top: second + HEADING_HEIGHT, start: 4, end: 5, widths: [p * 260] },
+    ]);
+    expect(split.keys).toEqual(layout.keys);
+    expect(split.blockOf.get('older-0')).toBe(3);
+    expect(firstRowAt(split, second)?.start).toBe(4);
   });
-  it('a full row is stretched to the width by aspect (as flex-grow did), the last row keeps its bases, edges are whole pixels', () => {
-    const full = rowFrames([1, 2, 1], 1000, 200, true);
-    expect(full.xs[0]).toBe(0);
-    expect(full.xs[2] + full.widths[2]).toBe(1000);
-    expect(full.widths[1] / full.widths[0]).toBeCloseTo(2, 1);
-    for (let index = 1; index < 3; index++) expect(full.xs[index] - (full.xs[index - 1] + full.widths[index - 1])).toBe(TILE_GAP);
-    expect(rowFrames([1, 1], 1000, 200, false)).toEqual({ xs: [0, 206], widths: [200, 200] });
-    // Too wide for the row: shrinks to it even when it is the last row.
-    expect(rowFrames([6], 1000, 200, false)).toEqual({ xs: [0], widths: [1000] });
+
+  it.each([1296, 1008])('justifies mixed ratios at %i px, with no stretching, cropping or accumulated gap error', width => {
+    const layout = gallery(album, width);
+    let top = 0;
+    for (const row of layout.blocks) {
+      if (row.kind !== 'tiles') throw new Error(row.kind);
+      expect(row.top).toBeCloseTo(top);
+      expect(row.height).toBeGreaterThan(230);
+      expect(row.height).toBeLessThan(280);
+      let left = 0;
+      row.widths.forEach((w, i) => {
+        expect(row.xs[i]).toBeCloseTo(left);
+        expect(w / row.height).toBeCloseTo(album[row.start + i]);
+        left += w + 10;
+      });
+      if (row.end < album.length || width === 1296) expect(left - 10).toBeCloseTo(width);
+      else expect(left - 10).toBeLessThan(width); // short last row stays on the left
+      top += row.height + TILE_GAP;
+    }
+    expect(layout.height).toBeCloseTo(top - 10);
+  });
+
+  it('centres one or two images within both viewport constraints, even at extreme ratios', () => {
+    for (const aspects of [[p], [l, p], [w, w], [12], [.05, .05]]) {
+      const { blocks, height } = gallery(aspects, 1008, 570);
+      const [row] = blocks;
+      expect(blocks).toHaveLength(1);
+      if (row.kind !== 'tiles') throw new Error(row.kind);
+      expect(row.height).toBeGreaterThan(aspects[0] > 4 ? 0 : 260);
+      expect(row.top).toBeGreaterThan(0);
+      expect(row.top).toBeCloseTo(570 - height);
+      expect(row.xs[0]).toBeGreaterThan(0);
+      expect(row.xs[0]).toBeCloseTo(1008 - row.xs.at(-1)! - row.widths.at(-1)!);
+      row.widths.forEach((w, i) => expect(w / row.height).toBeCloseTo(aspects[i]));
+    }
+  });
+
+  it('reports the first visible item, stable within the row and across the gap before the next', () => {
+    const layout = gallery(album), bottom = layout.blocks[0].height;
+    expect([-1, 0, bottom - 0.1, bottom, bottom + 5, bottom + 10].map(top => firstRowAt(layout, top)?.start)).toEqual([0, 0, 0, 5, 5, 5]);
+    expect(firstRowAt(layout, layout.height)).toBeNull();
   });
 });
 
 describe('layout', () => {
-  it('places day headings and rows with the CSS sizes, maps every item to its row and keeps the flat order', () => {
-    const layout = layoutGrid([days([['d1', [1, 1, 1, 1, 1]], ['d2', [1]]])], 1000, 200);
-    expect(layout.blocks.map(block => [block.kind, block.top, block.height])).toEqual([
-      ['day', DAY_GAP, HEADING_HEIGHT],
-      ['tiles', DAY_GAP + HEADING_HEIGHT, 200],
-      ['tiles', DAY_GAP + HEADING_HEIGHT + 200 + TILE_GAP, 200],
-      ['day', DAY_GAP + HEADING_HEIGHT + 400 + TILE_GAP + DAY_GAP, HEADING_HEIGHT],
-      ['tiles', DAY_GAP + HEADING_HEIGHT + 400 + TILE_GAP + DAY_GAP + HEADING_HEIGHT, 200],
-    ]);
-    expect(layout.blocks.filter(block => block.kind === 'tiles').map(block => block.kind === 'tiles' && [block.start, block.end, block.last])).toEqual([[0, 4, false], [4, 5, true], [5, 6, true]]);
-    expect(layout.keys).toEqual(['d1-0', 'd1-1', 'd1-2', 'd1-3', 'd1-4', 'd2-0']);
-    expect(layout.blockOf.get('d1-4')).toBe(2);
-    expect(layout.height).toBe(layout.blocks.at(-1)!.top + 200);
+  it('reserves a single reference foot per mixed row and tracks it through day and card boundaries', () => {
+    const sections: LayoutSection[] = [days([['a', [1, 1, 1]], ['b', [1, 1, 1]]]), { type: 'cards', items: [{ key: 'c', estimate: () => 180 }] }];
+    const view = (byDay: boolean, caption: boolean) => layoutGrid(sections, 800, 260, undefined, {
+      height: 600, gallery: true, byDay, hasCaption: i => caption && (i === 1 || i === 2),
+    });
+    for (const byDay of [false, true]) {
+      const before = view(byDay, false), layout = view(byDay, true);
+      const [first, second] = layout.blocks.filter(row => row.kind === 'tiles');
+      expect(first).toMatchObject({ imageHeight: 260, height: 260 + REFERENCE_FOOT, widths: [260, 260, 260] });
+      expect(second).toMatchObject({ imageHeight: 260, height: 260 });
+      expect(second.top - first.top - first.height).toBe(byDay ? DAY_GAP + HEADING_HEIGHT : TILE_GAP);
+      expect(layout.height - before.height).toBe(REFERENCE_FOOT);
+      const cardTop = before.blocks.at(-1)!.top;
+      expect(anchorTop(layout, anchorAt(before, cardTop)!)).toBe(cardTop + REFERENCE_FOOT);
+    }
   });
 
   it('cards: columns of at least 190 px, the lead cell first, estimates until measured', () => {
@@ -67,10 +121,45 @@ describe('layout', () => {
   });
 });
 
-describe('the rendered children keep their identity (review rework P2-2)', () => {
-  it('one flat list of keyed elements: a tile is matched by its item key whichever rows are rendered', async () => {
-    const { gridElements } = await import('./VirtualGrid');
-    const { createElement } = await import('react');
+describe('virtual grid', () => {
+  it('puts the reference caption below its picture and leaves the neighbouring gallery image uncaptioned', async () => {
+    const { api } = createCaptureFixture('zh', new Date());
+    const items = await Promise.all(['history', 'reference_preset'].map(async kind => (await api.assetLibrary({ action: 'list', kinds: [kind], limit: 1 })).items[0]));
+    const html = renderToStaticMarkup(createElement(VirtualGrid, {
+      api, scrollRef: { current: null }, items, rowHeight: 260, listKey: 'mixed', initialSize: { width: 530, height: 760 },
+      sections: [{ type: 'days', headings: false, groups: [{ key: 'mixed', label: '', count: 2, items: items.map(item => ({ key: itemKey(item), aspect: 1 })) }] }],
+      selected: new Set<string>(), selecting: false, activeKey: null, memberships: new Map([[itemKey(items[0]), ['saved']]]), batches: new Map(),
+      onOpen: () => {}, onSelect: () => {}, collectEntries: () => [],
+    }));
+    expect(html.match(/class="lib-tile-picture" style="height:260px"/g)).toHaveLength(2);
+    expect(html.match(/class="lib-tile-caption"/g)).toHaveLength(1);
+    expect(html).toContain(`<b>${items[1].name}</b>`);
+    expect(html).toContain(`height:${DAY_GAP + 260 + REFERENCE_FOOT}px`);
+    expect(html).toMatch(/lib-tile-fav[^>]*><button[^>]*aria-haspopup="menu"/);
+  });
+
+  it('uses the full image for a selected plate, but only a thumbnail and heading when grouped', async () => {
+    const { api } = createCaptureFixture('zh', new Date());
+    const detail = await api.assetLibrary({ action: 'ui-read', kind: 'history', id: 'h1' });
+    const item = detail.item, key = itemKey(item);
+    assetQueryClient.setQueryData(assetQueryKey(api, 'detail', item.kind, item.id, undefined), detail);
+    const render = (byDay: boolean) => renderToStaticMarkup(createElement(VirtualGrid, {
+      api, scrollRef: { current: null }, gallery: true, byDay, items: [item], rowHeight: ROW_HEIGHTS.m, listKey: 'plate', initialSize: { width: 1296, height: 760 },
+      sections: [{ type: 'days', headings: true, groups: [{ key: 'today', label: 'Today', count: 1, items: [{ key, aspect: imageAspect(item) }] }] }],
+      selected: new Set([key]), selecting: true, activeKey: null, memberships: new Map(), batches: new Map(),
+      onOpen: () => {}, onSelect: () => {}, collectEntries: () => [],
+    }));
+    const plate = render(false), grouped = render(true);
+    assetQueryClient.clear();
+    expect(plate).toContain('<img ');
+    expect(plate).toContain('aria-pressed="true"');
+    expect(plate).toContain('ui-kado');
+    expect(plate).not.toContain('Today');
+    expect(grouped).toContain('Today');
+    expect(grouped).not.toContain('<img ');
+  });
+
+  it('one flat list of keyed elements: a tile is matched by its item key whichever rows are rendered', () => {
     const groups: Array<[string, number[]]> = [['d1', Array.from({ length: 40 }, () => 1)], ['d2', Array.from({ length: 40 }, () => 0.7)]];
     const layout = layoutGrid([days(groups), { type: 'heading', key: 'other', label: 'Other' }, { type: 'cards', items: Array.from({ length: 9 }, (_, index) => ({ key: `c${index}`, estimate: () => 200 })), lead: 240 }], 1000, 200);
     const items = layout.keys.map(key => ({ kind: key.startsWith('c') ? 'tag' : 'history', id: key, key }) as never);
@@ -97,23 +186,21 @@ describe('the rendered children keep their identity (review rework P2-2)', () =>
 });
 
 describe('keeping the view in place', () => {
-  it('a new image above, a narrower grid (the drawer) or another row height keeps the item at the top of the view where it was', () => {
-    const before = layoutGrid([days([['d', Array.from({ length: 300 }, () => 1)]])], 1000, 200);
-    const viewTop = 3000;
-    const anchor = anchorAt(before, viewTop, before.keys)!;
-    expect(anchor.key).toBe(before.keys[(before.blocks[blocksIn(before, viewTop, viewTop + 1)[0]] as { start: number }).start]);
-    // One new image at the top: the same item, one place later.
-    const withNew = layoutGrid([days([['d', [1, ...Array.from({ length: 300 }, () => 1)]]])], 1000, 200);
-    const shifted = { ...withNew, keys: ['new', ...before.keys], blockOf: new Map([['new', 1], ...[...before.keys].map((key, index) => [key, withNew.blockOf.get(withNew.keys[index + 1])!] as [string, number])]) };
-    expect(anchorTop(shifted, anchor)).not.toBeNull();
-    // A narrower grid: more rows above, the anchor moves down, and the view follows it.
-    const narrow = layoutGrid([days([['d', Array.from({ length: 300 }, () => 1)]])], 600, 200);
-    const top = anchorTop(narrow, anchor)!;
-    expect(top).toBeGreaterThan(viewTop);
-    expect(narrow.blocks[narrow.blockOf.get(anchor.key)!].top - top).toBe(anchor.offset);
-    // The anchor deleted meanwhile: the first item after it that is left.
-    const gone = { ...narrow, blockOf: new Map([...narrow.blockOf].filter(([key]) => key !== anchor.key)) };
-    expect(anchorTop(gone, anchor)).toBe(Math.max(0, narrow.blocks[narrow.blockOf.get(anchor.after[0])!].top - anchor.offset));
+  it('keeps the same item through paging, new arrivals, grouping, resizing and deletions', () => {
+    const groups: Array<[string, number[]]> = [['today', album], ['older', album]];
+    const view = (groups: Array<[string, number[]]>, width = 1296, byDay = false) => layoutGrid([days(groups)], width, 260, undefined, { gallery: true, height: 760, byDay });
+    const before = view(groups), top = before.blocks[5].top + 40;
+    const anchor = anchorAt(before, top)!;
+    expect(anchor.offset).toBeCloseTo(-40);
+    expect(anchor.key).toBe('older-0');
+    for (const next of [view([...groups, ['past', album]]), view([['new', [1]], ...groups]), view(groups, 800), view(groups, 1296, true)]) {
+      const row = next.blocks[next.blockOf.get(anchor.key)!];
+      expect(row.top - anchorTop(next, anchor)!).toBeCloseTo(anchor.offset);
+    }
+    const narrow = view(groups, 800), index = narrow.blockOf.get(anchor.key)!;
+    expect(anchorTop(narrow, { ...anchor, offset: -400 })).toBe(narrow.blocks[index].top);
+    narrow.blockOf.delete(anchor.key);
+    expect(anchorTop(narrow, anchor)).toBe(narrow.blocks[narrow.blockOf.get(anchor.after[0])!].top - anchor.offset);
     expect(anchorTop({ ...narrow, blockOf: new Map() }, anchor)).toBeNull();
   });
 

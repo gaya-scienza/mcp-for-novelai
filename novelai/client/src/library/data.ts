@@ -3,7 +3,7 @@ import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import { assetQueryClient, assetQueryKey, useLocalAssetQuery, watchAssetLibraryChanges } from '../asset-library/query';
 import type { AssetCollection, AssetDetail, AssetItem, AssetList } from '../asset-library/types';
 import { TRASH_PAGE, type LibraryApi } from './api';
-import { CATEGORY_KINDS, collectionNamespace, LIBRARY_CATEGORIES, LIST_PAGE, UI_LIST_PAGE, membershipIndex, projectCollections, userCollections, type LibraryCategory, type MembershipIndex } from './model';
+import { CATEGORY_KINDS, collectionKinds, collectionNamespace, MATERIAL_CATEGORIES, LIST_PAGE, UI_LIST_PAGE, membershipIndex, projectCollections, userCollections, type MembershipIndex } from './model';
 import type { TrashEntry, TrashPage } from './impacts';
 
 /**
@@ -17,29 +17,29 @@ export function useLibraryChanges(api: LibraryApi) {
   useEffect(() => watchAssetLibraryChanges(api), [api]);
 }
 
-export type CategoryCounts = Record<LibraryCategory, number> & { trash: number };
-const ZERO_COUNTS: CategoryCounts = { history: 0, references: 0, tags: 0, combos: 0, notes: 0, presets: 0, artists: 0, trash: 0 };
+export type CategoryCounts = Record<typeof MATERIAL_CATEGORIES[number], number> & { trash: number };
+const ZERO_COUNTS: CategoryCounts = { references: 0, tags: 0, combos: 0, notes: 0, presets: 0, artists: 0, trash: 0 };
 /** Totals of every sidebar section (one list of a single item each; the host counts). */
 export function useCategoryCounts(api: LibraryApi, enabled = true) {
   const query = useLocalAssetQuery<CategoryCounts>(assetQueryKey(api, 'ui-counts'), async () => {
-    const totals = await Promise.all(LIBRARY_CATEGORIES.map(category => api.assetLibrary({ action: 'list', kinds: [...CATEGORY_KINDS[category]], limit: 1 }).then((list: AssetList) => list.total)));
+    const totals = await Promise.all(MATERIAL_CATEGORIES.map(category => api.assetLibrary({ action: 'list', kinds: [...CATEGORY_KINDS[category]], limit: 1 }).then((list: AssetList) => list.total)));
     const trash = await api.assetLibrary({ action: 'recently-deleted', limit: 1 }).then((page: TrashPage) => page.total).catch(() => 0);
-    return { ...Object.fromEntries(LIBRARY_CATEGORIES.map((category, index) => [category, totals[index]])), trash } as CategoryCounts;
+    return { ...Object.fromEntries(MATERIAL_CATEGORIES.map((category, index) => [category, totals[index]])), trash } as CategoryCounts;
   }, enabled, ZERO_COUNTS);
   return query.data ?? ZERO_COUNTS;
 }
 
 export interface CollectionsState { collections: AssetCollection[]; revision: number }
 /** User collections and projects (history groups), with their member counts. */
-export function useCollections(api: LibraryApi, enabled = true) {
+export function useCollections(api: LibraryApi, enabled = true, materials = false) {
   const query = useLocalAssetQuery<CollectionsState>(assetQueryKey(api, 'collections'), () => api.assetLibrary({ action: 'collections' }), enabled);
   const all = query.data?.collections ?? [];
   // The host's order (creation order), as the user made them.
   const user = useMemo(() => userCollections(all), [all]);
   const projects = useMemo(() => projectCollections(all), [all]);
-  const ids = [...user, ...projects].map(item => item.id);
-  const counts = useLocalAssetQuery<Record<string, number>>(assetQueryKey(api, 'ui-collection-counts', ids), async () => {
-    const values = await Promise.all(ids.map(id => api.assetLibrary({ action: 'list', collectionId: id, ...(id.startsWith('history:') ? { kinds: ['history'] } : {}), limit: 1 }).then((list: AssetList) => list.total).catch(() => 0)));
+  const ids = (materials ? user : [...user, ...projects]).map(item => item.id);
+  const counts = useLocalAssetQuery<Record<string, number>>(assetQueryKey(api, 'ui-collection-counts', ids, materials), async () => {
+    const values = await Promise.all(ids.map(id => api.assetLibrary({ action: 'list', collectionId: id, kinds: collectionKinds(materials), limit: 1 }).then((list: AssetList) => list.total).catch(() => 0)));
     return Object.fromEntries(ids.map((id, index) => [id, values[index]]));
   }, enabled && ids.length > 0, {});
   return { user, projects, counts: counts.data ?? {}, loaded: query.isSuccess, error: query.error, revision: query.data?.revision ?? 0 };

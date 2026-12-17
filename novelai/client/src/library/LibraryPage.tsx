@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { LayoutSection } from './grid-layout';
 import clsx from 'clsx';
 import type { AssetCollection, AssetDetail, AssetItem } from '../asset-library/types';
-import { assetQueryKey, invalidateAssetQueries, useLocalAssetQuery } from '../asset-library/query';
+import { invalidateAssetQueries } from '../asset-library/query';
 import { hostMessageText } from '../host-errors/compose';
 import { useAppStore } from '../store';
 import type { HistoryItem } from '../types';
-import { Button, Chip, ConfirmDialog as ConfirmDialogLite, Dialog, Dot, Drawer, EmptyState, IconButton, MenuButton, Seg, Spinner, Tag, showToast, type MenuEntry } from '../ui';
-import { uiText, useUiText, type UiText } from '../ui/i18n';
+import { Button, Chip, ConfirmDialog as ConfirmDialogLite, Dialog, Drawer, EmptyState, IconButton, MenuButton, Seg, Spinner, Tag, showToast, type MenuEntry } from '../ui';
+import { formatDay, uiText, useUiText, type UiText } from '../ui/i18n';
 import { navigate } from '../shell/route';
 import type { CaptureRequest } from '../shell/capture';
 import { useQueueView, type QueueMonitor } from '../workspace/queue-monitor';
@@ -27,7 +27,7 @@ import {
   type ArchivedFilter, type DayGroup, type ImageFilters, type LibraryView, type PresetFilter, type ReferenceFilter,
 } from './model';
 import { localDayKey } from './image-facts';
-import { Sidebar } from './Sidebar';
+import { GalleryTitle, Sidebar } from './Sidebar';
 import { Toolbar, type ThumbSize } from './Toolbar';
 import { ROW_HEIGHTS, VirtualGrid, type VirtualGridHandle } from './VirtualGrid';
 import { ImageDetail, detailImage, type ImageTab } from './ImageDetail';
@@ -42,6 +42,7 @@ import { ComboTray, trayMembersOf } from './ComboTray';
 import { TrashView } from './TrashView';
 import { VersionHistory } from './VersionHistory';
 import { SearchAll } from './SearchAll';
+import { useSearchDelay } from './SearchBox';
 import { exportLibraryBackup, LIBRARY_BACKUP_MAX_BYTES, parseLibraryBackup, saveJsonFile } from './library-backup';
 import { backupImportText, backupParseText, LibraryBackupImport } from './LibraryBackupImport';
 import type { MaterialBackup } from '../workspace/material-library-types';
@@ -49,28 +50,20 @@ import { versionUse } from './versions';
 import { itemTitle } from './present';
 import { captureScenario, type LibraryScenario } from './scenarios';
 import { CensorEditor } from '../censor/CensorEditor';
-import { useLibraryIntent } from './intent';
+import { consumeLibraryIntent, openInLibrary, useLibraryIntent } from './intent';
 import './library.css';
 
 type PageDialog =
   | { type: 'delete'; target: DeleteTarget }
   | { type: 'newCollection'; items?: AssetItem[] }
   | { type: 'renameCollection'; collection: AssetCollection }
-  | { type: 'deleteCollection'; collection: AssetCollection; members: number }
+  | { type: 'deleteCollection'; collection: AssetCollection }
   | { type: 'renameProject'; project: AssetCollection }
-  | { type: 'deleteProject'; project: AssetCollection; members: number }
+  | { type: 'deleteProject'; project: AssetCollection }
   | { type: 'renameItem'; item: AssetItem }
   | { type: 'create'; kind: NewKind }
   | { type: 'newReferenceGroup'; onName(name: string): void };
 
-function useDebounced<T>(value: T, ms: number) {
-  const [current, setCurrent] = useState(value);
-  useEffect(() => { const timer = setTimeout(() => setCurrent(value), ms); return () => clearTimeout(timer); }, [value, ms]);
-  return current;
-}
-
-const VIEW_TITLES = { history: 'side.history', references: 'side.references', tags: 'side.tags', combos: 'side.combos', notes: 'side.notes', presets: 'side.presets', artists: 'side.artists' } as const;
-const EMPTY_KEYS = { history: 'history', references: 'references', tags: 'tags', combos: 'combos', notes: 'notes', presets: 'presets', artists: 'artists' } as const;
 const EMPTY_ICONS = { history: 'history', references: 'image', tags: 'tag', combos: 'combo', notes: 'note', presets: 'preset', artists: 'palette' } as const;
 /** A card row's height before it is measured (grid-layout.ts): a cover card or a text card. */
 function cardEstimate(item: AssetItem): (columnWidth: number) => number {
@@ -79,21 +72,18 @@ function cardEstimate(item: AssetItem): (columnWidth: number) => number {
 }
 /** Near the end of what is loaded, the drawer's → loads the next page. */
 const ARROW_LOOKAHEAD = 12;
+const focusReader = (node: HTMLElement | null) => node?.focus({ preventScroll: true });
 
-export interface LibraryPageProps { api: LibraryApi; active: boolean; monitor: QueueMonitor | null; capture?: CaptureRequest | null; /** Capture runs: the sample image the 添加参考图 scenario opens. */ sampleImport?: () => Promise<File> }
+export interface LibraryPageProps { materials?: boolean; api: LibraryApi; active: boolean; monitor: QueueMonitor | null; capture?: CaptureRequest | null; /** Capture runs: the sample image the 添加参考图 scenario opens. */ sampleImport?: () => Promise<File> }
 
-/**
- * The library page (step 4b1, prototype 01–12): sidebar, toolbar, the images by day or the cards of the other kinds,
- * the detail drawer, multiple selection with its bar, the delete and empty-archived confirmations (effects from the
- * host's preview first), projects, 参考图 (their own grid, groups and modes), the combo tray and Recently deleted.
- */
-export function LibraryPage({ api, active, monitor, capture = null, sampleImport }: LibraryPageProps) {
+/** Gallery and Materials share the host model, not their local view, selection or scroll state. */
+export function LibraryPage({ api, active, monitor, materials = false, capture = null, sampleImport }: LibraryPageProps) {
   const { t, lang } = useUiText();
   useLibraryChanges(api);
   const scenario = useMemo<LibraryScenario | null>(() => capture ? captureScenario(capture.page) : null, [capture]);
-  const [view, setViewState] = useState<LibraryView>(scenario?.view ?? DEFAULT_VIEW);
+  const [view, setViewState] = useState<LibraryView>(scenario?.view ?? (materials ? { type: 'category', category: 'references' } : DEFAULT_VIEW));
   const [search, setSearch] = useState('');
-  const query = useDebounced(search, 250);
+  const query = useSearchDelay(search, 250);
   const [archivedFilter, setArchivedFilter] = useState<ArchivedFilter>('exclude');
   const [filters, setFilters] = useState<ImageFilters>(NO_FILTERS);
   const [presetFilter, setPresetFilter] = useState<PresetFilter>('all');
@@ -108,7 +98,10 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
   const [selected, setSelected] = useState<ReadonlyMap<string, AssetItem>>(new Map());
   const anchor = useRef<string | null>(null);
   const [open, setOpen] = useState<{ kind: AssetItem['kind']; id: string } | null>(scenario?.open ?? null);
-  const [tab, setTab] = useState<ImageTab>(scenario?.tab ?? 'prompt');
+  const [tab, setTab] = useState<ImageTab | null>(scenario?.tab ?? null);
+  const [byDay, setByDay] = useState(false);
+  const [firstDate, setFirstDate] = useState('');
+  const reportDate = useCallback((item: AssetItem) => setFirstDate(item.createdAt), []);
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<PageDialog | null>(scenario?.dialog === 'archived' ? { type: 'delete', target: { kind: 'archived' } } : null);
   const [tray, setTray] = useState<MaterialComponent[]>([]);
@@ -126,30 +119,32 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
   const backupInput = useRef<HTMLInputElement | null>(null);
   const [backup, setBackup] = useState<MaterialBackup | null>(null);
 
-  const counts = useCategoryCounts(api, active);
-  const collections = useCollections(api, active);
+  const counts = useCategoryCounts(api, active && materials);
+  const collections = useCollections(api, active, materials);
   const memberships = useMembershipIndex(api, collections.user, active);
-  const referenceGroups = useReferenceGroups(api, active);
-  const queue = useQueueView(monitor);
+  const referenceGroups = useReferenceGroups(api, active && materials);
+  const queue = useQueueView(active && !materials ? monitor : null);
   const batches = useMemo(() => batchIndex(queue.batches), [queue.batches]);
   // The filters go to the host (ui-list); a date range is fixed for the day it was set on (local midnight).
   const today = localDayKey(new Date().toISOString());
   const searchAll = scopeAll && !!query.trim() && view.type !== 'trash';
   const tagFilters = hasImageFilters(view) && historyTags.length ? historyTags : null;
   const request = useMemo(() => view.type === 'trash' || searchAll ? null : {
-    ...listRequest(view, { query, archived: archivedFilter, presetFilter, filters: filterArgs(filters), reference: referenceFilter }), ...(isImageView(view) && !isReferenceView(view) ? { summary: true } : {}),
+    ...listRequest(view, { query, archived: archivedFilter, presetFilter, filters: filterArgs(filters), reference: referenceFilter }), ...(!materials ? { summary: true } : {}),
     ...(tagFilters ? { historyTags: tagFilters, historyTagMatch: tagMatch } : {}),
-  }, [view, query, archivedFilter, presetFilter, referenceFilter, filters, today, searchAll, tagFilters, tagMatch]);
+  }, [view, query, archivedFilter, presetFilter, referenceFilter, filters, today, searchAll, tagFilters, tagMatch, materials]);
   const listKey = useMemo(() => JSON.stringify(request), [request]);
   const list = useLibraryItems(api, request, active);
   // A filtered result: image filters, or only archived items (the header says it is a filter's result).
-  const filtering = (hasImageFilters(view) && (filtersActive(filters) || !!tagFilters)) || archivedFilter === 'only' || (isReferenceView(view) && (referenceFilter.group !== null || referenceFilter.mode !== 'all'));
-  const visible = list.items;
+  const filtering = (hasImageFilters(view) && (filtersActive(filters) || !!tagFilters)) || archivedFilter === 'only' || (view.type === 'category' && view.category === 'presets' && presetFilter !== 'all') || (isReferenceView(view) && (referenceFilter.group !== null || referenceFilter.mode !== 'all'));
+  const images = useMemo(() => materials ? list.items.filter(item => isImageKind(item.kind)) : list.items, [materials, list.items]);
+  const others = useMemo(() => materials ? list.items.filter(item => !isImageKind(item.kind)) : [], [materials, list.items]);
+  const visible = useMemo(() => others.length ? [...images, ...others] : images, [images, others]);
   const choices = useMemo(() => ({ models: list.summary?.models ?? [], agents: list.summary?.agents ?? [], months: list.summary?.months ?? [] }), [list.summary]);
   const order = useMemo(() => visible.map(itemKey), [visible]);
   const byKey = useMemo(() => new Map(visible.map(item => [itemKey(item), item])), [visible]);
   const detailQuery = useItemDetail(api, open, active);
-  const listItem = open ? list.items.find(item => item.kind === open.kind && item.id === open.id) : undefined;
+  const activeKey = open && itemKey(open);
   const detail = detailQuery.data && open && detailQuery.data.item.kind === open.kind && detailQuery.data.item.id === open.id ? detailQuery.data : undefined;
 
   // The selection follows the saved state: an item that changed (moved to a project, renamed, archived) is kept with
@@ -169,15 +164,17 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
     if (!isTrayView(next)) setTray([]);
   }, [view]);
 
-  // Another page asked to show a view or an item (the queue page's finished images, step 4b2).
+  const clearFilters = (archived: ArchivedFilter = 'exclude') => {
+    setFilters(NO_FILTERS); setArchivedFilter(archived); setHistoryTags([]); setReferenceFilter(NO_REFERENCE_FILTER); setPresetFilter('all');
+  };
+  const opener = useRef<HTMLElement | null>(null);
   const intent = useLibraryIntent(state => state.intent);
-  const intentSeen = useRef(0);
-  useEffect(() => {
-    if (!intent || intent.seq === intentSeen.current) return;
-    intentSeen.current = intent.seq;
-    setView(intent.view ?? DEFAULT_VIEW);
-    if (intent.open) { setOpen(intent.open); setTab('prompt'); }
-  }, [intent, setView]);
+  useLayoutEffect(() => {
+    if (!active || !intent || !consumeLibraryIntent(intent, materials)) return;
+    setView(intent.view); clearFilters(intent.archived); setSearch(intent.query ?? '');
+    setSelecting(false); setSelected(new Map()); setEditing(false); setTab(null); opener.current = null;
+    setOpen(intent.open ?? null);
+  }, [active, materials, intent, setView]);
 
   // Capture scenarios: a selection, a dialog or a menu that is open in the prototype's screenshot.
   useEffect(() => {
@@ -207,28 +204,29 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
   useEffect(() => {
     if (!active) return;
     const key = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
       // Not while a dialog, menu, the settings dialog or the first-run guide is open over the page.
       if (shortcutsBlocked(document)) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); searchRef.current?.focus(); return; }
+      if (event.metaKey || event.ctrlKey) {
+        if (event.key.toLowerCase() === 'k' && (materials || !open)) { event.preventDefault(); searchRef.current?.focus(); }
+        return;
+      }
       const typing = event.target instanceof HTMLElement && !!event.target.closest('input,textarea,select,[contenteditable="true"]');
       if (event.key === 'Escape' && !typing) { if (selecting) { setSelecting(false); setSelected(new Map()); } else if (open) closeDrawer(); return; }
       if (!typing && open && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) { const next = neighbour(order, `${open.kind}:${open.id}`, event.key === 'ArrowRight' ? 1 : -1); if (next) openKey(next); else if (event.key === 'ArrowRight' && list.hasMore) loadMore.current(); }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [active, selecting, open, order, list.hasMore]);
+  }, [active, materials, selecting, open, order, list.hasMore]);
 
-  // Closing the drawer (Esc, its close button) puts the focus on the tile of the image or card it showed (after ← →
-  // that is the one the grid marks as active), else the tile that opened it.
-  const opener = useRef<string | null>(null);
-  const pageRef = useRef<HTMLDivElement | null>(null);
-  // The grid renders only the rows near the view: it scrolls the tile into view first, then focuses it.
-  const focusTile = (key: string | null) => !!key && !!grid.current?.focus(key);
+  // The reader overlays an inert grid. Return focus without revealing a different row, even after paging.
   const closeDrawer = () => {
-    const shown = open ? `${open.kind}:${open.id}` : null, first = opener.current;
+    const shown = open && itemKey(open), first = opener.current;
     setOpen(null); setEditing(false);
-    requestAnimationFrame(() => { if (!focusTile(shown)) focusTile(first); });
+    requestAnimationFrame(() => {
+      if (materials && shown && grid.current?.focus(shown)) return;
+      if (first?.isConnected) first.focus({ preventScroll: true });
+    });
   };
   const openKey = (key: string) => {
     const index = order.indexOf(key), item = visible[index];
@@ -236,7 +234,10 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
     setOpen({ kind: item.kind, id: item.id }); setEditing(false);
     if (index >= order.length - ARROW_LOOKAHEAD && list.hasMore) loadMore.current();
   };
-  const onOpen = useCallback((item: AssetItem) => { setOpen({ kind: item.kind, id: item.id }); setEditing(false); anchor.current = itemKey(item); opener.current = itemKey(item); }, []);
+  const onOpen = useCallback((item: AssetItem) => {
+    opener.current = document.activeElement as HTMLElement | null; anchor.current = itemKey(item);
+    setOpen({ kind: item.kind, id: item.id }); setEditing(false);
+  }, []);
   const onSelect = useCallback((item: AssetItem, mode: 'toggle' | 'range') => {
     setSelecting(true);
     const key = itemKey(item);
@@ -266,10 +267,10 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
     { kind: 'separator', id: 'sep' },
     { id: 'new', icon: 'plus', label: t('d.collect.new'), onSelect: () => setDialog({ type: 'newCollection', items }) },
   ];
-  const tileCollectEntries = useCallback((item: AssetItem) => collectEntries([item]), [collections.user, memberships]);
+  const tileCollectEntries = useCallback((item: AssetItem) => collectEntries([item]), [collections.user, memberships, t]);
   const collectionMenu = (collection: AssetCollection): MenuEntry[] => [
     { id: 'rename', icon: 'edit', label: t('c.rename'), onSelect: () => setDialog({ type: 'renameCollection', collection }) },
-    { id: 'delete', icon: 'trash', danger: true, label: t('coll.delete'), onSelect: () => setDialog({ type: 'deleteCollection', collection, members: collections.counts[collection.id] ?? 0 }) },
+    { id: 'delete', icon: 'trash', danger: true, label: t('coll.delete'), onSelect: () => setDialog({ type: 'deleteCollection', collection }) },
   ];
   const projectMenu = (project: AssetCollection): MenuEntry[] => [
     { id: 'rename', icon: 'edit', label: t('proj.rename'), onSelect: () => setDialog({ type: 'renameProject', project }) },
@@ -283,7 +284,7 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
       } catch (failure) { showToast({ message: libraryErrorText(failure, t, lang), tone: 'danger', key }); }
     }) },
     { kind: 'separator', id: 'sep' },
-    { id: 'delete', icon: 'trash', danger: true, label: t('proj.delete'), onSelect: () => setDialog({ type: 'deleteProject', project, members: collections.counts[project.id] ?? 0 }) },
+    { id: 'delete', icon: 'trash', danger: true, label: t('proj.delete'), onSelect: () => setDialog({ type: 'deleteProject', project }) },
   ];
 
   // ── Using an image on the canvas ─────────────────────────────────────────
@@ -310,7 +311,7 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
     { id: 'as-precise', icon: 'image', label: t('d.reuse.asPrecise'), hint: t('d.reuse.asRefHint'), onSelect: () => addReference(current.item, 'precise', current) },
     { id: 'as-vibe', icon: 'sparkle', label: t('d.reuse.asVibe'), hint: t('d.reuse.asRefHint'), onSelect: () => addReference(current.item, 'vibe', current) },
   ];
-  /** 复用到画布 ▾ of a history image: its recipe, its recorded inputs, as a reference, as a 参考图, as a source. */
+  /** 复用到工作台 ▾ of a history image: its recipe, its recorded inputs, as a reference, as a 参考图, as a source. */
   const reuseEntries = (current: AssetDetail): MenuEntry[] => {
     const item = current.item, snapshot = item.payload?.inputSnapshot;
     const assetId = imageFromAssetDetail(current)?.assetId ?? item.preview?.assetId;
@@ -327,17 +328,13 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
       ...stageEntries(current),
     ];
   };
-  /** The ▾ beside 加到画布参考栏 of a 参考图: the other mode, then the canvas's source of a mode. */
+  /** The ▾ beside 加到工作台参考栏 of a 参考图: the other mode, then the canvas's source of a mode. */
   const referenceCanvasEntries = (current: AssetDetail): MenuEntry[] => [
     ...referenceEntries(current),
     { kind: 'separator', id: 'sep-src' },
     { kind: 'heading', id: 'src', label: t('rf.asSource') },
     ...stageEntries(current),
   ];
-  const openItem = (target: { kind: AssetItem['kind']; id: string }) => {
-    setView({ type: 'category', category: target.kind === 'reference_preset' ? 'references' : 'history' });
-    setOpen(target); setTab('prompt'); setEditing(false); opener.current = null;
-  };
   const useOnCanvas = (item: AssetItem) => void run(async () => {
     await applyLibraryItem(item, 'base', useAppStore.getState(), window.naiDesktop, { field: 'positive' });
     navigate('canvas'); showToast({ message: t('pre.usedOnCanvas'), tone: 'ok' });
@@ -365,9 +362,8 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
   const visibleKeys = useMemo(() => new Set(order), [order]);
   const outside = selection.filter(item => !visibleKeys.has(itemKey(item))).length;
   const allVisibleSelected = visible.length > 0 && visible.every(item => selected.has(itemKey(item)));
-  const selectionImages = selection.filter(item => isImageKind(item.kind));
   // Export, censor and projects take generated images only (a 参考图's file belongs to its reference).
-  const selectionHistory = selectionImages.filter(item => item.kind === 'history');
+  const selectionHistory = materials ? [] : selection;
   const exportImages = (items: AssetItem[]) => void run(async () => {
     if (!api.exportAssetImages) return;
     if (items.length > 100) { showToast({ message: t('sel.exportTooMany'), tone: 'warn' }); return; }
@@ -383,9 +379,9 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
     if (items.length) setCensorItems(items);
   } : undefined;
   const projectEntries: MenuEntry[] = [
-    ...collections.projects.map(project => ({ id: project.id, icon: 'group' as const, label: project.name, onSelect: () => void run(async () => { await moveToProject(api, selectionImages.filter(item => item.kind === 'history'), project.id); showToast({ message: t('sel.moved', { name: project.name }), tone: 'ok' }); }) })),
+    ...collections.projects.map(project => ({ id: project.id, icon: 'group' as const, label: project.name, onSelect: () => void run(async () => { await moveToProject(api, selectionHistory, project.id); showToast({ message: t('sel.moved', { name: project.name }), tone: 'ok' }); }) })),
     { kind: 'separator', id: 'sep' },
-    { id: 'none', icon: 'x', label: t('sel.noProject'), onSelect: () => void run(async () => { await removeFromProjects(api, selectionImages); showToast({ message: t('sel.removedFromProject'), tone: 'ok' }); }) },
+    { id: 'none', icon: 'x', label: t('sel.noProject'), onSelect: () => void run(async () => { await removeFromProjects(api, selectionHistory); showToast({ message: t('sel.removedFromProject'), tone: 'ok' }); }) },
   ];
   // 移入分组 of selected 参考图: their group changes, each with the revision it was selected at.
   const selectionReferences = selection.filter(item => item.kind === 'reference_preset');
@@ -421,18 +417,14 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
   // ── View heading, actions and content ────────────────────────────────────
   const collection = view.type === 'collection' ? collections.user.find(value => value.id === view.id) : undefined;
   const project = view.type === 'project' ? collections.projects.find(value => value.id === view.id) : undefined;
-  const title = view.type === 'collection' ? t('lib.title.collection', { name: collection?.name ?? '' }) : view.type === 'project' ? t('lib.title.project', { name: project?.name ?? '' }) : view.type === 'category' ? t(VIEW_TITLES[view.category]) : t('tr.title');
-  const freshCount = filtering ? t('lib.count.filtered', { n: list.total })
-    : isImageView(view) && view.type !== 'collection' ? t('lib.count.images', { n: list.total }) : t('lib.count.items', { n: list.total });
+  const title = view.type === 'collection' ? t('lib.title.collection', { name: collection?.name ?? '' }) : view.type === 'project' ? t('lib.title.project', { name: project?.name ?? '' }) : view.type === 'category' ? t(`side.${view.category}`) : t('tr.title');
+  const freshCount = materials && filtering ? t('lib.count.filtered', { n: list.total })
+    : !materials || isReferenceView(view) ? t('lib.count.images', { n: list.total }) : t('lib.count.items', { n: list.total });
   // While another list of the same section loads (new filter or search) the header keeps the last count instead of a
   // passing "0"; another section shows 正在读取… until its count is known.
   const lastCount = useRef<{ view: string; text: string } | null>(null);
   if (!list.loading) lastCount.current = { view: viewKey(view), text: freshCount };
   const countText = list.loading ? (lastCount.current?.view === viewKey(view) ? lastCount.current.text : t('c.loading')) : freshCount;
-  // 历史成图 header (prototype 01; 4b1 left it out): how many of the images came from agents (the host's source filter).
-  const plainHistory = view.type === 'category' && view.category === 'history' && !query.trim() && !filtering && !searchAll;
-  const agentImages = useLocalAssetQuery<{ total: number }>(assetQueryKey(api, 'ui-agent-count', archivedFilter),
-    () => api.assetLibrary({ action: 'ui-list', kinds: ['history'], archived: archivedFilter, source: 'agent', limit: 1 }), active && plainHistory).data?.total ?? 0;
   const selectedMaterials = selection.filter(item => item.kind === 'tag' || item.kind === 'combo' || item.kind === 'note');
   const moreEntries: MenuEntry[] = [
     ...(project ? [...projectMenu(project), { kind: 'separator' as const, id: 'sep-p' }] : []),
@@ -493,52 +485,51 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
   };
 
   const emptyState = () => {
-    if (query || filtering) return <EmptyState icon="search" title={t('empty.search.t')} body={t('empty.search.d')} action={filtering ? <Button size="sm" onClick={() => { setFilters(NO_FILTERS); setArchivedFilter('exclude'); setHistoryTags([]); }}>{t('lib.f.clear')}</Button> : undefined} />;
+    if (query || filtering) return <EmptyState icon="search" title={t('empty.search.t')} body={t('empty.search.d')} action={filtering ? <Button size="sm" onClick={() => clearFilters()}>{t('lib.f.clear')}</Button> : undefined} />;
     if (view.type === 'collection') return <EmptyState icon="collection" title={t('empty.collection.t')} body={t('empty.collection.d')} />;
     if (view.type === 'project') return <EmptyState icon="group" title={t('empty.project.t')} body={t('empty.project.d', { name: project?.name ?? '' })} />;
-    if (view.type === 'category') { const key = EMPTY_KEYS[view.category]; return <EmptyState icon={EMPTY_ICONS[view.category]} title={t(`empty.${key}.t`)} body={t(`empty.${key}.d`)} action={view.category === 'references' ? <Button size="sm" variant="primary" icon="plus" onClick={() => fileInput.current?.click()}>{t('rf.add')}</Button> : undefined} />; }
+    if (view.type === 'category') { const key = view.category; return <EmptyState icon={EMPTY_ICONS[view.category]} title={t(`empty.${key}.t`)} body={t(`empty.${key}.d`)} action={!materials ? <Button icon="canvas" onClick={() => navigate('canvas')}>{t('rf.goCanvas')}</Button> : undefined} />; }
     return null;
   };
 
-  const imageView = isImageView(view);
+  const imageView = isImageView(view) && (!materials || isReferenceView(view) || images.length > 0);
   const references = isReferenceView(view);
-  const images = useMemo(() => visible.filter(item => isImageKind(item.kind)), [visible]);
-  const others = useMemo(() => visible.filter(item => !isImageKind(item.kind)), [visible]);
-  const activeKey = open ? `${open.kind}:${open.id}` : null;
+
   // The grid's sections: images by day (day counts from the host's summary), then the cards of the other kinds.
-  const headings = view.type !== 'collection' || !others.length;
   const days = list.summary?.days;
   const sections = useMemo<LayoutSection[]>(() => {
     const out: LayoutSection[] = [];
     if (images.length) {
       // 参考图 are one wall of images (no day headings); the other image views go by day.
-      const groups: DayGroup[] = references || (view.type === 'collection' && others.length) ? [{ key: 'all', day: 'all', label: '', items: images }] : dayGroups(images, lang);
+      const groups: DayGroup[] = materials ? [{ key: 'all', day: 'all', label: '', items: images }] : dayGroups(images, lang);
       // The host counts the whole day; a day split over two groups (mixed time zones) counts what each group holds.
-      out.push({ type: 'days', headings: headings && !references, groups: groups.map(group => ({ key: group.key, label: group.label, count: group.split || references ? group.items.length : days?.get(group.day) ?? group.items.length, items: group.items.map(item => ({ key: itemKey(item), aspect: imageAspect(item) })) })) });
+      out.push({ type: 'days', headings: !materials, groups: groups.map(group => ({ key: group.key, label: group.label, count: group.split || materials ? group.items.length : days?.get(group.day) ?? group.items.length, items: group.items.map(item => ({ key: itemKey(item), aspect: imageAspect(item) })) })) });
     }
     if (others.length) {
       if (images.length) out.push({ type: 'heading', key: 'other', label: t('lib.otherKinds') });
       out.push({ type: 'cards', items: others.map(item => ({ key: itemKey(item), estimate: cardEstimate(item) })) });
     }
     return out;
-  }, [images, others, references, headings, days, lang, today, view.type]);
-  const gridItems = useMemo(() => [...images, ...others], [images, others]);
+  }, [images, others, materials, days, lang, today, t]);
   const selectedKeys = useMemo(() => new Set(selected.keys()), [selected]);
   let content: ReactNode;
-  if (searchAll) content = <SearchAll api={api} query={query} archived={archivedFilter}
-    onOpen={(item, category) => { setView({ type: 'category', category }); setOpen({ kind: item.kind, id: item.id }); setEditing(false); opener.current = null; }}
-    onShowAll={category => setView({ type: 'category', category })} />;
+  if (searchAll) content = <SearchAll active={active} api={api} query={query} archived={archivedFilter}
+    onOpen={item => openInLibrary({ open: { kind: item.kind, id: item.id }, query, archived: archivedFilter })}
+    onShowAll={category => openInLibrary({ view: { type: 'category', category }, query, archived: archivedFilter })} />;
   else if (list.loading && !list.items.length) content = <p className="lib-wait" role="status"><Spinner size={16} /> {t('c.loading')}</p>;
   else if (list.error && !list.items.length) content = <p className="lib-error" role="alert">{t('lib.loadFailed')} · {libraryErrorText(list.error, t, lang)} <Button size="sm" variant="ghost" onClick={list.refetch}>{t('c.retry')}</Button></p>;
   else if (!visible.length) content = emptyState();
-  else content = <VirtualGrid handle={grid} api={api} scrollRef={scrollRef} sections={sections} items={gridItems} rowHeight={ROW_HEIGHTS[size]} listKey={listKey}
-    selected={selectedKeys} selecting={selecting} activeKey={activeKey} memberships={memberships} batches={batches}
+  else content = <VirtualGrid handle={grid} api={api} scrollRef={scrollRef} sections={sections} items={visible} gallery={!materials} byDay={byDay} onFirstVisible={materials ? undefined : reportDate} rowHeight={ROW_HEIGHTS[size]} listKey={listKey}
+    selected={selectedKeys} selecting={selecting} activeKey={materials ? activeKey : null} memberships={memberships} batches={batches}
     onOpen={onOpen} onSelect={onSelect} collectEntries={tileCollectEntries} onAddToTray={isTrayView(view) ? addToTray : undefined}
     hasMore={list.hasMore} onNearEnd={onNearEnd} />;
 
-  const shownItem = detail?.item ?? listItem;
-  const drawerTitle = shownItem ? itemTitle(shownItem) : '';
+  const shownItem = detail?.item ?? (activeKey ? byKey.get(activeKey) : undefined);
   const drawerMenu: MenuEntry[] = shownItem ? [
+    ...(!materials && detail ? [
+      { id: 'export', icon: 'download' as const, label: t('d.export'), onSelect: () => exportImages([detail.item]) },
+      ...(censorImages && detailImage(detail) ? [{ id: 'censor', icon: 'mosaic' as const, label: t('cz.open'), onSelect: () => censorImages([detail.item]) }] : []),
+    ] : []),
     ...(shownItem.kind === 'history' ? [{ id: 'rename', icon: 'edit' as const, label: t('d.m.rename'), onSelect: () => setDialog({ type: 'renameItem', item: shownItem }) }] : []),
     ...(detail && detailImage(detail)?.filePath && api.openInExplorer ? [{ id: 'reveal', icon: 'folder' as const, label: t('d.m.reveal'), onSelect: () => void api.openInExplorer!(detailImage(detail)!.filePath!) }] : []),
     { id: 'versions', icon: 'history', label: t('d.m.versions'), disabled: !detail, onSelect: () => setVersionsOf(itemKey(shownItem)) },
@@ -547,31 +538,37 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
     { id: 'delete', icon: 'trash', danger: true, label: t('d.delete'), onSelect: () => setDialog({ type: 'delete', target: { kind: 'items', items: [shownItem] } }) },
   ] : [];
   const userMemberOf = (collectionId: string) => !!detail?.memberships?.some(value => value.namespace === 'user' && `user:${value.collectionId}` === collectionId);
-  const drawer = open && <Drawer className="lib-drawer" title={<>{drawerTitle}{shownItem && hasUnsavedDraft(shownItem) && <Tag tone="warn">{t('edit.unsaved')}</Tag>}</>} label={t('d.label')} closeLabel={t('c.close')} onClose={closeDrawer}
-    actions={shownItem && <MenuButton label={t('d.m.menu')} entries={drawerMenu} placement="bottom-end">{trigger => <IconButton {...trigger} icon="more" label={t('d.m.menu')} />}</MenuButton>}>
-    {!detail ? (detailQuery.error ? <p className="lib-sect lib-error" role="alert">{t('d.gone')}</p> : <p className="lib-sect lib-wait" role="status"><Spinner size={16} /> {t('c.loading')}</p>)
-      : detail.item.kind === 'reference_preset' ? <ReferenceDetail api={api} detail={detail}
-        onPrev={neighbour(order, activeKey!, -1) ? () => openKey(neighbour(order, activeKey!, -1)!) : undefined} onNext={neighbour(order, activeKey!, 1) ? () => openKey(neighbour(order, activeKey!, 1)!) : undefined}
-        onAddToCanvas={item => addReference(item, undefined, detail)} canvasEntries={referenceCanvasEntries(detail)} collectEntries={collectEntries([detail.item], userMemberOf)} collected={!!detail.memberships?.some(value => value.namespace === 'user')}
-        onDelete={() => setDialog({ type: 'delete', target: { kind: 'items', items: [detail.item] } })} onOpenHistory={item => openItem({ kind: 'history', id: item.id })} />
-      : isImageKind(detail.item.kind) ? <ImageDetail api={api} detail={detail} batches={batches} projects={collections.projects} collections={collections.user} tab={tab} onTab={setTab}
-        onPrev={neighbour(order, activeKey!, -1) ? () => openKey(neighbour(order, activeKey!, -1)!) : undefined} onNext={neighbour(order, activeKey!, 1) ? () => openKey(neighbour(order, activeKey!, 1)!) : undefined}
-        reuseEntries={reuseEntries(detail)} collectEntries={collectEntries([detail.item], userMemberOf)} collected={!!detail.memberships?.some(value => value.namespace === 'user')}
-        onExport={() => exportImages([detail.item])} onCensor={censorImages && (() => censorImages([detail.item]))} onDelete={() => setDialog({ type: 'delete', target: { kind: 'items', items: [detail.item] } })} onOpenQueue={() => navigate('queue')} onOpenItem={openItem} />
-      : <MaterialDetail api={api} detail={detail} onAddToTray={isTrayView(view) || detail.item.kind === 'tag' || detail.item.kind === 'combo' ? item => { if (!isTrayView(view)) setView({ type: 'category', category: item.kind === 'tag' ? 'tags' : 'combos' }); addToTray(item); } : undefined}
-        onUseOnCanvas={useOnCanvas} onDelete={() => setDialog({ type: 'delete', target: { kind: 'items', items: [detail.item] } })} editing={editing} onEditing={setEditing} />}
-  </Drawer>;
+  const menu = shownItem && <MenuButton label={t('d.m.menu')} entries={drawerMenu} placement="bottom-end">{trigger => <IconButton {...trigger} icon="more" label={t('d.m.menu')} />}</MenuButton>;
+  const position = activeKey ? order.indexOf(activeKey) : -1;
+  const imageActions = {
+    onPrev: position > 0 ? () => openKey(order[position - 1]) : undefined,
+    onNext: position >= 0 && position + 1 < order.length ? () => openKey(order[position + 1]) : undefined,
+    collectEntries: detail ? collectEntries([detail.item], userMemberOf) : [],
+    collected: !!detail?.memberships?.some(value => value.namespace === 'user'),
+  };
+  const details = !detail ? (detailQuery.error ? <p className="lib-sect lib-error" role="alert">{t('d.gone')}</p> : <p className="lib-sect lib-wait" role="status"><Spinner size={16} /> {t('c.loading')}</p>)
+    : detail.item.kind === 'history' ? <ImageDetail {...imageActions} api={api} detail={detail} batches={batches} projects={collections.projects} collections={collections.user} tab={tab} onTab={setTab}
+        reuseEntries={reuseEntries(detail)} onOpenQueue={() => navigate('queue')} onOpenItem={open => openInLibrary({ open })} />
+    : detail.item.kind === 'reference_preset' ? <ReferenceDetail {...imageActions} api={api} detail={detail} onAddToCanvas={item => addReference(item, undefined, detail)} canvasEntries={referenceCanvasEntries(detail)}
+        onDelete={() => setDialog({ type: 'delete', target: { kind: 'items', items: [detail.item] } })} onOpenHistory={item => openInLibrary({ open: { kind: 'history', id: item.id } })} />
+    : <MaterialDetail api={api} detail={detail} onAddToTray={isTrayView(view) || detail.item.kind === 'tag' || detail.item.kind === 'combo' ? item => { if (!isTrayView(view)) setView({ type: 'category', category: item.kind === 'tag' ? 'tags' : 'combos' }); addToTray(item); } : undefined}
+        onUseOnCanvas={useOnCanvas} onDelete={() => setDialog({ type: 'delete', target: { kind: 'items', items: [detail.item] } })} editing={editing} onEditing={setEditing} />;
+  const directory = { view, onView: setView, collections: collections.user, memberCounts: collections.counts, onNewCollection: () => setDialog({ type: 'newCollection' }) };
+  const heading = <div className="lib-head">
+    <h1>{materials ? title : <GalleryTitle {...directory} title={title} projects={collections.projects} />}</h1>
+    {!searchAll && <span className="ui-muted ui-num" aria-busy={list.loading} data-testid="library-count">{countText}</span>}
+    {!materials && !byDay && images.length > 0 && <time dateTime={firstDate || images[0].createdAt} data-testid="gallery-date">{formatDay(firstDate || images[0].createdAt, lang)}</time>}
+  </div>;
 
-  return <div ref={pageRef} className="ui-scope lib" data-size={size} data-testid="library-page">
-    <Sidebar view={view} onView={setView} counts={counts} collections={collections.user} projects={collections.projects} memberCounts={collections.counts}
-      onNewCollection={() => setDialog({ type: 'newCollection' })} collectionMenu={collectionMenu} projectMenu={projectMenu} />
+  return <div className={clsx('ui-scope lib', materials ? 'lib-materials' : 'lib-gallery')} data-testid={materials ? 'materials-page' : 'library-page'}>
+    {materials && <Sidebar {...directory} counts={counts} />}
     {view.type === 'trash' ? <div className="lib-main"><TrashView api={api} active={active} initialSelected={scenario?.trashSelected} initialPurge={scenario?.dialog === 'purge'} initialEmpty={scenario?.trashEmpty} /></div>
-      : <div className={clsx('lib-main', dropOver && 'is-drop')} onDragOver={references ? event => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); setDropOver(true); } : undefined}
+      : <div inert={!materials && !!open} className={clsx('lib-main', dropOver && 'is-drop')} onDragOver={references ? event => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); setDropOver(true); } : undefined}
         onDragLeave={references ? event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropOver(false); } : undefined}
         onDrop={references ? event => { event.preventDefault(); setDropOver(false); onFiles([...event.dataTransfer.files]); } : undefined}>
-        <Toolbar api={api} search={search} onSearch={setSearch} searchRef={searchRef} archived={archivedFilter} onArchived={setArchivedFilter}
+        <Toolbar heading={heading} byDay={byDay} onByDay={setByDay} api={api} search={search} onSearch={setSearch} searchRef={searchRef} archived={archivedFilter} onArchived={setArchivedFilter}
           scopeAll={searchAll} onScopeAll={setScopeAll} onAddTag={hasImageFilters(view) ? tag => setHistoryTags(current => current.some(value => value.toLowerCase() === tag.toLowerCase()) ? current : [...current, tag].slice(0, 30)) : undefined}
-          filters={hasImageFilters(view) ? filters : undefined} onFilters={setFilters} choices={choices} importedSource={view.type === 'collection'} compact={!!open}
+          filters={hasImageFilters(view) ? filters : undefined} onFilters={setFilters} choices={choices}
           size={imageView ? size : undefined} onSize={setSize} selecting={selecting} onToggleSelecting={() => { setSelecting(value => !value); setSelected(new Map()); }}
           actions={categoryActions} moreEntries={moreEntries} />
         {tagFilters && !searchAll && <div className="lib-tagchips" role="group" aria-label={t('lib.tags.label')} data-testid="library-tag-filters">
@@ -580,22 +577,28 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
           <Button size="sm" variant="ghost" onClick={() => setHistoryTags([])}>{t('lib.tags.clear')}</Button>
         </div>}
         <div className="lib-scroll" ref={scrollRef}>
-          {!searchAll && <div className="lib-head"><h1>{title}</h1><span className={clsx('ui-muted ui-num', list.loading && 'is-pending')} aria-busy={list.loading || undefined} data-testid="library-count">{countText}</span>
-            {plainHistory && agentImages > 0 && !list.loading && <span className="ui-muted ui-num lib-head-agent" data-testid="library-agent-count"><Dot tone="agent" />{t('lib.count.agent', { n: agentImages })}</span>}</div>}
           {references && !searchAll && <ReferenceFilters groups={referenceGroups} value={referenceFilter} onChange={setReferenceFilter} />}
-          {view.type === 'category' && view.category === 'presets' && <div className="lib-subchips" role="group" aria-label={t('pre.filter')}>{PRESET_FILTERS.map(value => <button key={value} type="button" className={clsx('ui-chip', presetFilter === value && 'ui-chip--on')} aria-pressed={presetFilter === value} onClick={() => setPresetFilter(value)}>{t(value === 'all' ? 'pre.all' : `pre.kind.${value}`)}</button>)}</div>}
+          {!searchAll && view.type === 'category' && view.category === 'presets' && <div className="lib-subchips" role="group" aria-label={t('pre.filter')}>{PRESET_FILTERS.map(value => <button key={value} type="button" className={clsx('ui-chip', presetFilter === value && 'ui-chip--on')} aria-pressed={presetFilter === value} onClick={() => setPresetFilter(value)}>{t(value === 'all' ? 'pre.all' : `pre.kind.${value}`)}</button>)}</div>}
           {content}
           {list.loadingMore && <p className="lib-wait" role="status"><Spinner size={14} /> {t('lib.loadingMore')}</p>}
         </div>
-        {selecting && <SelectionBar count={selection.length} outside={outside} allSelected={allVisibleSelected} loaded={list.hasMore ? visible.length : undefined} onAll={() => setSelected(current => allVisibleSelected ? new Map() : new Map([...current, ...visible.map(item => [itemKey(item), item] as const)]))}
+        {selecting && !searchAll && <SelectionBar count={selection.length} outside={outside} allSelected={allVisibleSelected} loaded={list.hasMore ? visible.length : undefined} onAll={() => setSelected(current => allVisibleSelected ? new Map() : new Map([...current, ...visible.map(item => [itemKey(item), item] as const)]))}
           collectEntries={collectEntries(selection)} projectEntries={selectionHistory.length ? projectEntries : undefined} groupEntries={selectionReferences.length ? groupEntries : undefined}
           onExport={selectionHistory.length ? () => exportImages(selectionHistory) : undefined} onCensor={censorImages && selectionHistory.length ? () => censorImages(selectionHistory) : undefined}
           archived={allArchived} onArchive={() => void run(async () => { await setArchived(api, selection, !allArchived); showToast({ message: allArchived ? t('sel.unarchived', { n: selection.length }) : t('sel.archived', { n: selection.length }), tone: 'ok' }); setSelected(new Map()); })}
           onDelete={() => setDialog({ type: 'delete', target: { kind: 'items', items: selection, outside } })} onDone={() => { setSelecting(false); setSelected(new Map()); }} />}
-        {!selecting && isTrayView(view) && tray.length > 0 && <ComboTray api={api} members={tray} onChange={setTray} onApplied={() => navigate('canvas')} />}
+        {!selecting && !searchAll && isTrayView(view) && tray.length > 0 && <ComboTray api={api} members={tray} onChange={setTray} onApplied={() => navigate('canvas')} />}
       </div>}
-    {view.type !== 'trash' && drawer}
-    <input ref={fileInput} type="file" hidden multiple accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label={t('rf.add')} data-testid="reference-files" onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ''; if (files.length) onFiles(files); }} />
+    {open && (materials ? <Drawer className="lib-drawer" title={shownItem && <>{itemTitle(shownItem)}{hasUnsavedDraft(shownItem) && <Tag tone="warn">{t('edit.unsaved')}</Tag>}</>}
+      label={t('d.label')} closeLabel={t('c.close')} onClose={closeDrawer} actions={menu}>{details}</Drawer>
+      : <section className="lib-reader" ref={focusReader} tabIndex={-1} data-history-id={open.id} aria-label={t('d.label')}>
+        <div className="lib-reader-back">
+          <Button icon="left" variant="ghost" onClick={closeDrawer} data-testid="gallery-back">{t('d.back')}</Button>
+          {position >= 0 && <span className="ui-muted ui-num">{position + 1} / {list.total}</span>}
+        </div>
+        {details}{menu}
+      </section>)}
+    {materials && <input ref={fileInput} type="file" hidden multiple accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label={t('rf.add')} data-testid="reference-files" onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ''; if (files.length) onFiles(files); }} />}
     {dialog && <PageDialogs api={api} dialog={dialog} t={t} onClose={() => setDialog(null)} onDeleted={onDeleted} onPartial={deletedToast} onView={setView} currentView={view}
       onOpenItem={item => { setDialog(null); setOpen(item); }} />}
     {censorItems && <CensorEditor api={api} items={censorItems} onClose={() => setCensorItems(null)} />}
@@ -603,8 +606,8 @@ export function LibraryPage({ api, active, monitor, capture = null, sampleImport
       onSaved={items => { if (items.length === 1 && isReferenceView(view)) { setOpen({ kind: 'reference_preset', id: items[0].id }); setEditing(false); } }} />}
     {paramsItem && <HistoryParametersDialog item={paramsItem} onClose={() => { setParamsItem(null); if (useAppStore.getState().params !== paramsBefore.current) { navigate('canvas'); showToast({ message: t('d.applied'), tone: 'ok' }); } }} />}
     {detail && versionsOf === itemKey(detail.item) && <VersionHistory api={api} current={detail.item} projects={projectNames} onClose={() => setVersionsOf(null)} onUse={useVersion} />}
-    <input ref={backupInput} type="file" hidden accept="application/json,.json" aria-label={t('mj.import')} data-testid="library-backup-file"
-      onChange={event => { const chosen = event.target.files?.[0]; event.target.value = ''; if (chosen) void chooseBackup(chosen); }} />
+    {materials && <input ref={backupInput} type="file" hidden accept="application/json,.json" aria-label={t('mj.import')} data-testid="library-backup-file"
+      onChange={event => { const chosen = event.target.files?.[0]; event.target.value = ''; if (chosen) void chooseBackup(chosen); }} />}
     {backup && <LibraryBackupImport api={api} data={backup} onClose={() => setBackup(null)}
       onDone={result => { setBackup(null); showToast({ message: backupImportText(result, t, lang === 'zh' ? 'zh-CN' : 'en-US'), tone: result.error ? 'warn' : 'ok', durationMs: 8000 }); }} />}
     {referenceImport && <ReferenceImportReview preview={referenceImport} onClose={() => setReferenceImport(null)} onCommitted={async () => { await invalidateAssetQueries(); }} />}
@@ -630,9 +633,9 @@ function PageDialogs({ api, dialog, t, onClose, onDeleted, onPartial, onView, cu
       useAppStore.setState({ historyGroups: groups }); await invalidateAssetQueries();
       showToast({ message: t('proj.renamed', { name }), tone: 'ok' }); onClose();
     }} />;
-    case 'renameItem': return <NameDialog title={t('d.renameTitle')} label={t('c.name')} hint={dialog.item.kind === 'history' ? t('d.renameHint') : undefined} initial={itemTitle(dialog.item)} confirmLabel={t('c.save')} onClose={onClose} onSubmit={async name => {
-      if (dialog.item.kind === 'history') { const result = await api.renameHistoryItem!(dialog.item.id, name); if (!result.ok) throw Object.assign(new Error(result.message || t('c.failed')), result); }
-      else await api.assetLibrary({ action: 'mutate', command: 'update', items: [{ kind: dialog.item.kind, id: dialog.item.id, expectedRevision: dialog.item.revision }], patch: { name } });
+    case 'renameItem': return <NameDialog title={t('d.renameTitle')} label={t('c.name')} hint={t('d.renameHint')} initial={itemTitle(dialog.item).replace(/\.(png|jpe?g|webp)$/i, '')} confirmLabel={t('c.save')} onClose={onClose} onSubmit={async name => {
+      const result = await api.renameHistoryItem!(dialog.item.id, name);
+      if (!result.ok) throw Object.assign(new Error(result.message || t('c.failed')), result);
       await invalidateAssetQueries(); showToast({ message: t('d.renamed'), tone: 'ok' }); onClose();
     }} />;
     case 'deleteProject': return <ConfirmProjectDelete api={api} t={t} dialog={dialog} busy={busy} onClose={onClose} onConfirm={async () => {
@@ -647,7 +650,7 @@ function PageDialogs({ api, dialog, t, onClose, onDeleted, onPartial, onView, cu
       } catch (failure) { showToast({ message: libraryErrorText(failure, t, lang), tone: 'danger' }); setBusy(false); }
     }} />;
     case 'deleteCollection': return <ConfirmCollectionDelete api={api} t={t} dialog={dialog} onClose={onClose} onDone={trashId => {
-      if (currentView.type === 'collection' && currentView.id === dialog.collection.id) onView({ type: 'category', category: 'history' });
+      if (currentView.type === 'collection' && currentView.id === dialog.collection.id) onView({ type: 'category', category: currentView.materials ? 'references' : 'history' });
       showToast({ message: lang => uiText(lang, 'coll.deleted'), tone: 'ok', durationMs: 8000, ...(trashId ? { action: { label: lang => uiText(lang, 'c.undo'), onClick: () => { void restoreListed(api, [trashId]).then(() => showToast({ message: t('del.undone'), tone: 'ok' })).catch(failure => showToast({ message: libraryErrorText(failure, t, lang), tone: 'danger' })); } } } : {}) });
       onClose();
     }} />;
@@ -658,7 +661,7 @@ function PageDialogs({ api, dialog, t, onClose, onDeleted, onPartial, onView, cu
  * Deleting a project only dissolves it (its images stay and leave the project); the project itself does not go to
  * Recently deleted. The image count is read from the host when the dialog opens.
  */
-function ConfirmProjectDelete({ api, t, dialog, busy, onClose, onConfirm }: { api: LibraryApi; t: UiText; dialog: { project: AssetCollection; members: number }; busy: boolean; onClose(): void; onConfirm(): void }) {
+function ConfirmProjectDelete({ api, t, dialog, busy, onClose, onConfirm }: { api: LibraryApi; t: UiText; dialog: { project: AssetCollection }; busy: boolean; onClose(): void; onConfirm(): void }) {
   const [members, setMembers] = useState<number | null | 'unknown'>(null);
   useEffect(() => {
     let live = true;
@@ -671,7 +674,7 @@ function ConfirmProjectDelete({ api, t, dialog, busy, onClose, onConfirm }: { ap
 }
 
 /** The collection's member count comes from the host's preview (it moves to Recently deleted; its items stay); no preview, no delete. */
-function ConfirmCollectionDelete({ api, t, dialog, onClose, onDone }: { api: LibraryApi; t: UiText; dialog: { collection: AssetCollection; members: number }; onClose(): void; onDone(trashId?: string): void }) {
+function ConfirmCollectionDelete({ api, t, dialog, onClose, onDone }: { api: LibraryApi; t: UiText; dialog: { collection: AssetCollection }; onClose(): void; onDone(trashId?: string): void }) {
   const { lang } = useUiText();
   const [members, setMembers] = useState<number | null>(null);
   const [failed, setFailed] = useState('');
@@ -712,7 +715,7 @@ function ReferenceFilters({ groups, value, onChange }: { groups: readonly string
     ...(groups.length ? [{ kind: 'separator' as const, id: 'sep' }] : []),
     ...groups.map(group => ({ id: `g:${group}`, icon: 'group' as const, label: group, checked: value.group === group, onSelect: () => onChange({ ...value, group }) })),
   ];
-  return <div className="lib-subchips lib-reffilters" role="group" aria-label={t('rf.filters')} data-testid="reference-filters">
+  return <div className="lib-subchips" role="group" aria-label={t('rf.filters')} data-testid="reference-filters">
     <MenuButton label={t('rf.group')} entries={groupEntries} minWidth={200}>{trigger => <Button {...trigger} size="sm" icon="group" iconAfter="down" data-testid="reference-group-filter">{groupLabel}</Button>}</MenuButton>
     <span className="lib-selbar-sep" aria-hidden="true" />
     {REFERENCE_MODES.map(mode => <button key={mode} type="button" className={clsx('ui-chip', value.mode === mode && 'ui-chip--on')} aria-pressed={value.mode === mode} onClick={() => onChange({ ...value, mode })} data-testid={`reference-mode-${mode}`}>{t(`rf.mode.${mode}`)}</button>)}

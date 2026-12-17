@@ -18,7 +18,7 @@ export interface SearchBoxProps {
   onAddTag?(tag: string): void;
 }
 
-function useDebounced<T>(value: T, ms: number) {
+export function useSearchDelay(value: string, ms: number) {
   const [current, setCurrent] = useState(value);
   useEffect(() => { const timer = setTimeout(() => setCurrent(value), ms); return () => clearTimeout(timer); }, [value, ms]);
   return current;
@@ -34,7 +34,7 @@ export function SearchBox({ api, value, onChange, inputRef, placeholder, onSearc
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
   const text = value.trim();
-  const lookup = useDebounced(text, 180);
+  const lookup = useSearchDelay(text, 180);
   const suggestions = useLocalAssetQuery<Suggestions>(assetQueryKey(api, 'history-tag-suggestions', lookup),
     () => api.assetLibrary({ action: 'tag-suggestions', query: lookup, limit: 8 }), open && !!onAddTag && !!lookup && lookup === text);
   const shown = open && !!text && (!!onSearchAll || !!onAddTag);

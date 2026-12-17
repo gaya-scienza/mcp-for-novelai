@@ -51,10 +51,10 @@ describe('read-only prompt surfaces', () => {
     const history = { id: item.id, kind: 'history', revision: 1, archived: false, name: 'fixture', createdAt: now, updatedAt: now, payload: item } as AssetItem;
     const html = renderToStaticMarkup(<ImageDetail api={{ assetLibrary: vi.fn() }} detail={{ item: history, assets: [], links: [] }}
       batches={new Map()} projects={[]} collections={[]} tab="prompt" onTab={vi.fn()} reuseEntries={[]} collectEntries={[]} collected={false}
-      onExport={vi.fn()} onDelete={vi.fn()} onOpenQueue={vi.fn()} />);
+      onOpenQueue={vi.fn()} />);
     for (const raw of all) expect(html).toContain(readout(raw));
     copies.forEach(copy => copy());
-    expect(writeText.mock.calls.map(([raw]) => raw)).toEqual([prompts.stylePrompt, prompts.positivePrompt, caption.prompt, caption.negativePrompt, prompts.negativePrompt]);
+    expect(writeText.mock.calls.map(([raw]) => raw)).toEqual([prompts.positivePrompt, prompts.stylePrompt, caption.prompt, caption.negativePrompt, prompts.negativePrompt]);
   });
 
   it('reads both saved and applied prompt columns, plus both character prompts, without changing the plan', () => {

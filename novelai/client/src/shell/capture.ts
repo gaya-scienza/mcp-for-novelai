@@ -1,3 +1,6 @@
+import type { BatchJob } from '../workspace/batch-types';
+import { createQueueMonitor } from '../workspace/queue-monitor';
+import type { ShellRoute } from './route';
 import type { UiLang } from '../ui/i18n';
 
 /**
@@ -10,7 +13,7 @@ import type { UiLang } from '../ui/i18n';
 export const CAPTURE_PAGES = [
   'library', 'library-detail', 'library-reuse-menu', 'library-detail-info', 'library-multiselect', 'library-delete-confirm',
   'library-clear-archived', 'library-project', 'library-tags-tray', 'library-presets', 'library-references', 'library-references-add',
-  'library-empty', 'trash', 'trash-purge', 'shell-canvas', 'shell-queue', 'shell-settings',
+  'library-empty', 'materials', 'trash', 'trash-purge', 'shell-canvas', 'shell-queue', 'shell-settings',
   // Review rework: the two confirmations of 清空最近删除, and the first of a multi-round 清空已归档.
   'trash-empty', 'trash-empty-confirm', 'library-clear-archived-round',
   // The library on the run's own (fresh, empty) data root through the real host IPC, without sample data.
@@ -29,6 +32,22 @@ export const CAPTURE_PAGES = [
 ] as const;
 export type CapturePage = typeof CAPTURE_PAGES[number];
 export interface CaptureRequest { page: CapturePage; lang: UiLang | null }
+
+/** Only the requested space may run a capture scenario (both have a LibraryPage). */
+export function capturePage(page: CapturePage): ShellRoute {
+  if (page === 'shell-canvas') return 'canvas';
+  if (page === 'shell-queue' || page === 'queue' || page.startsWith('queue-')) return 'queue';
+  if (page === 'shell-settings' || page.startsWith('settings-')) return 'settings';
+  if (page.startsWith('trash') || ['materials', 'library-tags-tray', 'library-presets', 'library-references', 'library-references-add'].includes(page)) return 'materials';
+  return 'library';
+}
+
+/** The title bar, queue page and proof browser see the same sample batches. */
+export function captureQueue(page: CapturePage, batches: BatchJob[]) {
+  return createQueueMonitor({ call: async method => method === 'list_queue'
+    ? { ok: true, result: { batches: page === 'queue-empty' ? [] : batches } }
+    : { ok: false, error: { code: 'capture', message: 'Not available in UI capture' } } });
+}
 
 const SAFE = /^[A-Za-z0-9-]{1,80}$/;
 

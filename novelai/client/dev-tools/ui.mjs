@@ -16,7 +16,7 @@
 //   node dev-tools/ui.mjs scroll --port <p> '<css>' [--delta 600] [--to-end]
 //   node dev-tools/ui.mjs shot --port <p> <file.png>
 //   node dev-tools/ui.mjs console --port <p> [--errors] [--wait ms]   messages/exceptions so far (replayed) + during wait
-//   node dev-tools/ui.mjs route --port <p> library|canvas|queue|settings   (then moves the pointer off the top bar)
+//   node dev-tools/ui.mjs route --port <p> library|canvas|materials|queue|settings   (then moves the pointer off the top bar)
 //   node dev-tools/ui.mjs metrics --port <p>                          renderer heap, DOM nodes, layout counts
 //   node dev-tools/ui.mjs size --port <p> 1440x900                    resize the window (clamped by the screen)
 //   node dev-tools/ui.mjs --help                                      this text

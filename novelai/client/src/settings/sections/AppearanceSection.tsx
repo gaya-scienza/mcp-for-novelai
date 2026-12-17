@@ -14,9 +14,9 @@ export function AppearanceSection() {
   return <section className="sp-section" data-testid="settings-appearance">
     <h2>{t('set.appearance')}</h2>
     <SettingsGroup>
-      <SettingsRow label={t('set.ap.lang')}>
+      <SettingsRow label={t('top.lang')}>
         {/* Each language is named in its own language. */}
-        <Seg label={t('set.ap.lang')} value={lang} onChange={setLanguage} options={[
+        <Seg label={t('top.lang')} value={lang} onChange={setLanguage} options={[
           { value: 'zh', label: <span lang="zh-CN">{uiText('zh', 'set.ap.langZh')}</span> },
           { value: 'en', label: <span lang="en">{uiText('en', 'set.ap.langEn')}</span> },
         ]} />

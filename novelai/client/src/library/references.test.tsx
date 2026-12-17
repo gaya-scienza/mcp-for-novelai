@@ -64,7 +64,7 @@ describe('参考图 values: V5 Precise kinds with the outfit switch, strength 0�
     expect(withReferenceKind(referenceParamsOf(outfit.payload), 'vibe').strength).toBe(1);
     expect(referenceParamsPatch({ kind: 'precise', preciseType: 'character_mainoutfit', strength: 1.8000000000000003, fidelity: 1, infoExtracted: 1 }))
       .toEqual({ referenceKind: 'precise', preciseType: 'character_mainoutfit', strength: 1.8, fidelity: 1, infoExtracted: 1 });
-    expect(referenceSummary(outfit.payload, tz)).toBe('精准参考 · 服装 Outfit · 强度 1.8 · 保真 1');
+    expect(referenceSummary(outfit.payload, tz)).toBe('精准参考 · 服装 · 强度 1.8 · 保真 1');
     expect(referenceSummary({ kind: 'precise', preciseType: 'character_mainoutfit', strength: 2.5, fidelity: 0.9 }, te)).toBe('Precise reference · Character · same outfit · strength 2.5 · fidelity 0.9');
     expect(referenceSummary({ kind: 'vibe', strength: 0.6, infoExtracted: 1 }, tz)).toBe('氛围参考 · 强度 0.6 · 信息 1');
   });
@@ -79,10 +79,10 @@ describe('参考图 values: V5 Precise kinds with the outfit switch, strength 0�
   it('edits the four kinds, the same-outfit switch where it applies, strength up to 5 in steps of 0.05', () => {
     const fields = (value: Parameters<typeof ReferenceParamsFields>[0]['value']) => renderToStaticMarkup(<ReferenceParamsFields value={value} onChange={() => undefined} />);
     const precise = fields({ kind: 'precise', preciseType: 'character', strength: 1.8, fidelity: 1, infoExtracted: 1 });
-    for (const part of ['服装 Outfit', '角色', '画风', '角色+画风', '保持同套服装', 'role="switch"', 'max="5"', 'step="0.05"', 'value="1.8"', '保真度']) expect(precise, part).toContain(part);
+    for (const part of ['服装', '角色', '画风', '角色+画风', '保持同套服装', 'role="switch"', 'max="5"', 'step="0.05"', 'value="1.8"', '保真度']) expect(precise, part).toContain(part);
     expect(fields({ kind: 'precise', preciseType: 'costume', strength: 1, fidelity: 1, infoExtracted: 1 })).not.toContain('保持同套服装');
     const vibe = fields({ kind: 'vibe', preciseType: 'character', strength: 0.6, fidelity: 1, infoExtracted: 1 });
-    expect(vibe).toContain('max="1"'); expect(vibe).toContain('信息提取'); expect(vibe).not.toContain('服装 Outfit');
+    expect(vibe).toContain('max="1"'); expect(vibe).toContain('信息提取'); expect(vibe).not.toContain('服装');
     setLanguage('en-US');
     expect(fields({ kind: 'precise', preciseType: 'character&style', strength: 4.95, fidelity: 1, infoExtracted: 1 }).match(CJK)).toBeNull();
   });
@@ -96,11 +96,11 @@ describe('the 参考图 drawer', () => {
     const edited = referenceUpdate(outfit, { ...draft, group: ' 机甲 ', params: { ...draft.params, strength: 2.35 } });
     expect(edited).toEqual({ action: 'mutate', command: 'update', items: [{ kind: 'reference_preset', id: 'mk3', expectedRevision: 3 }], patch: { group: '机甲', referenceKind: 'precise', preciseType: 'costume', strength: 2.35, fidelity: 1, infoExtracted: 1 } });
   });
-  it('shows the image, its values in place, 加到画布参考栏 ▾ and the images made with it', () => {
+  it('shows the image, its values in place, 加到工作台参考栏 ▾ and the images made with it', () => {
     const library = api();
     assetQueryClient.setQueryData(referenceUsesOptions(library, 'mk3').queryKey, { pages: [{ items: [history()], total: 30, hasMore: true }], pageParams: [0] });
     const html = renderToStaticMarkup(<ReferenceDetail api={library} detail={detail} onAddToCanvas={() => undefined} canvasEntries={[]} collectEntries={[]} collected={false} onDelete={() => undefined} onOpenHistory={() => undefined} />);
-    for (const part of ['src="served://mk3"', '加到画布参考栏', '钢铁勇士', '832×1216', '精准参考 · 服装 Outfit · 强度 1.8 · 保真 1', 'value="MK III 钢铁勇士"', 'max="5"', '整套盔甲', '用过它的成图', '30 张', 'data-testid="reference-use-h1"', '加载更多']) expect(html, part).toContain(part);
+    for (const part of ['src="served://mk3"', '加到工作台参考栏', '钢铁勇士', '832×1216', '精准参考 · 服装 · 强度 1.8 · 保真 1', 'value="MK III 钢铁勇士"', 'max="5"', '整套盔甲', '用过它的成图', '30 张', 'data-testid="reference-use-h1"', '加载更多']) expect(html, part).toContain(part);
   });
   it('reads its uses a fixed page at a time (the contract allows at most 100), merging pages by id', async () => {
     const library = api({ uses: args => ({ items: [], total: 0, hasMore: false, offset: args.offset }) });
@@ -145,7 +145,7 @@ describe('添加参考图 / 存为参考图', () => {
 describe('本次参考与底图 of a history image', () => {
   it('names each input: what it was used as, where it came from, the size it was sent at', () => {
     expect(sourceSlotLabel(tz, snapshot.settings, 'i2i')).toBe('底图 · 图生图 0.32');
-    expect(referenceSlotLabel(tz, snapshot.references[0])).toBe('精准参考 · 服装 Outfit · 强度 1.8');
+    expect(referenceSlotLabel(tz, snapshot.references[0])).toBe('精准参考 · 服装 · 强度 1.8');
     expect(referenceSlotLabel(tz, snapshot.references[1])).toBe('氛围参考 · 强度 1 · 信息 0.7');
     expect(originLabel(tz, snapshot.references[0].origin)).toBe('参考图：MK III 钢铁勇士（钢铁勇士）');
     expect(originLabel(tz, snapshot.source!.origin)).toBe('本地文件：crop.png');
@@ -155,21 +155,30 @@ describe('本次参考与底图 of a history image', () => {
   });
 
   const render = (item: AssetItem, library = api()) => renderToStaticMarkup(<ImageDetail api={library} detail={{ item, assets: [{ id: 'orig', role: 'original', fileUrl: 'served://h1' }], links: [] }} batches={new Map()} projects={[]} collections={[]}
-    tab="prompt" onTab={() => undefined} reuseEntries={[]} collectEntries={[]} collected={false} onExport={() => undefined} onDelete={() => undefined} onOpenQueue={() => undefined} onOpenItem={() => undefined} />);
+    tab="prompt" onTab={() => undefined} reuseEntries={[]} collectEntries={[]} collected={false} onOpenQueue={() => undefined} onOpenItem={() => undefined} />);
+  it('puts a real title or source and time above file facts, preserving Seed 0 and the read-only action', () => {
+    const item = history();
+    item.name = 'output.png';
+    Object.assign(item.payload, { filePath: '/gallery/output.png', actualSeed: 0 });
+    const html = render(item);
+    expect(html).toMatch(/<strong[^>]*>手动生成 · [^<]*\d\d:\d\d<\/strong>/);
+    for (const part of ['output.png', 'NAI Diffusion V5 Full', 'Seed 0', '在工作台对照', '只读打开，手稿不变', 'ui-prompt-readout']) expect(html).toContain(part);
+    expect(render({ ...item, name: 'output' })).toContain('>output</strong>');
+  });
   it('renders every slot with its recorded thumbnail, origin and actions; a deleted 参考图 still shows and offers 存为参考图', () => {
     const library = api(), item = history(snapshot);
     const thumb = (slot: string, index: number | null) => assetQueryClient.setQueryData(assetQueryKey(library, 'input-image', 'h1', 2, slot, index, 'thumbnail'), { mimeType: 'image/png', data: `T${slot}${index}`, width: 1, height: 1, sha256: '', byteLength: 1 });
     thumb('source', null); thumb('reference', 0); thumb('reference', 1);
     assetQueryClient.setQueryData(assetQueryKey(library, 'detail', 'reference_preset', 'mk3', undefined), { item: outfit, assets: [], links: [] });
     const html = render(item, library);
-    for (const part of ['本次参考与底图', '恢复本次输入（含参考图与底图）', '底图 · 图生图 0.32', '本地文件：crop.png', '精准参考 · 服装 Outfit · 强度 1.8', '参考图：MK III 钢铁勇士（钢铁勇士）',
-      '1000×1400 → 发送时为 832×1216', '氛围参考 · 强度 1 · 信息 0.7', '画布上的图', 'src="data:image/png;base64,Tsourcenull"', 'src="data:image/png;base64,Treference0"']) expect(html, part).toContain(part);
+    for (const part of ['本次参考与底图', '恢复本次输入（含参考图与底图）', '底图 · 图生图 0.32', '本地文件：crop.png', '精准参考 · 服装 · 强度 1.8', '参考图：MK III 钢铁勇士（钢铁勇士）',
+      '1000×1400 → 发送时为 832×1216', '氛围参考 · 强度 1 · 信息 0.7', '工作台上的图', 'src="data:image/png;base64,Tsourcenull"', 'src="data:image/png;base64,Treference0"']) expect(html, part).toContain(part);
     const row = (id: string) => html.slice(html.indexOf(`data-testid="input-slot-${id}"`)).split('</li>')[0];
     // A file source and a canvas reference can become 参考图; the existing 参考图 opens instead.
     expect(row('source')).toContain('存为参考图'); expect(row('source')).not.toContain('查看原图');
     expect(row('reference0')).toContain('查看原图'); expect(row('reference0')).not.toContain('存为参考图');
     expect(row('reference1')).toContain('存为参考图');
-    for (const id of ['source', 'reference0', 'reference1']) expect(row(id)).toContain('加到画布');
+    for (const id of ['source', 'reference0', 'reference1']) expect(row(id)).toContain('加到工作台');
     // The 参考图 was deleted since: said so, the recorded image still shows, and it can be saved again.
     assetQueryClient.clear();
     thumb('reference', 0);
@@ -187,7 +196,7 @@ describe('本次参考与底图 of a history image', () => {
     expect(render(history(snapshot))).toContain('References and source of this image');
   });
 
-  it('加到画布 puts a recorded reference back with the type, strength and origin it was used with', async () => {
+  it('加到工作台 puts a recorded reference back with the type, strength and origin it was used with', async () => {
     useAppStore.setState({ params: { ...useAppStore.getState().params, model: 'nai-diffusion-5-full' } });
     const library = api({ 'input-image': () => ({ mimeType: 'image/png', data: PNG, width: 1000, height: 1400, sha256: 'a'.repeat(64), byteLength: 1 }) });
     expect(await addInputReference(library, history(snapshot), snapshot.references[0], 0)).toBe('precise');

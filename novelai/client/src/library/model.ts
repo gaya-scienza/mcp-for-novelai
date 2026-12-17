@@ -13,13 +13,16 @@ export const CATEGORY_KINDS: Record<LibraryCategory, readonly AssetKind[]> = {
   history: ['history'], references: ['reference_preset'], tags: ['tag'], combos: ['combo'], notes: ['note'],
   presets: ['style_preset', 'positive_preset', 'prompt_chunk'], artists: ['artist_favorite'],
 };
+export const MATERIAL_CATEGORIES = LIBRARY_CATEGORIES.filter(key => key !== 'history');
+const MATERIAL_KINDS = MATERIAL_CATEGORIES.flatMap(key => CATEGORY_KINDS[key]);
+export const collectionKinds = (materials = false) => materials ? MATERIAL_KINDS : CATEGORY_KINDS.history;
 export type PresetFilter = 'all' | 'style_preset' | 'positive_preset' | 'prompt_chunk';
 export const PRESET_FILTERS: readonly PresetFilter[] = ['all', 'style_preset', 'positive_preset', 'prompt_chunk'];
 
 /** A user collection id is "user:<id>", a project (history group) id "history:<groupId>" (asset_library collections). */
 export type LibraryView =
   | { type: 'category'; category: LibraryCategory }
-  | { type: 'collection'; id: string }
+  | { type: 'collection'; id: string; materials?: boolean }
   | { type: 'project'; id: string }
   | { type: 'trash' };
 export const DEFAULT_VIEW: LibraryView = { type: 'category', category: 'history' };
@@ -32,7 +35,7 @@ export const isImageView = (view: LibraryView) => view.type === 'collection' || 
 /** The 参考图 view: reference images in one big grid, with their group and reference-mode filters. */
 export const isReferenceView = (view: LibraryView) => view.type === 'category' && view.category === 'references';
 /** Views with the mode/model/date/source filters (generation history). */
-export const hasImageFilters = (view: LibraryView) => view.type === 'project' || view.type === 'collection' || (view.type === 'category' && view.category === 'history');
+export const hasImageFilters = (view: LibraryView) => view.type === 'project' || (view.type === 'collection' && !view.materials) || (view.type === 'category' && view.category === 'history');
 export const isTrayView = (view: LibraryView) => view.type === 'category' && (view.category === 'tags' || view.category === 'combos');
 
 export const collectionNamespace = (collection: Pick<AssetCollection, 'id' | 'namespace'>) => collection.namespace ?? collection.id.split(':')[0];
@@ -67,8 +70,7 @@ export function referenceFilterArgs(filter: ReferenceFilter | undefined): Record
  */
 export function listRequest(view: LibraryView, options: ListOptions): Record<string, unknown> {
   const base = { action: 'ui-list', query: options.query.trim(), archived: options.archived, ...(hasImageFilters(view) ? options.filters ?? {} : {}) };
-  if (view.type === 'collection') return { ...base, collectionId: view.id, sortBy: 'createdAt', sortDirection: 'desc' };
-  if (view.type === 'project') return { ...base, collectionId: view.id, kinds: ['history'], sortBy: 'createdAt', sortDirection: 'desc' };
+  if (view.type === 'collection' || view.type === 'project') return { ...base, collectionId: view.id, kinds: collectionKinds(view.type === 'collection' && view.materials), sortBy: 'createdAt', sortDirection: 'desc' };
   if (view.type === 'trash') throw new Error('Recently deleted is not a library list.');
   const kinds = view.category === 'presets' && options.presetFilter !== 'all' ? [options.presetFilter] : [...CATEGORY_KINDS[view.category]];
   const images = view.category === 'history' || view.category === 'references';
@@ -107,8 +109,7 @@ export const imageCreatedAt = (item: Pick<AssetItem, 'createdAt'>): string => it
 /** Width / height of an image item (1 when unknown, so a tile still gets a square). */
 export function imageAspect(item: Pick<AssetItem, 'kind' | 'payload' | 'preview'>): number {
   const width = Number(item.payload?.width ?? item.preview?.width), height = Number(item.payload?.height ?? item.preview?.height);
-  if (!(width > 0) || !(height > 0)) return 1;
-  return Math.min(4, Math.max(0.25, width / height));
+  return width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height) ? width / height : 1;
 }
 
 // ── Filters (oss/lib-1103: applied by the host list, ui-list) ─────────────────────────────────────────────

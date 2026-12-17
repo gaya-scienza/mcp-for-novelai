@@ -2,12 +2,12 @@ import { memo, useEffect, useRef, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { batchSourceLabel } from '../agent-clients';
 import type { LibraryApi } from '../library/api';
-import { Button, Dot, Icon, Progress, Seg, Tag } from '../ui';
+import { Button, Dot, Icon, Seg, Tag } from '../ui';
 import { formatTime, formatWhen, type UiLang, type UiText } from '../ui/i18n';
 import { batchSourceOf } from '../workspace/batch-types';
 import { HistoryThumb } from './HistoryThumb';
 import {
-  STATUS_TEXT, STATUS_TONE, batchCode, batchCounts, batchFlags, batchTitle, finishedImages, modeIcon, modeLabelKey, progressTone,
+  STATUS_TEXT, STATUS_TONE, batchCode, batchFlags, batchTitle, finishedImages, modeIcon,
   type QueueBatch, type QueueFilter, type QueueListModel,
 } from './model';
 
@@ -50,7 +50,7 @@ export function QueueList({ api, list, filter, onFilter, selectedId, onSelect, o
   }, [selectedId]);
   return <aside className="qp-list" aria-label={t('q.list')}>
     <div className="qp-list-head">
-      <h1>{t('q.title')}</h1>
+      <h1>{t('nav.queue')}</h1>
       <p className="qp-stats">{t('q.summary', { a: stats.running, b: stats.waiting, c: stats.doneToday })}</p>
       <Seg full label={t('q.filter')} value={filter} onChange={onFilter}
         options={[{ value: 'all', label: t('q.f.all') }, { value: 'open', label: t('q.f.open') }, { value: 'ended', label: t('q.f.ended') }]} />
@@ -85,37 +85,24 @@ export function StatusTag({ batch, t }: { batch: QueueBatch; t: UiText }) {
   </Tag>;
 }
 
-/** Source of a batch: the agent's name (cyan) or 手动 · 本次运行 (neutral). */
 export const sourceLabel = (batch: QueueBatch, t: UiText) => batchSourceLabel(batch.source, t('q.src.manualRun'));
 export const isAgentBatch = (batch: QueueBatch) => batchSourceOf(batch).kind === 'agent';
 
 export const BatchCard = memo(function BatchCard({ api, batch, selected, onSelect, t, lang }: { api: LibraryApi; batch: QueueBatch; selected: boolean; onSelect(batchId: string): void; t: UiText; lang: UiLang }) {
-  const counts = batchCounts(batch);
-  const flags = batchFlags(batch);
-  const images = finishedImages(batch, 3);
+  const [cover] = finishedImages(batch, 1);
   const title = batchTitle(batch, t);
   return <button type="button" className={clsx('qp-card', selected && 'is-on')} aria-pressed={selected} onClick={() => onSelect(batch.batchId)}
     data-testid={`queue-batch-${batch.batchId}`} data-status={batch.status}>
-    <span className={clsx('qp-stack', !images.length && 'is-empty')} aria-hidden="true">
-      {images.length
-        ? images.slice().reverse().map(id => <span key={id} className="qp-stack-img"><HistoryThumb api={api} historyId={id} icon={modeIcon(batch.mode)} failedTitle={t('q.item.thumbFailed')} /></span>)
-        : <Icon name={modeIcon(batch.mode)} size={20} />}
+    <span className="qp-cover" aria-hidden="true">
+      {cover ? <HistoryThumb api={api} historyId={cover} icon={modeIcon(batch.mode)} failedTitle={t('q.item.thumbFailed')} /> : <Icon name={modeIcon(batch.mode)} size={18} />}
+      {selected && <i className="ui-kado" />}
     </span>
     <span className="qp-card-body">
-      <span className="qp-card-top"><b title={title}>{title}</b><span className="ui-mono ui-faint" title={batch.batchId}>{batchCode(batch.batchId)}</span><StatusTag batch={batch} t={t} /></span>
-      <span className="qp-card-meta">
-        <Tag tone={isAgentBatch(batch) ? 'agent' : 'neutral'}>{sourceLabel(batch, t)}</Tag>
-        <span>{t(modeLabelKey(batch.mode))}</span>
-        <span className="qp-sep" aria-hidden="true">·</span>
-        <span>{enqueuedText(batch.createdAt, lang)}</span>
+      <span className="qp-card-top"><b title={title}>{title}</b>
+        {batchFlags(batch).map(flag => <Icon key={flag} name={flag === 'unknown' ? 'alert' : 'x'} size={13} title={t(flag === 'unknown' ? 'q.flag.unknown' : 'q.flag.failed')} />)}
+        <span>{t(STATUS_TEXT[batch.status])}</span>
       </span>
-      <span className="qp-card-progress">
-        <Progress value={batch.count ? counts.succeeded / batch.count : 0} tone={progressTone(batch)} label={t('q.progressLabel', { done: counts.succeeded, total: batch.count })} />
-        <span className="qp-num">{t('q.progress', { done: counts.succeeded, total: batch.count })}</span>
-        {flags.map(flag => <span key={flag} className={clsx('qp-flag', `qp-flag--${flag}`)} title={t(flag === 'unknown' ? 'q.flag.unknown' : 'q.flag.failed')}>
-          <Icon name={flag === 'unknown' ? 'alert' : 'x'} size={13} title={t(flag === 'unknown' ? 'q.flag.unknown' : 'q.flag.failed')} />
-        </span>)}
-      </span>
+      <span className="qp-card-meta"><span>{sourceLabel(batch, t)}</span><span className="ui-num" title={batch.batchId}>{batchCode(batch.batchId)}</span><time>{enqueuedText(batch.createdAt, lang)}</time></span>
     </span>
   </button>;
 });

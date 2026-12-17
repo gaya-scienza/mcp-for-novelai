@@ -1,0 +1,151 @@
+/* The binding turns one set of proofs from margin to foot. Neither view affects the manuscript. */
+.cv-stage, .cv-binding, .cv-paper, .cv-vhost, .cv-figure { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.cv-stage { background: var(--ui-mat); color: var(--ui-text-1); }
+.cv-binding { flex-direction: row; }
+.cv-binding.is-spread { flex-direction: column-reverse; }
+.cv-paper { container: paper / inline-size; --edge: clamp(20px, 3.6vh, 40px); }
+.cv-vhost > .cv-viewport, .cv-proof-viewport { position: absolute; inset: 0; }
+.cv-viewport, .cv-proof-viewport { display: flex; padding: var(--edge); }
+.cv-viewport.is-over { outline: 2px dashed var(--ui-accent); outline-offset: -8px; }
+.cv-viewport--inpaint { padding: 0; }
+.cv-viewport--inpaint > * { flex: 1; min-width: 0; min-height: 0; }
+.cv-viewport.is-hidden { z-index: -1; opacity: 0; visibility: hidden; pointer-events: none; }
+.cv-viewport.is-hidden *,
+.cv-viewport.is-hidden *::before,
+.cv-viewport.is-hidden *::after { animation-play-state: paused !important; }
+
+.cv-zoom-shell { position: relative; flex: 1; min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; }
+.cv-zoom-shell.is-zoomed { cursor: zoom-in; }
+.cv-zoom-shell.is-panning { cursor: grabbing; }
+.cv-zoom-frame { position: relative; transform-origin: 0 0; overflow: hidden; background: var(--ui-bg-1); box-shadow: var(--ui-shadow-float); }
+.cv-zoom-img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
+.cv-zoom-img--abs { position: absolute; inset: 0; }
+.cv-compare-clip { position: absolute; inset: 0; will-change: clip-path; contain: paint; }
+.cv-compare-divider { position: absolute; top: 0; bottom: 0; width: 24px; margin-left: -12px; border: 0; background: transparent; cursor: ew-resize; touch-action: none; }
+.cv-compare-divider span { position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--ui-bg-0); box-shadow: 0 0 0 1px var(--ui-lightbox); }
+.cv-compare-divider span::after { content: ""; position: absolute; top: 50%; left: -8px; width: 18px; height: 18px; margin-top: -9px; border-radius: var(--ui-r-round); background: var(--ui-bg-0); box-shadow: 0 0 0 1px var(--ui-lightbox); }
+.cv-drop { position: absolute; inset: 12px; z-index: 6; display: grid; place-items: center; background: var(--ui-bg-2); color: var(--ui-text-1); font-weight: 600; pointer-events: none; }
+.cv-empty { margin: auto; max-width: 400px; text-wrap: balance; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; font-size: 12.5px; }
+.cv-empty b { font: 600 18px/1.5 var(--ui-title); letter-spacing: .04em; }
+.cv-empty-mark { display: grid; place-items: center; color: var(--ui-text-2); margin-bottom: 4px; }
+
+/* Running generation over the viewport */
+.cv-gen { position: absolute; inset: 18px; z-index: 5; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; pointer-events: none; transition: opacity var(--ui-t-med) var(--ui-ease); }
+.cv-gen.is-waiting { background: var(--ui-scrim); }
+.cv-gen.is-leaving { opacity: 0; }
+/* The stream frame fits the first row (one cell wide, as library.css explains for .lib-dr-img), the status the second. */
+.cv-gen-frame { max-width: 100%; max-height: 100%; }
+.cv-gen.has-preview { grid-template-rows: minmax(0, 1fr) auto; gap: 10px; }
+.cv-gen-status { display: flex; flex-direction: column; gap: 6px; min-width: 260px; padding: 8px 12px; background: var(--ui-bg-0); border-radius: var(--ui-r-pop); border: 1px solid var(--ui-line); font-size: 12px; }
+.cv-gen-track { height: 3px; background: var(--ui-bg-4); overflow: hidden; }
+.cv-gen-track i { display: block; height: 100%; background: var(--ui-agent); transition: width var(--ui-t-med) linear; }
+.cv-gen-wait { display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: var(--ui-bg-0); border-radius: var(--ui-r-pop); border: 1px solid var(--ui-control-edge); box-shadow: var(--ui-shadow-float); }
+.cv-gen-wait div { display: flex; flex-direction: column; gap: 2px; }
+.cv-gen-wait small { font-size: 12px; }
+.cv-spinner { width: 22px; height: 22px; border-radius: var(--ui-r-round); border: 2px solid var(--ui-bg-4); border-top-color: var(--ui-agent); animation: ui-spin .8s linear infinite; }
+
+/* Full screen */
+.cv-full { position: fixed; inset: 0; z-index: var(--ui-z-overlay-top); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 32px; background: var(--ui-lightbox); }
+.cv-full img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.cv-full-close { position: absolute; top: 16px; right: 16px; color: var(--ui-on-accent); }
+.cv-full-close:hover { background: var(--ui-bg-0); color: var(--ui-text-1); }
+
+/* At fit, the line block follows the lower edge of the print, even for a panorama. */
+.cv-caption { position: relative; flex: none; align-self: center; container: caption / inline-size; padding-top: 10px; }
+.cv-caption-line, .cv-caption-title, .cv-caption-meta, .cv-caption-tools, .cv-proof-label, .cv-page-marks, .cv-handoff, .cv-proof-actions, .cv-readonly, .cv-proof-nav { display: flex; align-items: center; }
+.cv-caption-title { flex: 1; gap: 12px; min-width: 0; }
+.cv-caption-title .ui-num { color: var(--ui-accent-text); font-size: 13px; letter-spacing: .06em; }
+.cv-caption-title b { font: 600 17px/1.5 var(--ui-title); letter-spacing: .025em; }
+.cv-caption-title b, .cv-caption-meta > span, .cv-proof-label span, .cv-proof-filters .ui-btn span, .cv-proof-prompt { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cv-caption-tools { flex: none; color: var(--ui-text-2); font-size: 12px; }
+.cv-caption-meta { height: 26px; gap: 14px; font-size: 12px; color: var(--ui-text-2); }
+.cv-caption-meta .ui-num, .cv-proof-label small { white-space: nowrap; font-size: 12px; }
+.cv-caption-meta .ui-btn, .cv-caption-meta .cv-readonly, .cv-page-marks .cv-handoff { margin-left: auto; flex: none; }
+.cv-page-marks { flex: none; padding: 0 var(--edge); gap: 8px; z-index: 1; }
+.cv-page:not([data-mode="inpaint"]) .cv-page-marks:not(:empty) { margin-top: -28px; }
+.cv-stage .cv-undo-chip { border: 0; padding-inline: 4px; color: var(--ui-accent); text-underline-offset: 3px; }
+.cv-handoff { gap: 6px; color: var(--ui-accent); font-weight: 500; font-size: 12px; white-space: nowrap; }
+.cv-handoff-thumb { position: relative; width: 22px; height: 22px; }
+.cv-handoff .cv-hact { text-decoration: underline; text-underline-offset: 3px; padding-inline: 0; }
+
+/* A fixed slot owns the number, not the image. Its print shrinks in both axes at the original ratio. */
+.cv-proofs { flex: none; width: 88px; padding: 16px 0 18px 6px; display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--ui-text-2); font-size: 12px; }
+.cv-proof-filters, .cv-proof-status { flex: none; display: flex; align-items: center; justify-content: center; width: 100%; }
+.cv-proof-filters .ui-btn { min-width: 0; gap: 2px; padding-inline: 2px; }
+.cv-proof-status { flex-direction: column; line-height: 28px; }
+.cv-proof-status .ui-btn { color: var(--ui-accent-text); font-weight: 600; background: var(--ui-accent-soft); }
+.cv-proof-track { container: proofs / size; min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; align-self: stretch; align-items: center; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; overflow-anchor: none; text-align: center; }
+.cv-proof-item { --slot: calc(100cqh / 6); --max: 64px; --height: calc(var(--slot) - 34px); flex: 0 0 var(--slot); width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 0; padding: 0; background: transparent; color: var(--ui-text-2); }
+@container proofs (height < 640px) { .cv-proof-item { --slot: 20cqh; } }
+@container proofs (height > 830px) { .cv-proof-item { --slot: calc(100cqh / 7); } }
+.cv-proof-print { position: relative; display: grid; place-items: center; width: min(var(--max), var(--height) * var(--ratio, 1)); aspect-ratio: var(--ratio, 1); }
+.cv-proof-item .lib-thumb, .cv-handoff-thumb .lib-thumb { background: transparent; }
+.cv-proof-item .lib-thumb img, .cv-handoff-thumb .lib-thumb img { object-fit: contain; }
+.cv-proof-item .ui-num { height: 16px; display: flex; align-items: center; gap: 3px; font-size: 11.5px; letter-spacing: .06em; }
+.cv-proof-item[aria-pressed="true"], .cv-proof-item .ui-num svg { color: var(--ui-accent-text); font-weight: 600; }
+.cv-proof-item .ui-kado { position: absolute; left: -5px; top: -5px; }
+.cv-proof-item:hover .cv-proof-print { outline: 1px solid var(--ui-control-edge); outline-offset: 2px; }
+.cv-proof-item:focus-visible { outline-offset: -2px; }
+.cv-proofs.is-folded { width: 30px; }
+.cv-proofs.is-folded .cv-proof-track { display: none; }
+.cv-proofs.is-folded .cv-proof-status .ui-btn { writing-mode: vertical-rl; height: auto; padding: 8px 4px; }
+.is-spread .cv-proofs { width: 100%; flex-direction: row; height: 112px; padding: 4px 18px 10px; gap: 12px; }
+.is-spread .cv-proof-track { flex-direction: row; overflow: auto hidden; }
+.is-spread .cv-proof-item { --slot: calc(100cqw / max(1, round(100cqw / 86px))); --max: min(78px, var(--slot) - 10px); --height: 68px; height: 100%; }
+.is-spread .cv-proof-filters, .is-spread .cv-proof-status { width: 68px; }
+
+/* Both leaves are printed at a common height: H = min(available height, width / sum of ratios). */
+.cv-proof-viewport { flex-direction: column; }
+.cv-proof-viewport[data-view="pair"] { padding-bottom: 4px; }
+.cv-proof-panes { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 12px; container-type: size; }
+.cv-proof-pane { min-width: 0; --print: min(100cqh - 40px, (100cqw - 12px) / var(--sum, 2)); width: calc(var(--print) * var(--ratio, 1)); }
+.cv-proof-pane .cv-proof-frame { height: max(0px, var(--print)); display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.cv-proof-pane img { width: 100%; height: 100%; display: block; object-fit: contain; user-select: none; box-shadow: var(--ui-shadow-float); }
+.cv-proof-label { container: leaf / inline-size; gap: 10px; height: 40px; font: 600 15px var(--ui-title); }
+@container leaf (width < 190px) { .cv-proof-label small { display: none; } }
+.cv-proof-label b { font: 600 15px var(--ui-mono); }
+.cv-proof-label small { margin-left: auto; font-weight: 400; color: var(--ui-text-2); }
+[data-page="B"] .cv-proof-label b { color: var(--ui-accent-text); }
+.cv-proof-viewport[data-solo] .cv-proof-pane { min-width: 0; --print: min(100cqh - 40px, 100cqw / var(--ratio, 1)); }
+.cv-proof-wait, .cv-proof-error { display: grid; place-items: center; gap: 6px; flex: 1; }
+.cv-proof-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 8px; }
+.cv-proof-recipe { display: flex; align-items: baseline; gap: 12px; font-size: 12px; color: var(--ui-text-2); white-space: nowrap; }
+.cv-proof-prompt { padding-left: 12px; border-left: 1px solid var(--ui-line-2); }
+.cv-proof-prompt .ui-prompt-readout { white-space: nowrap; }
+.cv-pop .cv-proof-recipe { flex-wrap: wrap; padding: 14px; overflow-y: auto; }
+.cv-pop .cv-proof-prompt { padding: 0; border: 0; overflow: visible; }
+.cv-pop .cv-proof-prompt .ui-prompt-readout { white-space: pre-wrap; }
+.cv-proof-actions { gap: 6px; min-height: 30px; font-size: 12px; }
+.cv-caption .cv-proof-actions { margin-top: 8px; justify-content: flex-end; }
+.cv-caption .cv-proof-actions > :first-child:not(:only-child) { margin-right: auto; }
+.cv-readonly { gap: 5px; color: var(--ui-text-2); white-space: nowrap; }
+.cv-proof-foot .cv-readonly { margin-right: 10px; }
+.cv-proof-foot [data-testid="proof-compare"] { margin-right: auto; }
+@container paper (width < 720px) {
+  .cv-proof-foot .cv-proof-actions { flex-wrap: wrap; gap: 2px; }
+  .cv-proof-foot .ui-btn { padding-inline: 4px; }
+  .cv-proof-foot .ui-btn .ui-glyph { display: none; }
+}
+
+/* Source and strength belong to this plate. Other modes retain their own compact source picker. */
+.cv-stage-source { margin: 0 var(--edge); padding: 12px 0 18px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, .75fr); gap: 6%; align-items: center; border-top: 1px solid var(--ui-line-2); }
+.cv-stage-source .cv-src:is(:focus-visible, [data-image-paste-active="true"]) { outline: none; box-shadow: -2px 0 var(--ui-accent); }
+.cv-stage-source > div:last-child { display: grid; gap: 10px; }
+.cv-stage-source .cv-src-main .ui-btn { border-color: transparent; background: var(--ui-bg-0); }
+.cv-stage-source .cv-src-main img { width: 50px; height: 50px; background: transparent; }
+.cv-stage-source .cv-src-more { justify-content: flex-start; }
+.cv-stage-source .cv-src-tx .ui-num { color: var(--ui-text-2); }
+@container paper (width < 500px) { .cv-stage-source { grid-template-columns: 1fr; gap: 8px; } }
+@container caption (width < 450px) {
+  .cv-caption-meta { gap: 8px; }
+  .cv-caption-meta .cv-match, .cv-proof-actions .ui-btn .ui-glyph, .cv-caption-meta:has(.cv-handoff) .ui-num { display: none; }
+  .cv-proof-actions { gap: 2px; flex-wrap: wrap; }
+  .cv-proof-actions .ui-btn { padding-inline: 4px; }
+}
+@container caption (width < 360px) {
+  .cv-readonly .ui-glyph, .cv-caption-meta:has(.ui-btn) .ui-num { display: none; }
+}
+@container caption (width < 260px) {
+  .cv-caption-tools > span.ui-num, .cv-caption-title .ui-num { display: none; }
+  .cv-caption-tools .ui-iconbtn { width: 26px; }
+}

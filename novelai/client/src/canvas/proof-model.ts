@@ -82,13 +82,16 @@ export function arrangeProofs(previous: ProofOrder | null, fresh: readonly Proof
 }
 
 export type FixedImage = Readonly<{ id?: string; fileUrl: string; name: string; width: number; height: number; fromProof?: boolean }>;
-export type OpenProof = { kind: 'single'; bId: string; anchor: FixedImage | null; seq: number } | { kind: 'pair'; a: FixedImage; bId: string; seq: number };
+export type OpenProof = { kind: 'single'; bId: string; anchor: FixedImage | null; seq: number } | { kind: 'pair'; a: FixedImage; bId: string; seq: number; solo?: 'A' | 'B' };
 export type ProofState = { kind: 'idle' } | OpenProof;
 
 export function selectProof(state: ProofState, bId: string, shown: FixedImage | null): OpenProof {
   if (state.kind === 'idle') return { kind: 'single', bId, anchor: shown, seq: 1 };
-  if (state.kind === 'pair' && state.a.id === bId) return state;
-  if (state.kind === 'single' && state.anchor?.fromProof && state.anchor.id === state.bId && state.bId !== bId) return { kind: 'pair', a: state.anchor, bId, seq: state.seq + 1 };
+  if (state.kind === 'pair') {
+    if (state.a.id === bId) return state;
+    return { ...state, bId, seq: state.seq + 1, solo: state.solo && 'B' };
+  }
+  if (state.anchor?.fromProof && state.anchor.id === state.bId && state.bId !== bId) return { kind: 'pair', a: state.anchor, bId, seq: state.seq + 1 };
   return { ...state, bId, seq: state.seq + 1 };
 }
 

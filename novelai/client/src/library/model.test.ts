@@ -32,7 +32,11 @@ describe('library view model', () => {
     expect(isImageView(references)).toBe(true);
     expect(hasImageFilters(references)).toBe(false);
     expect(listRequest({ type: 'project', id: 'history:g1' }, options)).toMatchObject({ collectionId: 'history:g1', kinds: ['history'] });
-    expect(listRequest({ type: 'collection', id: 'user:c1' }, options)).not.toHaveProperty('kinds');
+    expect(listRequest({ type: 'collection', id: 'user:c1' }, options).kinds).toEqual(['history']);
+    const materials = listRequest({ type: 'collection', id: 'user:c1', materials: true }, { ...options, filters });
+    expect(materials.kinds).toContain('reference_preset');
+    expect(materials.kinds).not.toContain('history');
+    expect(materials).not.toHaveProperty('mode');
     expect(() => listRequest({ type: 'trash' }, options)).toThrow();
     expect(viewKey({ type: 'project', id: 'history:g1' })).toBe('project:history:g1');
     expect(sameView({ type: 'category', category: 'tags' }, { type: 'category', category: 'tags' })).toBe(true);
@@ -85,7 +89,7 @@ describe('library view model', () => {
     expect(matchesFilters(today, { ...NO_FILTERS, source: 'imported' })).toBe(false);
   });
 
-  it('groups by local day newest first, keeps aspect ratios bounded, indexes memberships and selects ranges', () => {
+  it('groups by local day newest first, keeps real aspect ratios, indexes memberships and selects ranges', () => {
     const now = new Date(2026, 10, 3, 18, 0);
     const items = [history('a', {}, new Date(2026, 10, 3, 17).toISOString()), history('b', {}, new Date(2026, 10, 3, 9).toISOString()), history('c', {}, new Date(2026, 10, 2, 9).toISOString()), history('d', {}, new Date(2026, 9, 1).toISOString())];
     expect(dayGroups(items, 'zh', now).map(group => [group.label, group.items.length])).toEqual([['今天', 2], ['昨天', 1], ['10 月 1 日', 1]]);
@@ -98,7 +102,9 @@ describe('library view model', () => {
     expect(split.map(group => !!group.split)).toEqual([true, false, true]);
     expect(new Set(split.map(group => group.key)).size).toBe(split.length);
     expect(imageAspect(items[0])).toBeCloseTo(832 / 1216);
-    expect(imageAspect(history('w', { width: 9000, height: 10 }))).toBe(4);
+    expect(imageAspect(history('w', { width: 9000, height: 10 }))).toBe(900);
+    expect(imageAspect(history('tall', { width: 5, height: 5000 }))).toBe(.001);
+    expect(imageAspect(history('invalid', { width: Infinity }))).toBe(1);
     expect(imageAspect(history('z', { width: 0, height: 0 }))).toBe(1);
     const index = membershipIndex([{ collectionId: 'user:a', items: [items[0], items[1]] }, { collectionId: 'user:b', items: [items[0]] }]);
     expect(index.get('history:a')).toEqual(['user:a', 'user:b']);

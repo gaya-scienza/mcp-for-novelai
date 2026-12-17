@@ -20,7 +20,7 @@ export function trayMembersOf(item: AssetItem): MaterialComponent[] {
 }
 
 /**
- * 应用到画布 (prototype 09): the members by their use, the old composer's rules (canvas/combo-apply.ts): Style members
+ * 应用到工作台 (prototype 09): the members by their use, the old composer's rules (canvas/combo-apply.ts): Style members
  * replace the canvas Style as a whole (none: Style stays byte for byte), base members are appended to the positive
  * prompt, character members to the character the user chose (step 4b3 review rework; it was always the first one).
  * Nothing is generated. Returns the refusal, or null when it was applied (with an undo in the toast).

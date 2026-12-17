@@ -9,7 +9,9 @@ vi.mock('../store', async (importOriginal) => {
   return { ...actual, useAppStore: Object.assign(select, store) };
 });
 
+vi.mock('./Stage', () => ({ Stage: () => <main data-testid="plate" /> }));
 import { useAppStore } from '../store';
+import { CanvasPage } from './CanvasPage';
 import { DEFAULT_PARAMS } from '../types';
 import { uiText } from '../ui/i18n';
 import { setWorkspaceRuntime } from '../workspace/runtime';
@@ -47,19 +49,18 @@ afterEach(() => { setWorkspaceRuntime(null); vi.unstubAllGlobals(); });
 
 describe('inpaint settings of the rebuilt canvas (step 4b3; the old independent-recipe editor checks)', () => {
   it('shows the separate recipe: its positive prompt, Style and seed, and the source size; no base-only sections', () => {
-    const html = renderToStaticMarkup(<InpaintSettings />);
+    const html = renderToStaticMarkup(<><InpaintSettings /><ParamStrip mode="inpaint" open setOpen={vi.fn()} /></>);
     expect(html).toContain('small silver brooch');
-    expect(html).toContain('value="local shading"');
+    expect(html).toContain('>local shading</textarea>');
     expect(html).toContain('value="222"');
     expect(text(html)).toContain(en('cv.size.locked', { size: '1216×832' }));
     expect(html).not.toContain('base composition');
-    expect(html).not.toContain('value="base style"');
+    expect(html).not.toContain('>base style</textarea>');
     expect(html).not.toContain('data-testid="cv-characters"');
     expect(html).not.toContain('data-testid="cv-references"');
     expect(html).toContain('aria-checked="true"'); // the separate-settings switch is on
   });
   it('edits the separate negative prompt without the base lock', () => {
-    useAppStore.setState({ promptTab: 'negative' });
     const html = renderToStaticMarkup(<InpaintSettings />);
     expect(html).toContain('oversized badge');
     expect(html).not.toContain('base negative');
@@ -69,10 +70,9 @@ describe('inpaint settings of the rebuilt canvas (step 4b3; the old independent-
   it('without the separate recipe: the inpaint positive prompt and the shared base negative prompt with its lock', () => {
     useAppStore.setState({ inpaintRecipe: null });
     expect(renderToStaticMarkup(<InpaintSettings />)).toContain('legacy detail');
-    useAppStore.setState({ promptTab: 'negative' });
     const html = renderToStaticMarkup(<InpaintSettings />);
     expect(html).toContain('base negative');
-    expect(text(html)).toContain(en('cv.unlock'));
+    expect(html).toContain(`aria-label="${en('cv.unlock')}"`);
   });
   it('names why a click would be refused before any request', () => {
     const block = () => { let value = ''; function Probe() { value = useInpaintBlock(); return null; } renderToStaticMarkup(<Probe />); return value; };
@@ -90,7 +90,7 @@ describe('base sections', () => {
   it('render the base recipe with characters, references and locks', () => {
     const html = renderToStaticMarkup(<><ModelSection /><PromptSection /><StyleSection /><CharactersSection /><ReferencesSection /><ParamsSection /></>);
     expect(html).toContain('base composition');
-    expect(html).toContain('value="base style"');
+    expect(html).toContain('>base style</textarea>');
     expect(html).toContain('adult woman');
     expect(html).toContain('data-testid="cv-references"');
     expect(html).toContain('value="111"');
@@ -116,41 +116,61 @@ describe('base sections', () => {
 });
 
 describe('manuscript rail', () => {
-  const strip = (mode: 't2i' | 'i2i' | 'inpaint') => text(renderToStaticMarkup(<ParamStrip mode={mode} target={{ current: null }} />));
+  const strip = (mode: 't2i' | 'i2i' | 'inpaint', open = false) => renderToStaticMarkup(<ParamStrip mode={mode} open={open} setOpen={vi.fn()} />);
   const inputs = (html: string) => html.match(/<textarea\b[^>]*>/g) ?? [];
 
-  it('keeps the draft badge on untitled strips and the header controls outside the chapter heading', () => {
-    expect(renderToStaticMarkup(<Section variant="strip" badge="Draft" />)).toContain('>Draft<');
+  it('keeps the draft badge on untitled sections and the header controls outside the chapter heading', () => {
+    expect(renderToStaticMarkup(<Section badge="Draft" />)).toContain('>Draft<');
     const html = renderToStaticMarkup(<Section title="Title" headerControl={<button>Control</button>} actions={<button>Go</button>} />);
     expect(html).toContain('<h2 class="cv-sh-t">Title</h2><button>Control</button>');
     expect(html).toContain('class="cv-sh-a"><button>Go</button>');
   });
 
-  it('renders exactly one editable field, including Enhance when the shared tab is negative', () => {
-    expect(inputs(renderToStaticMarkup(<PromptSection />))).toEqual([expect.stringMatching(/rows="7".*data-testid="cv-positive"/)]);
-    useAppStore.setState({ promptTab: 'negative' });
-    expect(inputs(renderToStaticMarkup(<PromptSection />))).toEqual([expect.stringContaining('data-testid="cv-negative"')]);
+  it('keeps the plate first and every writing field directly editable in the same order in both modes', () => {
+    useAppStore.setState({ activeTab: 'generate', charCaptions: [
+      { id: 'a', prompt: 'sailor,  blue shirt', negativePrompt: 'red shirt', useCoords: false, x: .2, y: .3 },
+      { id: 'b', prompt: 'fisher, green coat', useCoords: false, x: .8, y: .3 },
+    ] });
+    for (const generateMode of ['t2i', 'i2i'] as const) {
+      useAppStore.setState({ generateMode });
+      const html = renderToStaticMarkup(<CanvasPage />);
+      expect(html).toMatch(/data-testid="plate".*cv-resizer.*cv-right.*cv-scroll/s);
+      expect(inputs(html).map(input => input.match(/data-testid="([^"]+)"/)?.[1])).toEqual([
+        'cv-positive', 'cv-style-input', 'cv-char-prompt-1', 'cv-char-negative-1', 'cv-char-prompt-2', 'cv-negative',
+      ]);
+      expect(html).toMatch(/01<.*sailor,  blue shirt.*02<.*fisher, green coat.*base negative.*cv-references.*cv-param-strip.*cv-genbar/s);
+      expect(html).not.toMatch(/cv-ip-source|cv-i2i-source|cv-params"|cv-model-select/);
+    }
     const enhance = renderToStaticMarkup(<EnhanceSettings />);
     expect(inputs(enhance)).toEqual([expect.stringMatching(/rows="3".*data-testid="cv-positive"/)]);
     expect(enhance).toContain('>base composition</textarea>');
     expect(enhance).not.toContain('base negative');
-    expect(useAppStore.getState().promptTab).toBe('negative');
+  });
+
+  it('exposes model, size, sampling, schedule and output only inside the desk', () => {
+    const desk = strip('t2i', true);
+    for (const id of ['cv-param-desk', 'cv-param-close', 'cv-model-select', 'cv-size-832x1216', 'cv-steps', 'cv-cfg', 'cv-sampler', 'cv-noise', 'cv-seed', 'cv-output']) {
+      expect(desk).toContain(`data-testid="${id}"`);
+      expect(strip('t2i')).not.toContain(`data-testid="${id}"`);
+    }
+    expect(text(strip('t2i'))).toContain('V4.5 Full · Anime 832×1216 #111');
   });
 
   it('shows the execution steps at Medium, preserving the editable negative for High', () => {
-    useAppStore.setState({ params: { ...DEFAULT_PARAMS, model: 'nai-diffusion-5-full', negativePrompt: 'saved UC', effort: 'medium', steps: 31 }, promptTab: 'negative' });
+    useAppStore.setState({ params: { ...DEFAULT_PARAMS, model: 'nai-diffusion-5-full', negativePrompt: 'saved UC', effort: 'medium', steps: 31 } });
     expect(strip('t2i')).toContain('14 steps');
     expect(renderToStaticMarkup(<ParamsSection />)).toContain('data-testid="cv-effort-fixed"');
-    expect(renderToStaticMarkup(<PromptSection />)).toContain('data-testid="cv-effort-neg"');
-    expect(renderToStaticMarkup(<PromptSection />)).toContain('>saved UC</textarea>');
+    expect(renderToStaticMarkup(<PromptSection negative />)).toContain('data-testid="cv-effort-neg"');
+    expect(renderToStaticMarkup(<PromptSection negative />)).toContain('>saved UC</textarea>');
+    expect(text(strip('t2i'))).toContain('V5 Full · Anime · Medium');
     expect(useAppStore.getState().params.steps).toBe(31);
-    expect(strip('inpaint')).toContain('# 222');
+    expect(strip('inpaint')).toContain('#222');
     expect(strip('inpaint')).toContain('1216×832');
     useAppStore.setState({ inpaintRecipe: null, inpaintModel: 'nai-diffusion-5-full-inpainting' });
     expect(strip('inpaint')).toContain('14 steps');
   });
 
-  it('uses the same original/latest image for the thumbnail, adaptive settings, pad and index; noise seed stays in settings', () => {
+  it('uses the same original/latest image for the thumbnail, adaptive settings and index; noise seed stays in settings', () => {
     useAppStore.setState({ i2iSourceMode: 'original', i2iSizeMode: 'adaptive', i2iOriginalImage: { ...source, width: 512, height: 768 },
       params: { ...DEFAULT_PARAMS, width: 1024, height: 1024 }, charCaptions: [{ id: 'a', prompt: 'one', useCoords: true, x: 0, y: 1 }] });
     const card = renderToStaticMarkup(<I2ISourceSection />);
@@ -158,9 +178,10 @@ describe('manuscript rail', () => {
     expect(text(card)).not.toContain(en('cv.i2i.noiseSeed'));
     expect(text(renderToStaticMarkup(<ParamsSection imageToImage />))).toContain(en('cv.i2i.noiseSeed'));
     expect(strip('i2i')).toContain('512×768');
-    const grid = renderToStaticMarkup(<CharactersSection mode="i2i" />);
-    expect(grid).toContain('aspect-ratio:512 / 768');
-    expect(grid).toContain('left:0%;top:100%');
+    const characters = renderToStaticMarkup(<CharactersSection />);
+    expect(characters).toContain('data-testid="cv-char-position"');
+    expect(characters).not.toContain('cv-pad');
+    expect(characters).toMatch(/Character 1 · Left–right.*value="0".*Character 1 · Top–bottom.*value="1"/s);
     useAppStore.setState({ i2iSourceMode: 'latest' });
     expect(strip('i2i')).toContain('1216×832');
     useAppStore.setState({ i2iSizeMode: 'custom' });
@@ -196,13 +217,14 @@ describe('post tools', () => {
   });
 });
 
-describe('cost on the generate button', () => {
+describe('cost beside the generate button', () => {
   it('reads free, estimated, official, loading and the reasons', () => {
     const t = (key: Parameters<typeof uiText>[1], params?: Record<string, string | number>) => en(key, params);
     expect(costText(t, { ok: true, amount: 0, source: 'official-api' } as never, false)).toBe(en('cv.gen.free'));
     expect(costText(t, { ok: true, amount: 3, source: 'estimate-formula' } as never, false)).toBe(en('cv.gen.cost', { n: 3 }));
     expect(costText(t, { ok: true, amount: 17, source: 'official-api' } as never, false)).toBe(en('cv.gen.costExact', { n: 17 }));
     expect(costText(t, null, true)).toBe(en('cv.gen.costLoading'));
+    expect(costText(t, { ok: true, amount: 7 } as never, true)).toBe(en('cv.gen.costLoading'));
     expect(costText(t, { ok: false, reason: 'missing-image' } as never, false)).toBe(en('cv.gen.noImage'));
   });
 });
@@ -218,7 +240,7 @@ describe('agent drafts', () => {
     return { getView: () => view, subscribe: () => () => {}, execute: vi.fn(), discardDraft: vi.fn() } as unknown as WorkspaceController;
   };
 
-  it('maps fields to the left-column groups', () => {
+  it('maps fields to the manuscript groups', () => {
     expect(draftGroup('params.positivePrompt')).toBe('prompt');
     expect(draftGroup('params.width')).toBe('size');
     expect(draftGroup('params.seed')).toBe('seed');

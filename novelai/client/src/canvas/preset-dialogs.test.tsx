@@ -107,7 +107,7 @@ describe('save a reference as a preset (step 4c2 rebuild)', () => {
   const source = { previewUrl: 'fixture://ref', base64: 'AAAA', params: { kind: 'precise' as const, preciseType: 'costume' as const, strength: 1.8, fidelity: 1, infoExtracted: 1 } };
   it('asks for a name, a group and the V5 values (Outfit, strength up to 5) in both languages', () => {
     const zh = renderToStaticMarkup(<ReferencePresetQuickSaveDialog source={source} onClose={() => {}} />);
-    for (const part of ['存为参考图', '名称', '分组', '服装 Outfit', '角色+画风', 'max="5"', 'step="0.05"', 'value="1.8"', 'src="fixture://ref"']) expect(zh).toContain(part);
+    for (const part of ['存为参考图', '名称', '分组', '服装', '角色+画风', 'max="5"', 'step="0.05"', 'value="1.8"', 'src="fixture://ref"']) expect(zh).toContain(part);
     expect(button(zh, '保存')?.disabled).toBe(false);
     expect(button(zh, '取消')?.disabled).toBe(false);
     setLanguage('en-US');

@@ -1,39 +1,63 @@
-import { useState, type RefObject } from 'react';
+import { useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Button, ConfirmDialog, Disclosure, Icon, MenuButton, Seg, Toggle, showToast, type MenuEntry } from '../../ui';
 import { useUiText } from '../../ui/i18n';
 import { useAppStore } from '../../store';
 import {
-  DEFAULT_PARAMS, MAX_NAI_SEED, NAI_SAMPLERS, NAI_UC_PRESETS, isNAIV4PlusModel, isNAIV5Model, supportsNAINoiseScheduleControl, supportsNAIVariety,
+  DEFAULT_PARAMS, MAX_NAI_SEED, NAI_MODELS, NAI_INPAINT_MODELS, NAI_SAMPLERS, NAI_UC_PRESETS, isNAIV4PlusModel, isNAIV5Model, supportsNAINoiseScheduleControl, supportsNAIVariety,
   type GenerateParams, type QualityPreset,
 } from '../../types';
 import { maxNAIDimensionFor, NAI_DIMENSION_STEP, NAI_MIN_DIMENSION, snapNAIDimensionWithinArea } from '../../nai-dimensions';
-import { NAI_MEDIUM_FIXED, naiEffortOf } from '../../nai-effort';
+import { NAI_MEDIUM_FIXED, naiEffortOf, supportsNAIEffort } from '../../nai-effort';
 import { Labeled, NumberField, Section, Select, SliderField, optionLabel } from '../controls';
 import { useCanvasSize, useRecipe, type RecipeScope } from '../scope';
 import { useDraftGroups, useDraftValue } from '../draft-model';
 import { DraftBadge } from '../DraftBadge';
+import { InpaintModel } from './inpaint';
+import { ModelSection, modelOption } from './prompt';
+import { OutputSection } from './output';
 
-/** A live index into the settings, not a second set of editable controls. */
-export function ParamStrip({ mode, target }: { mode: 't2i' | 'i2i' | 'inpaint'; target: RefObject<HTMLElement | null> }) {
-  const { t } = useUiText();
-  const params = useAppStore(state => mode === 'inpaint' && state.inpaintRecipe ? state.inpaintRecipe : state.params);
-  const model = useAppStore(state => mode === 'inpaint' ? state.inpaintModel : state.params.model);
+/** The desk overlays the manuscript; neither opening it nor editing a value changes the writing scroll. */
+export function ParamStrip({ mode, open, setOpen }: { mode: 't2i' | 'i2i' | 'inpaint'; open: boolean; setOpen(value: boolean): void }) {
+  const { t, language } = useUiText();
+  const inpaint = mode === 'inpaint';
+  const separate = useAppStore(state => inpaint && !!state.inpaintRecipe);
+  const params = useAppStore(state => inpaint && state.inpaintRecipe ? state.inpaintRecipe : state.params);
+  const model = useAppStore(state => inpaint ? state.inpaintModel : state.params.model);
+  const family = useAppStore(state => state.settings?.modelMode ?? 'anime');
   const { size } = useCanvasSize(mode, params);
-  const steps = naiEffortOf(params, model) === 'medium' ? NAI_MEDIUM_FIXED.steps : params.steps;
+  const name = modelOption(language, (inpaint ? NAI_INPAINT_MODELS : NAI_MODELS).find(item => item.value === model)!).triggerLabel;
+  const medium = naiEffortOf(params, model) === 'medium';
+  const steps = medium ? NAI_MEDIUM_FIXED.steps : params.steps;
   const seed = params.seedMode === 'random' ? t('cv.seed.random') : String(params.seed);
-  const jump = () => {
-    const reduced = useAppStore.getState().settings?.reduceMotion;
-    target.current?.focus({ preventScroll: true });
-    target.current?.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
-  };
-  return <button type="button" className="cv-param-strip ui-num" title={t('cv.params.jump')} data-testid="cv-param-strip" onClick={jump}>
-    <span>{size ? `${size.width}×${size.height}` : t('cv.src')}</span>
-    <span>{t('cv.params.steps', { steps })}</span>
-    <span>CFG {params.cfgScale}</span>
-    <span title={t('cv.seed')}><span aria-hidden="true">#</span>{seed}</span>
-    <Icon name="down" size={14} />
-  </button>;
+  const groups = useDraftGroups();
+  const marked = (inpaint && groups.has('inpaint')) || (separate ? groups.has('inpaintParams')
+    : groups.has('size') || groups.has('model') || groups.has('seed') || groups.has('params') || groups.has('output'));
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => { setOpen(false); trigger.current?.focus({ preventScroll: true }); };
+  return <>
+    {open && <div className="cv-param-desk" role="dialog" aria-label={t('cv.params')} data-testid="cv-param-desk" onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      event.preventDefault(); event.stopPropagation(); close();
+    }}>
+      <header><h2>{t('cv.params')}</h2>
+        <button type="button" autoFocus className="cv-iconbtn" data-testid="cv-param-close" aria-label={t('c.close')} onClick={close}><Icon name="x" size={17} /></button>
+      </header>
+      <div className="cv-param-scroll">
+        {inpaint ? <InpaintModel /> : <ModelSection />}
+        <ParamsSection scope={separate ? 'inpaint' : 'base'} lockSizeToSource={inpaint} imageToImage={mode === 'i2i'} effortModel={model} />
+        {!inpaint && <OutputSection />}
+      </div>
+    </div>}
+    <button ref={trigger} type="button" className="cv-param-strip ui-num" data-testid="cv-param-strip" aria-expanded={open} aria-haspopup="dialog"
+      title={`${t('cv.params.steps', { steps })} · CFG ${params.cfgScale}`} onClick={() => setOpen(!open)}>
+      {marked && <i className="ui-kado" aria-label={t('cv.draft.badge')} />}
+      <span>{name}{!inpaint && <> · {t(`cv.family.${family}`)}</>}{supportsNAIEffort(model) && (medium ? ' · Medium' : ' · High')}</span>
+      <span>{size ? `${size.width}×${size.height}` : t('cv.src')}</span>
+      <span title={t('cv.seed')}>{params.seedMode === 'random' ? 'Seed ' : '#'}{seed}</span>
+      <b>{t('cv.params')}<Icon name="down" size={15} /></b>
+    </button>
+  </>;
 }
 
 /** The three sizes of the prototype, then the other sizes of the old size list. */
@@ -47,7 +71,7 @@ const MORE_SIZES: Array<[number, number]> = [[1024, 1536], [1536, 1024], [1472, 
  * advanced dialog is folded in under 高级). Every control writes the same store fields with the same limits as the old
  * panel and dialog; imageToImage adds the old output-size mode of Img2Img.
  */
-export function ParamsSection({ imageToImage = false, scope = 'base', lockSizeToSource = false, effortModel, ref }: { ref?: RefObject<HTMLElement | null>; imageToImage?: boolean; scope?: RecipeScope; lockSizeToSource?: boolean; effortModel?: string }) {
+export function ParamsSection({ imageToImage = false, scope = 'base', lockSizeToSource = false, effortModel }: { imageToImage?: boolean; scope?: RecipeScope; lockSizeToSource?: boolean; effortModel?: string }) {
   const { t, language } = useUiText();
   const { params, setParam } = useRecipe(scope);
   // V5 Full Medium effort fixes steps, sampler, UC preset and CFG rescale: shown at their fixed values, not editable
@@ -94,14 +118,14 @@ export function ParamsSection({ imageToImage = false, scope = 'base', lockSizeTo
     showToast({ message: t('cv.resetDone') });
   };
 
-  return <Section ref={ref} variant="technical" testId="cv-params" title={t('cv.params')} changed={marked} badge={marked ? <DraftBadge /> : undefined}>
+  return <Section className="cv-technical" testId="cv-params" changed={marked} badge={marked ? <DraftBadge /> : undefined}>
     {imageToImage && source && <div className="cv-i2i-size">
       <Labeled label={t('cv.i2i.sizeMode')} value={adaptive && size ? t('cv.i2i.adaptiveSize', { source: `${source.width}×${source.height}`, output: `${size.width}×${size.height}` }) : undefined}>
         <Seg<'adaptive' | 'custom'> full size="sm" label={t('cv.i2i.sizeMode')} value={sizeMode} onChange={setSizeMode} options={[{ value: 'adaptive', label: t('cv.i2i.adaptive') }, { value: 'custom', label: t('cv.i2i.custom') }]} />
       </Labeled>
     </div>}
     {lockSizeToSource ? source && <div className="cv-note" data-testid="cv-size-locked"><Icon name="image" size={14} /><span>{t('cv.size.locked', { size: `${source.width}×${source.height}` })}</span></div> : <>
-    <div className={clsx('cv-sizes', sizeMarked && 'is-marked')} role="group" aria-label={t('cv.size')}>
+    <div className="cv-sizes" role="group" aria-label={t('cv.size')}>
       {MAIN_SIZES.map(size => {
         const target = sizeMarked && targetW === size.width && targetH === size.height;
         return <button key={size.key} type="button" className={clsx('cv-size', isSize(size.width, size.height) && 'is-on', target && 'is-draft')} aria-pressed={isSize(size.width, size.height)} data-testid={`cv-size-${size.width}x${size.height}`} onClick={() => setSize(size.width, size.height)}>
@@ -122,6 +146,7 @@ export function ParamsSection({ imageToImage = false, scope = 'base', lockSizeTo
       <SliderField label={t('cv.cfg')} value={params.cfgScale} min={1} max={10} step={0.1} normalize={value => Math.min(10, Math.max(1, value))} onChange={value => setParam('cfgScale', Math.min(10, Math.max(1, value)))} format={value => value.toFixed(1)} testId="cv-cfg" />
       <Labeled label={t('cv.sampler')}><Select<GenerateParams['sampler']> label={t('cv.sampler')} value={shown.sampler} options={samplerOptions} onChange={value => setParam('sampler', value)} disabled={medium} testId="cv-sampler" /></Labeled>
       <Labeled label={t('cv.uc')}><Select<GenerateParams['ucPreset']> label={t('cv.uc')} value={shown.ucPreset} options={ucOptions} onChange={value => setParam('ucPreset', value)} placement="bottom-end" disabled={medium} testId="cv-uc-preset" /></Labeled>
+      {supportsNAINoiseScheduleControl(params.model) && <Labeled label={t('cv.noise')}><Select<string> testId="cv-noise" label={t('cv.noise')} value={params.noiseSchedule} options={noiseOptions} onChange={value => setParam('noiseSchedule', value)} placement="bottom-end" /></Labeled>}
     </div>
     {medium && <p className="cv-note" data-testid="cv-effort-fixed">{t('cv.effort.fixed')}</p>}
     <div className={clsx('cv-seed', seedMarked && 'is-marked')} data-testid="cv-seed">
@@ -130,7 +155,7 @@ export function ParamsSection({ imageToImage = false, scope = 'base', lockSizeTo
       </div>
       {params.seedMode === 'fixed'
         ? <div className="cv-row"><NumberField label={t('cv.seed.value')} value={params.seed} min={0} max={MAX_NAI_SEED} normalize={value => Math.min(MAX_NAI_SEED, Math.max(0, value))} onCommit={value => setParam('seed', value)} className="cv-grow" />
-          <button type="button" className="cv-iconbtn cv-iconbtn--box" aria-label={t('cv.seed.reroll')} title={t('cv.seed.reroll')} onClick={() => setParam('seed', Math.floor(Math.random() * MAX_NAI_SEED) + 1)}><Icon name="dice" size={15} /></button></div>
+          <button type="button" className="cv-iconbtn" aria-label={t('cv.seed.reroll')} title={t('cv.seed.reroll')} onClick={() => setParam('seed', Math.floor(Math.random() * MAX_NAI_SEED) + 1)}><Icon name="dice" size={15} /></button></div>
         : <p className="cv-hint ui-faint">{t('cv.seed.randomTip')}</p>}
     </div>
     {imageToImage && <Labeled label={t('cv.i2i.noiseSeed')}>
@@ -145,10 +170,7 @@ export function ParamsSection({ imageToImage = false, scope = 'base', lockSizeTo
       ]} />
     </div>
     <Disclosure summary={t('cv.adv')} className="cv-adv">
-      <div className="cv-pgrid">
-        <Labeled label={t('cv.cfgRescale')}><NumberField label={t('cv.cfgRescale')} value={shown.cfgRescale} min={0} max={1} step={0.01} normalize={value => Math.min(1, Math.max(0, value))} onCommit={value => setParam('cfgRescale', value)} disabled={medium} /></Labeled>
-        {supportsNAINoiseScheduleControl(params.model) && <Labeled label={t('cv.noise')}><Select<string> label={t('cv.noise')} value={params.noiseSchedule} options={noiseOptions} onChange={value => setParam('noiseSchedule', value)} placement="bottom-end" /></Labeled>}
-      </div>
+      <Labeled label={t('cv.cfgRescale')}><NumberField label={t('cv.cfgRescale')} value={shown.cfgRescale} min={0} max={1} step={0.01} normalize={value => Math.min(1, Math.max(0, value))} onCommit={value => setParam('cfgRescale', value)} disabled={medium} /></Labeled>
       {supportsNAIVariety(params.model) && <label className="cv-inline-toggle cv-inline-toggle--row"><span>{t('cv.variety')}</span><Toggle checked={params.variety} label={t('cv.variety')} onChange={value => setParam('variety', value)} /></label>}
       {!isNAIV4PlusModel(params.model) && <>
         <label className="cv-inline-toggle cv-inline-toggle--row" title={t('cv.smeaTip')}><span>{t('cv.smea')}</span><Toggle checked={params.smea} label={t('cv.smea')} onChange={value => setParam('smea', value)} /></label>

@@ -15,8 +15,6 @@ export type QueueBatch = BatchJob & { output?: QueueBatchOutput; recipePlanHash?
 
 export type QueueGroup = 'active' | 'waiting' | 'ended';
 export type QueueFilter = 'all' | 'open' | 'ended';
-export const QUEUE_FILTERS: readonly QueueFilter[] = ['all', 'open', 'ended'];
-export const QUEUE_GROUPS: readonly QueueGroup[] = ['active', 'waiting', 'ended'];
 /** Ended batches shown before 显示更多, and how many more each click shows; unfinished batches are always shown. */
 export const QUEUE_ENDED_WINDOW = 10;
 
@@ -88,7 +86,6 @@ export const ACTION_SETTLE_MS = 600;
 export const CAPTURE_SELECTION: Partial<Record<CaptureRequest['page'], string>> = {
   queue: 'b1', 'shell-queue': 'b1', 'queue-partial': 'b7', 'queue-unknown': 'b7', 'queue-blocked': 'b5', 'queue-failed': 'b8',
 };
-export const captureShowsEmpty = (capture: CaptureRequest | null | undefined) => capture?.page === 'queue-empty';
 
 const isToday = (value: string | null | undefined, now: Date) => {
   const ms = time(value);
@@ -154,21 +151,16 @@ export function batchCounts(batch: QueueBatch) {
   return { ...progress, inFlight, pending, ended: progress.succeeded + progress.failed + progress.unknown + progress.cancelled + progress.skipped };
 }
 export type BatchFlag = 'unknown' | 'failed';
-/** The small marks beside a card's progress: unknown results, failures. */
+/** The small marks beside a batch title: unknown results, failures. */
 export function batchFlags(batch: QueueBatch): BatchFlag[] {
   const counts = batchCounts(batch), flags: BatchFlag[] = [];
   if (counts.unknown > 0) flags.push('unknown');
   if (counts.failed > 0) flags.push('failed');
   return flags;
 }
-export function progressTone(batch: QueueBatch): 'agent' | 'accent' | 'warn' {
-  if (batch.status === 'paused' || batch.status === 'pausing' || batch.status === 'cancelling') return 'warn';
-  return isBatchTerminal(batch.status) ? 'accent' : 'agent';
-}
-
 // ── Notes ──────────────────────────────────────────────────────────────────
 export type NoteKind = 'pause' | 'paused' | 'queued' | 'cancelling' | 'error' | 'unknown' | 'failed';
-export type NoteTone = 'neutral' | 'agent' | 'warn' | 'danger';
+export type NoteTone = 'neutral' | 'warn' | 'danger';
 export interface BatchNote { kind: NoteKind; tone: NoteTone; testId?: string; code?: string; count?: number; item?: BatchItem; error?: BatchJob['error'] }
 /**
  * The notes of a batch detail, in order: what the state means and what to do next. The host's own batch reason is
@@ -178,8 +170,7 @@ export interface BatchNote { kind: NoteKind; tone: NoteTone; testId?: string; co
 export function batchNotes(batch: QueueBatch): BatchNote[] {
   const notes: BatchNote[] = [];
   const counts = batchCounts(batch);
-  if (batch.status === 'running' && !batch.cancelRequested) notes.push({ kind: 'pause', tone: 'neutral' });
-  else if (batch.status === 'pausing') notes.push({ kind: 'pause', tone: 'warn' });
+  if (batch.status === 'pausing') notes.push({ kind: 'pause', tone: 'warn' });
   else if (batch.status === 'cancelling' || (batch.cancelRequested && !isBatchTerminal(batch.status))) notes.push({ kind: 'cancelling', tone: 'warn' });
   else if (batch.status === 'queued') notes.push({ kind: 'queued', tone: 'neutral' });
   else if (batch.status === 'paused' && !batch.error) notes.push({ kind: 'paused', tone: 'warn' });
@@ -233,15 +224,16 @@ export function etaMinutes(batch: QueueBatch, track: CompletionTrack | undefined
 }
 
 // ── Images ─────────────────────────────────────────────────────────────────
-/** The history ids of a batch's finished images, in item order (cards stack the first few). */
+/** The batch index and results sheet must agree on the first usable output. */
+export function itemHistoryIds(item: BatchItem) {
+  return item.status === 'succeeded' && Array.isArray(item.results)
+    ? item.results.flatMap(result => typeof result?.id === 'string' && result.id.trim() ? [result.id] : []) : [];
+}
 export function finishedImages(batch: QueueBatch, limit = Infinity): string[] {
   const ids: string[] = [];
   for (const item of batch.items) {
-    if (item.status !== 'succeeded') continue;
-    for (const result of Array.isArray(item.results) ? item.results : []) {
-      if (result && typeof result.id === 'string' && result.id) ids.push(result.id);
-      if (ids.length >= limit) return ids;
-    }
+    ids.push(...itemHistoryIds(item));
+    if (ids.length >= limit) return ids.slice(0, limit);
   }
   return ids;
 }

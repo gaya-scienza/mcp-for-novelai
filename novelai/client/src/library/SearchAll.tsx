@@ -11,9 +11,6 @@ import { Thumb } from './Thumb';
 
 /** Items shown per category; the group header gives the whole count and opens the category. */
 export const SEARCH_ALL_PER_GROUP = 12;
-const TITLES: Record<LibraryCategory, 'side.history' | 'side.references' | 'side.tags' | 'side.combos' | 'side.notes' | 'side.presets' | 'side.artists'> = {
-  history: 'side.history', references: 'side.references', tags: 'side.tags', combos: 'side.combos', notes: 'side.notes', presets: 'side.presets', artists: 'side.artists',
-};
 type Page = { items: AssetItem[]; total: number };
 
 /** The ui-list request of one category's group (the same request as the category's own view, one short page). */
@@ -23,6 +20,7 @@ export function searchAllRequest(category: LibraryCategory, query: string, archi
 }
 
 export interface SearchAllProps {
+  active?: boolean;
   api: LibraryApi;
   query: string;
   archived: ArchivedFilter;
@@ -37,13 +35,13 @@ export interface SearchAllProps {
  * view would (the host's ui-list per category: history by image name and prompt tags, the others by their content),
  * results grouped by category, each with its whole count; an item opens in its category.
  */
-export function SearchAll({ api, query, archived, onOpen, onShowAll }: SearchAllProps) {
+export function SearchAll({ active = true, api, query, archived, onOpen, onShowAll }: SearchAllProps) {
   const { t, lang } = useUiText();
   // One read per category (a fixed list, so the hooks keep their order).
   const groups = LIBRARY_CATEGORIES.map(category => {
     const request = searchAllRequest(category, query, archived);
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    const read = useLocalAssetQuery<Page>(assetQueryKey(api, 'ui-search-all', request), () => api.assetLibrary(request), !!query.trim());
+    const read = useLocalAssetQuery<Page>(assetQueryKey(api, 'ui-search-all', request), () => api.assetLibrary(request), active && !!query.trim());
     return { category, read };
   });
   const pending = groups.some(group => group.read.isPending);
@@ -52,13 +50,13 @@ export function SearchAll({ api, query, archived, onOpen, onShowAll }: SearchAll
   return <div className="lib-all" data-testid="library-search-all" aria-busy={pending || undefined}>
     <div className="lib-head"><h1>{t('all.title', { q: query.trim() })}</h1>
       <span className="ui-muted ui-num" data-testid="library-search-all-count">{pending && !found.length ? t('c.loading') : t('lib.count.items', { n: total })}</span></div>
-    {groups.filter(group => group.read.error).map(group => <p key={group.category} className="lib-error" role="alert">{t(TITLES[group.category])} · {libraryErrorText(group.read.error, t, lang)}</p>)}
+    {groups.filter(group => group.read.error).map(group => <p key={group.category} className="lib-error" role="alert">{t(`side.${group.category}`)} · {libraryErrorText(group.read.error, t, lang)}</p>)}
     {!pending && !found.length && !groups.some(group => group.read.error) && <EmptyState icon="search" title={t('empty.search.t')} body={t('all.none')} />}
     {found.map(({ category, read }) => {
       const page = read.data!;
       return <section key={category} className="lib-all-group" data-testid={`search-all-${category}`} data-total={page.total}>
         <div className="lib-all-h">
-          <h2>{t(TITLES[category])}</h2><span className="ui-faint ui-num">{t('lib.count.items', { n: page.total })}</span>
+          <h2>{t(`side.${category}`)}</h2><span className="ui-faint ui-num">{t('lib.count.items', { n: page.total })}</span>
           <Button size="sm" variant="ghost" iconAfter="right" onClick={() => onShowAll(category)} data-testid={`search-all-more-${category}`}>{t('all.showAll', { n: page.total })}</Button>
         </div>
         <div className={clsx('lib-all-items', page.items.some(item => isImageKind(item.kind)) && 'is-images')}>

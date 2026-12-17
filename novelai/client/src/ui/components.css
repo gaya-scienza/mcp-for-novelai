@@ -1,4 +1,5 @@
-/* Controls share a white field, an ink edge and a position-stable pressed state. */
+/* Folded plate corner shared by the wordmark, the contact strip and selected artworks. */
+.ui-kado { display: block; width: 12px; height: 12px; background: var(--ui-accent); clip-path: polygon(0 0, 100% 0, 0 100%); pointer-events: none; }
 .ui-glyph, .ui-brandmark { flex: none; display: block; }
 .ui-brandmark { color: var(--ui-accent); }
 .ui-btn, .ui-iconbtn, .ui-chip, .ui-seg__item, .ui-tabs__tab, .ui-disclosure__summary, .ui-search__clear {
@@ -31,7 +32,7 @@
 .ui-btn, .ui-chip {
   height: 32px;
   padding: 0 var(--ui-sp-3);
-  border: 1px solid var(--ui-control-edge);
+  border: 1px solid var(--ui-line-2);
   color: var(--ui-text-1);
   font-weight: 500;
 }
@@ -64,9 +65,9 @@
 .ui-iconbtn:disabled, .ui-seg__item:disabled, .ui-tabs__tab:disabled { color: var(--ui-control-edge); }
 
 /* A selected segment is anchored by its baseline as well as its colour. */
-.ui-seg { display: inline-flex; align-items: stretch; background: var(--ui-bg-2); border-radius: var(--ui-r-control); }
+.ui-seg { display: inline-flex; align-items: stretch; }
 .ui-seg__item { position: relative; min-height: 32px; padding: 0 10px; font-size: 12.5px; }
-.ui-seg__item--on { color: var(--ui-accent-text); font-weight: 600; background: var(--ui-accent-soft); }
+.ui-seg__item--on { color: var(--ui-accent-text); font-weight: 600; }
 .ui-seg__item--on::after, .ui-tabs__tab--on::after {
   content: '';
   position: absolute;
@@ -128,7 +129,7 @@
   height: 32px;
   padding: 0 10px;
   margin: 0;
-  border: 1px solid var(--ui-control-edge);
+  border: 1px solid var(--ui-line-2);
   border-radius: var(--ui-r-control);
   background: var(--ui-bg-0);
   color: var(--ui-text-1);
@@ -152,7 +153,7 @@
 .ui-menu, .ui-tip, .ui-modal, .ui-toast {
   background: var(--ui-bg-0);
   color: var(--ui-text-1);
-  border: 1px solid var(--ui-control-edge);
+  border: 1px solid var(--ui-line-2);
   border-radius: var(--ui-r-pop);
   box-shadow: var(--ui-shadow-pop);
   animation: ui-fade-in var(--ui-t-fast) var(--ui-ease);

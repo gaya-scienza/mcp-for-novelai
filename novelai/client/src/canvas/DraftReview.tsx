@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Button, Icon, IconButton, dismissToast, getToasts, showToast } from '../ui';
+import { Button, Icon, IconButton, showToast } from '../ui';
 import { appLanguageOf, uiText, useUiText, type UiText } from '../ui/i18n';
 import { PromptReadout } from '../ui/PromptReadout';
 import { useAppStore } from '../store';
@@ -69,10 +69,6 @@ export function draftErrorText(error: unknown, t: UiText, language: string): str
 export function undoLastApplied(controller: WorkspaceController, action: { actionId: string; revision: number }, name?: string) {
   try {
     controller.undoAction(action.actionId, action.revision);
-    if (name === undefined) {
-      const toast = getToasts().find(item => item.key === 'history-adoption');
-      if (toast) dismissToast(toast.id);
-    }
     showToast({ message: lang => name === undefined ? uiText(lang, 'hp.adoptionUndone') : uiText(lang, 'cv.draft.undone', { name }) });
   } catch (error) {
     showToast({ message: lang => {
@@ -172,18 +168,23 @@ export function DraftLayer() {
   </>;
 }
 
-/** The stage header offers the same guarded undo even after the toast expires. */
-export function DraftUndoChip() {
+/** The last transaction follows the user; only its own proof swaps Adopt for the confirmation. */
+export function DraftUndoChip({ candidateId, children }: { candidateId?: string; children?: ReactNode }) {
   const { t } = useUiText();
   const controller = useWorkspaceController();
   const view = useWorkspaceView(controller);
   const applied = view?.lastApplied;
-  if (!controller || !view?.undoAvailable || !applied || applied.kind === 'source_selection' || agentDraftOf(view)) return null;
+  if (!controller || !view?.undoAvailable || !applied || applied.kind === 'source_selection' || agentDraftOf(view)) return children;
   const adopted = applied.kind === 'history_adoption';
+  const current = adopted && applied.historyId === candidateId;
   const name = adopted ? undefined : senders.get(applied.draftId)?.name ?? agentClientLabel(null);
-  return <button type="button" className="cv-hact cv-undo-chip" title={t(adopted ? 'hp.undoAdoptionTip' : 'cv.draft.undoTip')} data-testid="cv-draft-undo" onClick={() => undoLastApplied(controller, applied, name)}>
-    <Icon name="undo" size={13} />{t(adopted ? 'hp.undoAdoption' : 'cv.draft.undoChip')}
-  </button>;
+  return <>
+    <button type="button" className="cv-hact cv-undo-chip" title={t(adopted ? 'hp.undoAdoptionTip' : 'cv.draft.undoTip')} data-testid="cv-draft-undo" onClick={() => undoLastApplied(controller, applied, name)}>
+      <Icon name={current ? 'check' : 'undo'} size={13} />
+      {current ? <>{t('hp.adopted')} · <u>{t('cv.draft.undo')}</u></> : t(adopted ? 'hp.undoAdoption' : 'cv.draft.undoChip')}
+    </button>
+    {!current && children}
+  </>;
 }
 
 function ReviewSheet({ draft, name, when, stale, busy, onClose, onDiscard, onApply }: { draft: WorkspaceDraft; name: string; when: string; stale: boolean; busy: boolean; onClose(): void; onDiscard(): void; onApply(): void }) {

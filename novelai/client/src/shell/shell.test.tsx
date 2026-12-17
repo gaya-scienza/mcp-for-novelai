@@ -10,8 +10,8 @@ vi.mock('../store', async (importOriginal) => {
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BatchJob } from '../workspace/batch-types';
-import { captureRequest } from './capture';
-import { DEFAULT_SHELL_PAGE, isShellRoute, navigate, openSettingsSection, settingsSectionOf, useShellRoute, visibleRoute } from './route';
+import { capturePage, captureRequest } from './capture';
+import { DEFAULT_SHELL_PAGE, isShellRoute, navigate, openSettingsSection, settingsSectionOf, useShellRoute } from './route';
 import { queueSummary, TopBar } from './TopBar';
 import { ModeSwitch } from '../canvas/ModeSwitch';
 import { useAppStore } from '../store';
@@ -24,41 +24,49 @@ describe('the frame of the new interface (step 4b1)', () => {
     expect(useShellRoute.getState().page).toBe('library');
     navigate('settings', 'api');
     expect(useShellRoute.getState()).toMatchObject({ page: 'settings', settingsSection: 'account' });
-    expect(visibleRoute(useShellRoute.getState().page)).toBe('settings');
     navigate('settings', 'backup');
     expect(useShellRoute.getState().settingsSection).toBe('storage');
     expect(['performance', 'prompt'].map(settingsSectionOf)).toEqual(['canvas', 'canvas']);
     expect(['language', 'appearance', 'about', 'mcp', 'nonsense'].map(settingsSectionOf)).toEqual(['appearance', 'appearance', 'about', 'mcp', 'account']);
     navigate('queue');
-    expect(visibleRoute(useShellRoute.getState().page)).toBe('queue');
+    expect(useShellRoute.getState().page).toBe('queue');
     // The settings remember their section while another page is open.
     openSettingsSection();
     expect(useShellRoute.getState()).toMatchObject({ page: 'settings', settingsSection: 'storage' });
     navigate('library');
     expect(isShellRoute('canvas')).toBe(true);
+    expect(isShellRoute('materials')).toBe(true);
     expect(isShellRoute('settings')).toBe(true);
     expect(isShellRoute('tools')).toBe(false);
   });
 
   it('shows the current batch of the shared queue (running first, else the oldest unfinished), manual or agent', () => {
-    expect(queueSummary([])).toEqual({ active: 0, running: false, done: 0, total: 0 });
+    expect(queueSummary([])).toEqual({ active: 0, running: false, done: 0, total: 0, issue: null });
     const running = batch('running', [...Array(7).fill('succeeded'), ...Array(5).fill('pending')]);
-    expect(queueSummary([batch('queued', ['pending', 'pending']), running, batch('succeeded', ['succeeded'])])).toEqual({ active: 2, running: true, done: 7, total: 12 });
-    expect(queueSummary([batch('queued', ['pending']), batch('paused', ['failed', 'pending', 'pending'])])).toEqual({ active: 2, running: false, done: 1, total: 3 });
+    expect(queueSummary([batch('queued', ['pending', 'pending']), running, batch('succeeded', ['succeeded'])])).toEqual({ active: 2, running: true, done: 7, total: 12, issue: null });
+    expect(queueSummary([batch('queued', ['pending']), batch('paused', ['failed', 'pending', 'pending'])])).toEqual({ active: 2, running: false, done: 1, total: 3, issue: 'q.flag.failed' });
   });
 
-  it('switches the language with two plain toggle buttons (Tab reaches both; the current one is pressed)', () => {
+  it('keeps only three spaces centred; activity is an independent route and language lives in settings', () => {
     useAppStore.setState({ settings: { ...(useAppStore.getState().settings ?? {}), language: 'zh-CN' } as never });
-    const html = renderToStaticMarkup(<TopBar route="library" onNavigate={() => undefined} onOpenAccount={() => undefined} monitor={null} capture />);
-    const group = /<div class="as-langsw" role="group"[^>]*>(.*?)<\/div>/.exec(html)?.[1] ?? '';
-    expect([...group.matchAll(/<button type="button" aria-pressed="(true|false)"/g)].map(match => match[1])).toEqual(['true', 'false']);
-    expect(group).not.toContain('role="radio"');
+    const bar = (route: 'materials' | 'queue') => renderToStaticMarkup(<TopBar route={route} onNavigate={() => undefined} onOpenAccount={() => undefined} monitor={null} capture />);
+    const html = bar('materials');
+    const nav = /<nav[^>]*>(.*?)<\/nav>/.exec(html)![1];
+    expect([...nav.matchAll(/data-nav="(.*?)"/g)].map(match => match[1])).toEqual(['library', 'canvas', 'materials']);
+    expect(nav).toContain('data-nav="materials" aria-current="page"');
+    expect(html).not.toContain('as-langsw');
+    expect(bar('queue')).toMatch(/<\/nav>.*data-nav="queue" aria-current="page"/);
+    expect(queueSummary([batch('partial', ['unknown'])]).issue).toBe('q.s.partial');
+    expect(queueSummary([batch('succeeded', ['succeeded']), batch('partial', ['unknown'])]).issue).toBeNull();
   });
 
   it('opens a new page in capture runs only, for safe known names, with an optional language', () => {
     expect(captureRequest('?uiCapture=referencePresets&uiCapturePage=library-detail-zh')).toEqual({ page: 'library-detail', lang: 'zh' });
     expect(captureRequest('?uiCapture=x&uiCapturePage=06-library-delete-confirm-en')).toEqual({ page: 'library-delete-confirm', lang: 'en' });
     expect(captureRequest('?uiCapture=x&uiCapturePage=trash')).toEqual({ page: 'trash', lang: null });
+    expect(capturePage('library-references-add')).toBe('materials');
+    expect(capturePage('trash-empty-confirm')).toBe('materials');
+    expect(capturePage('library-detail')).toBe('library');
     // A normal start has no uiCapture; unknown or unsafe names keep the existing capture behaviour.
     expect(captureRequest('?uiCapturePage=library')).toBeNull();
     expect(captureRequest('')).toBeNull();
@@ -73,17 +81,18 @@ describe('the frame of the new interface (step 4b1)', () => {
     expect(captureRequest('?uiCapture=x&uiCapturePage=settings-api')).toBeNull();
   });
 
-  it('switches the canvas modes from the mode switch of the left column (step 4b3)', () => {
+  it('keeps Director selected in the manuscript’s post-processing menu', () => {
     useAppStore.setState({ activeTab: 'postprocess', postprocessMode: 'director' } as never);
     const html = renderToStaticMarkup(<ModeSwitch />);
     expect(html).toContain('role="radiogroup"');
-    expect(html).toMatch(/aria-checked="true"[^>]*>(?:<[^>]+>)*后期|aria-checked="true"[^>]*>(?:<[^>]+>)*Post/);
+    expect(html).toMatch(/data-testid="cv-post" aria-pressed="true"/);
     expect(html).toContain('Director');
   });
 
   it('keeps the canvas mounted and hidden, never unmounted', () => {
     const shell = readFileSync(new URL('./AppShell.tsx', import.meta.url), 'utf8');
-    expect(shell).toContain("<section className={clsx('as-page', page === 'canvas' && 'is-active')}");
+    expect(shell).toContain('canvas: true');
+    expect(shell).toContain('inert={!active} data-page={route}');
     expect(shell).not.toMatch(/page === 'canvas' && \{canvas\}|page === 'canvas' \? canvas/);
     const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
     expect(app).toContain('<WorkspaceBridge />');

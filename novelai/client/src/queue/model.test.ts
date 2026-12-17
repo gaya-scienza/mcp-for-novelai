@@ -86,7 +86,7 @@ describe('queue page model: titles, flags, notes and the cancel impact', () => {
   });
   it('picks the notes for each state, with the test ids the dev tools read', () => {
     const kinds = (value: QueueBatch) => batchNotes(value).map(note => [note.kind, note.testId ?? null, note.code ?? null]);
-    expect(kinds(batch('r', 'running', [item(0, 'running')]))).toEqual([['pause', null, null]]);
+    expect(kinds(batch('r', 'running', [item(0, 'running')]))).toEqual([]);
     expect(kinds(batch('r', 'pausing', [item(0, 'running')]))).toEqual([['pause', null, null]]);
     // A legacy reason left on a stored batch is shown as the host's reason, never as an automatic pause.
     expect(kinds(batch('h', 'paused', [item(0, 'pending')], { error: { code: 'queue_halted', message: 'x' } }))).toEqual([['error', 'queue-error-h', 'queue_halted']]);

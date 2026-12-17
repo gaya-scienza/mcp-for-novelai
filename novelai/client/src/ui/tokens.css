@@ -3,13 +3,13 @@
   color-scheme: light;
   --ui-bg-0: #ffffff;
   --ui-bg-1: var(--ui-bg-0);
-  --ui-bg-2: #f5f8f6;
-  --ui-bg-3: #ecf0ed;
-  --ui-bg-4: #dfe5e1;
+  --ui-bg-2: #f7f7f5;
+  --ui-bg-3: #eeeeec;
+  --ui-bg-4: #e2e3df;
   --ui-line: var(--ui-bg-4);
-  --ui-line-2: #bdc8c1;
+  --ui-line-2: #c9cbc6;
   --ui-control-edge: #78867e;
-  --ui-mat: #eff7f2;
+  --ui-mat: #f1f1ef;
   --ui-lightbox: #1c201e;
   --ui-scrim: rgba(28, 32, 30, 0.22);
   --ui-text-1: #1c1c1a;

@@ -47,19 +47,13 @@ import { compactRemoteErrorText } from "./error-message";
 import { restorableActiveTab, type ActiveTab } from "./app/navigation";
 import { HISTORY_ITEMS_LIMIT, mergeHistorySnapshot } from "./history-sync";
 
-type PromptTab = "positive" | "negative";
 type BrushMode = "paint" | "erase";
 
-// Workspace column widths (left operations rail / right history rail) — persisted
-// in localStorage so the layout is identical on next launch. Center fills the rest.
-// The left column of the rebuilt canvas (step 4b3): 384 px by default (352 below 1360 px, canvas.css), at least 320 px
-// so its controls stay usable at 1280×720. A stored width equal to the default means "the default".
-export const WS_LEFT_DEFAULT = 384;
-const WS_RIGHT_DEFAULT = 340;
-export const WS_LEFT_MIN = 320;
-export const WS_LEFT_MAX = 560;
-const WS_RIGHT_MIN = 220;
-const WS_RIGHT_MAX = 480;
+// The default follows the responsive paper width; dragging the binding sets a custom width.
+const WIDTH_KEY = "mcp-for-novelai.ws.manuscript";
+export const WS_RIGHT_DEFAULT = 548;
+export const WS_RIGHT_MIN = 378;
+export const WS_RIGHT_MAX = 680;
 // Every async workbench load gets a revision. Starting a newer load, clearing
 // the workbench, deleting its selected history item, or starting generation
 // invalidates older responses so stale metadata cannot overwrite live prompts.
@@ -100,13 +94,12 @@ type StoreIpcListenerRegistry = {
   removeManualItem?: () => void;
 };
 
-function readWsWidth(key: string, fallback: number): number {
+function readWsWidth() {
   try {
-    const v = Number(localStorage.getItem(key));
-    return Number.isFinite(v) && v > 0 ? v : fallback;
-  } catch {
-    return fallback;
-  }
+    const width = Number(localStorage.getItem(WIDTH_KEY));
+    if (width >= WS_RIGHT_MIN && width <= WS_RIGHT_MAX) return width;
+  } catch { /* Storage unavailable. */ }
+  return WS_RIGHT_DEFAULT;
 }
 
 const STORE_TEXT: Record<AppLanguage, Record<string, string>> = {
@@ -341,9 +334,6 @@ interface AppState {
   showOnboarding: boolean;
   showSettings: boolean;
   activeTab: ActiveTab;
-  promptTab: PromptTab;
-  /** Workspace rail widths (px); center fills the rest. Persisted to localStorage. */
-  wsLeftWidth: number;
   wsRightWidth: number;
   params: GenerateParams;
   settings: AppSettings | null;
@@ -433,8 +423,7 @@ interface AppState {
   setActiveCanvasSurface: (surface: CanvasSurface) => void;
   setGenerateMode: (mode: "t2i" | "i2i" | "enhance") => void;
   setPostprocessMode: (mode: "upscale" | "director") => void;
-  setPromptTab: (tab: PromptTab) => void;
-  setWsWidth: (edge: "left" | "right", px: number) => void;
+  setWsWidth: (px: number) => void;
   saveWsWidths: () => void;
   resetWsWidths: () => void;
   setParam: <K extends keyof GenerateParams>(key: K, value: GenerateParams[K]) => void;
@@ -1216,9 +1205,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   showOnboarding: false,
   showSettings: false,
   activeTab: "generate",
-  promptTab: "positive",
-  wsLeftWidth: readWsWidth("mcp-for-novelai.ws.left", WS_LEFT_DEFAULT),
-  wsRightWidth: readWsWidth("mcp-for-novelai.ws.right", WS_RIGHT_DEFAULT),
+  wsRightWidth: readWsWidth(),
   params: { ...DEFAULT_PARAMS },
   settings: null,
   account: { hasToken: false },
@@ -1464,34 +1451,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  setPromptTab(tab) {
-    set({ promptTab: tab });
-  },
-
-  setWsWidth(edge, px) {
-    const clamped =
-      edge === "left"
-        ? Math.round(Math.max(WS_LEFT_MIN, Math.min(WS_LEFT_MAX, px)))
-        : Math.round(Math.max(WS_RIGHT_MIN, Math.min(WS_RIGHT_MAX, px)));
-    set(edge === "left" ? { wsLeftWidth: clamped } : { wsRightWidth: clamped });
+  setWsWidth(px) {
+    set({ wsRightWidth: Math.round(Math.max(WS_RIGHT_MIN, Math.min(WS_RIGHT_MAX, px))) });
   },
   saveWsWidths() {
-    const { wsLeftWidth, wsRightWidth } = get();
-    try {
-      localStorage.setItem("mcp-for-novelai.ws.left", String(wsLeftWidth));
-      localStorage.setItem("mcp-for-novelai.ws.right", String(wsRightWidth));
-    } catch {
-      /* ignore persistence failure */
-    }
+    try { localStorage.setItem(WIDTH_KEY, String(get().wsRightWidth)); } catch { /* Storage unavailable. */ }
   },
   resetWsWidths() {
-    set({ wsLeftWidth: WS_LEFT_DEFAULT, wsRightWidth: WS_RIGHT_DEFAULT });
-    try {
-      localStorage.setItem("mcp-for-novelai.ws.left", String(WS_LEFT_DEFAULT));
-      localStorage.setItem("mcp-for-novelai.ws.right", String(WS_RIGHT_DEFAULT));
-    } catch {
-      /* ignore persistence failure */
-    }
+    set({ wsRightWidth: WS_RIGHT_DEFAULT });
+    get().saveWsWidths();
   },
 
   setParam(key, value) {

@@ -10,7 +10,7 @@ import { fileOrigin } from '../../asset-library/reference-input';
 import { originLabel } from '../../library/input-labels';
 import type { InputOrigin } from '../../types';
 import type { GenerationSourceMode } from '../../workspace/source-selection';
-import { Section, SliderField } from '../controls';
+import { SliderField } from '../controls';
 import { LibraryImagePicker } from '../LibraryPicker';
 import { useGenerationSource } from '../scope';
 
@@ -83,10 +83,13 @@ export function I2ISourceSection() {
   const setI2IParam = useAppStore(state => state.setI2IParam);
   const sourceMode = useAppStore(state => state.i2iSourceMode);
   const setSourceMode = useAppStore(state => state.setI2ISourceMode);
-  return <Section testId="cv-i2i-source" variant="strip" className="cv-source-section">
-    <SourceCard mode="i2i" next={<Seg<'original' | 'latest'> size="sm" label={t('cv.src.next')} value={sourceMode} onChange={setSourceMode} options={[
-      { value: 'original', label: t('cv.src.original') }, { value: 'latest', label: t('cv.src.latest') },
-    ]} />} />
-    <SliderField inline label={t('cv.i2i.strength')} value={i2iParams.strength} min={0} max={1} step={0.01} onChange={value => setI2IParam('strength', value)} testId="cv-i2i-strength" />
-  </Section>;
+  return <section data-testid="cv-i2i-source" className="cv-stage-source" aria-label={t('cv.src')}>
+    <SourceCard mode="i2i" />
+    <div>
+      <div title={t('cv.src.nextHint')}><Seg<'original' | 'latest'> size="sm" label={t('cv.src.next')} value={sourceMode} onChange={setSourceMode} options={[
+        { value: 'original', label: t('cv.src.original') }, { value: 'latest', label: t('cv.src.latest') },
+      ]} /></div>
+      <SliderField inline label={t('cv.i2i.strength')} value={i2iParams.strength} min={0} max={1} step={0.01} onChange={value => setI2IParam('strength', value)} testId="cv-i2i-strength" />
+    </div>
+  </section>;
 }

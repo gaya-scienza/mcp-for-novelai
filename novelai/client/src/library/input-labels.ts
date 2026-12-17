@@ -20,7 +20,7 @@ export function referenceSlotLabel(t: UiText, slot: InputReferenceSlot) {
   if (slot.kind === 'vibe') return [t('rf.vibe'), t('rf.v.strength', { v: num(slot.strength) }), t('rf.v.info', { v: num(slot.infoExtracted) })].join(' · ');
   return [t('rf.precise'), preciseTypeLabel(t, snapshotPreciseType(slot)), t('rf.v.strength', { v: num(slot.strength) }), ...(slot.fidelity !== undefined && slot.fidelity !== 1 ? [t('rf.v.fidelity', { v: num(slot.fidelity) })] : [])].join(' · ');
 }
-/** Where an input came from: 参考图：MK III（钢铁勇士） / 本地文件：crop.png / 历史图片 / 画布. */
+/** Where an input came from: 参考图：MK III（钢铁勇士） / 本地文件：crop.png / 历史图片 / 工作台. */
 export function originLabel(t: UiText, origin: InputOrigin) {
   if (origin.kind === 'reference_preset') return origin.group ? t('in.from.presetGroup', { name: origin.name, group: origin.group }) : t('in.from.preset', { name: origin.name });
   if (origin.kind === 'history') return origin.name ? t('in.from.history', { name: origin.name }) : t('in.from.historyUnnamed');

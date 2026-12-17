@@ -7,7 +7,7 @@ import { WorkspaceError, type WorkspaceAsset, type WorkspaceDocument } from "./p
 /** Explicit allowlist: never spread the application store or its settings into IPC. */
 export const CREATIVE_KEYS = [
   "params", "currentImage", "workbenchImage", "i2iOriginalImage", "i2iSourceMode", "inpaintSourceMode",
-  "comparisonBeforeImage", "comparisonSurface", "activeCanvasSurface", "activeTab", "promptTab",
+  "comparisonBeforeImage", "comparisonSurface", "activeCanvasSurface", "activeTab",
   "generateMode", "postprocessMode", "enhanceMagnitude", "enhanceScale",
   "i2iParams", "i2iSizeMode", "inpaintModel", "inpaintStrength", "inpaintNoise", "inpaintPositivePrompt", "inpaintRecipe",
   "brushSize", "brushOpacity", "brushColor", "brushMode", "brushShape", "inpaintMask", "maskRevision",
@@ -20,7 +20,7 @@ export type CreativeState = Record<typeof CREATIVE_KEYS[number], any> & { modelM
  * builders. Keep these in documents, but not in the creative concurrency lock.
  * New fields remain revision-bearing unless explicitly classified here. */
 export const DISPLAY_ONLY_KEYS = new Set<string>([
-  "currentImage", "comparisonBeforeImage", "comparisonSurface", "activeCanvasSurface", "activeTab", "promptTab",
+  "currentImage", "comparisonBeforeImage", "comparisonSurface", "activeCanvasSurface", "activeTab",
   "generateMode", "postprocessMode", "brushSize", "brushOpacity", "brushColor", "brushMode", "brushShape", "maskRevision",
 ]);
 

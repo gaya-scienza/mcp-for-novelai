@@ -89,10 +89,19 @@ export function ReferencesSection() {
   const fileInput = (ref: typeof vibeInput, read: (file: File) => void, testId: string, disabled: boolean) => <input ref={ref} type="file" hidden disabled={disabled} accept="image/png,image/jpeg,image/webp" data-testid={testId}
     onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) read(file); }} />;
 
-  return <Section testId="cv-references" title={t('cv.refs')} changed={marked} badge={<><span className="cv-sh-n ui-faint">{count ? t('cv.refs.count', { n: count }) : t('cv.refs.none')}</span>{marked ? <DraftBadge /> : null}</>}
+  return <Section testId="cv-references" title={t('cv.refs')} changed={marked} badge={<>{count > 0 && <span className="cv-sh-n ui-faint">{t('cv.refs.count', { n: count })}</span>}{marked ? <DraftBadge /> : null}</>}
     actions={<>
       {count > 0 && <HeadAction icon="trash" onClick={clearAll} title={t('cv.refs.clearTip')} testId="cv-ref-clear">{t('cv.refs.clear')}</HeadAction>}
-      <HeadAction buttonRef={presetsButton} icon="library" pressed={presetsOpen} onClick={() => setPresetsOpen(open => !open)} testId="cv-ref-presets">{t('cv.lib.srcBtn')}</HeadAction>
+      {/* Each button with its own file input in one area: click one, then paste (image-paste.tsx picks that input). */}
+      <span className="cv-ref-add" data-image-input-area>
+        <button type="button" className="cv-hact" disabled={!vibeOk} title={vibeOk ? undefined : t('cv.refs.vibeNo')} onClick={() => vibeInput.current?.click()} data-testid="cv-add-vibe"><Icon name="plus" size={13} />{t('cv.refs.vibe')}</button>
+        {fileInput(vibeInput, readVibe, 'cv-vibe-file', !vibeOk)}
+      </span>
+      <span className="cv-ref-add" data-image-input-area>
+        <button type="button" className="cv-hact" disabled={!preciseOk} title={preciseOk ? undefined : t('cv.refs.preciseNo')} onClick={() => preciseInput.current?.click()} data-testid="cv-add-precise"><Icon name="plus" size={13} />{t('cv.refs.precise')}</button>
+        {fileInput(preciseInput, readPrecise, 'cv-precise-file', !preciseOk)}
+      </span>
+      <HeadAction buttonRef={presetsButton} icon="library" pressed={presetsOpen} onClick={() => setPresetsOpen(open => !open)} testId="cv-ref-presets">{t('cv.fromLib')}</HeadAction>
     </>}>
     {vibes.map(image => <div key={image.id} className="cv-ref" data-testid="cv-vibe">
       <img src={image.previewUrl} alt={t('cv.refs.thumb')} />
@@ -134,17 +143,6 @@ export function ReferencesSection() {
         </div>
       </div>;
     })}
-    {/* Each button with its own file input in one area: click one, then paste (image-paste.tsx picks that input). */}
-    <div className="cv-row">
-      <span className="cv-grow cv-ref-add" data-image-input-area>
-        <button type="button" className="ui-btn ui-btn--sm" disabled={!vibeOk} title={vibeOk ? undefined : t('cv.refs.vibeNo')} onClick={() => vibeInput.current?.click()} data-testid="cv-add-vibe"><Icon name="plus" size={13} />{t('cv.refs.vibe')}</button>
-        {fileInput(vibeInput, readVibe, 'cv-vibe-file', !vibeOk)}
-      </span>
-      <span className="cv-grow cv-ref-add" data-image-input-area>
-        <button type="button" className="ui-btn ui-btn--sm" disabled={!preciseOk} title={preciseOk ? undefined : t('cv.refs.preciseNo')} onClick={() => preciseInput.current?.click()} data-testid="cv-add-precise"><Icon name="plus" size={13} />{t('cv.refs.precise')}</button>
-        {fileInput(preciseInput, readPrecise, 'cv-precise-file', !preciseOk)}
-      </span>
-    </div>
     {!preciseOk && <div className="cv-ref-hint ui-faint"><span>{t('cv.refs.preciseNo')}</span><button type="button" className="cv-link" onClick={toV45}>{t('cv.refs.toV45')}</button></div>}
     <LibraryImagePicker purpose="reference" open={presetsOpen} anchor={presetsButton} onClose={() => setPresetsOpen(false)} />
     {quickSave && <ReferencePresetQuickSaveDialog source={quickSave} onClose={() => setQuickSave(null)} onSaved={item => {

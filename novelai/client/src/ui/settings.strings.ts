@@ -8,9 +8,9 @@ export const SETTINGS_STRINGS = {
   'set.account': ['账号与网络', 'Account & network'],
   'set.mcp': ['MCP 接入', 'MCP access'],
   'set.queue': ['队列', 'Queue'],
-  'set.canvas': ['画布', 'Canvas'],
+  'set.canvas': ['工作台', 'Workbench'],
   'set.storage': ['存储与备份', 'Storage & backup'],
-  'set.appearance': ['外观与语言', 'Appearance & language'],
+  'set.appearance': ['语言与外观', 'Language & appearance'],
   'set.about': ['关于与更新', 'About & updates'],
 
   // ── Shared ────────────────────────────────────────────────────────────────
@@ -27,7 +27,7 @@ export const SETTINGS_STRINGS = {
   // ── Account & network ─────────────────────────────────────────────────────
   'set.acc.connected': ['已连接 · {tier} · {n} Anlas', 'Connected · {tier} · {n} Anlas'],
   'set.acc.notConnected': ['未连接 NovelAI', 'Not connected to NovelAI'],
-  'set.acc.notConnectedHint': ['填入 API token 并验证后，Agent 和画布才能出图。', 'Enter and verify an API token so agents and the canvas can generate images.'],
+  'set.acc.notConnectedHint': ['填入 API token 并验证后，Agent 和工作台才能出图。', 'Enter and verify an API token so agents and the workbench can generate images.'],
   'set.acc.stale': ['余额可能不是最新的：上次刷新没有连上 NovelAI。', 'The balance may be out of date: the last refresh couldn’t reach NovelAI.'],
   'set.acc.refreshBalance': ['刷新余额', 'Refresh balance'],
   'set.acc.opusLabel': ['Opus 免费额度', 'Opus free allowance'],
@@ -58,7 +58,7 @@ export const SETTINGS_STRINGS = {
   'set.acc.openNovelai': ['打开 NovelAI 生图页', 'Open NovelAI'],
   'set.acc.remove': ['移除 token', 'Remove token'],
   'set.acc.removeTitle': ['移除 NovelAI token？', 'Remove the NovelAI token?'],
-  'set.acc.removeBody': ['这台电脑上保存的 token 会被删除。重新填入之前，Agent 和画布都不能出图。', 'The token saved on this computer is deleted. Agents and the canvas can’t generate images until you enter one again.'],
+  'set.acc.removeBody': ['这台电脑上保存的 token 会被删除。重新填入之前，Agent 和工作台都不能出图。', 'The token saved on this computer is deleted. Agents and the workbench can’t generate images until you enter one again.'],
   'set.acc.removed': ['已移除 token', 'Token removed'],
   'set.net.title': ['网络', 'Network'],
   'set.net.proxy': ['代理', 'Proxy'],
@@ -90,7 +90,7 @@ export const SETTINGS_STRINGS = {
 
   // ── Queue ─────────────────────────────────────────────────────────────────
   'set.q.title': ['队列安全', 'Queue limits'],
-  'set.q.intro': ['只限制 Agent 入队（超出时被拒绝），不限制画布上的手动生成。', 'They limit agent enqueues only (a larger one is refused), not generating on the canvas.'],
+  'set.q.intro': ['只限制 Agent 入队（超出时被拒绝），不限制工作台上的手动生成。', 'They limit agent enqueues only (a larger one is refused), not generating on the workbench.'],
   'set.q.per': ['单次入队最多', 'Images per enqueue'],
   'set.q.perHint': ['{min}–{max}，默认 {def}', '{min}–{max}, default {def}'],
   'set.q.pending': ['排队总数上限', 'Queued images in total'],
@@ -99,7 +99,7 @@ export const SETTINGS_STRINGS = {
   'set.q.unit': ['张', 'images'],
   'set.q.keep': ['已结束的批次', 'Ended batches'],
   'set.q.keepFor': ['保留', 'Keep'],
-  'set.q.keepHint': ['到期后清理批次记录；图片仍在素材库', 'Then their records are cleaned; the images stay in the library'],
+  'set.q.keepHint': ['到期后清理批次记录；图片仍在画廊', 'Then their records are cleaned; the images stay in the gallery'],
   'set.q.keepDays': ['{n} 天', '{n} days'],
   'set.q.keepDays.one': ['{n} 天', '{n} day'],
   'set.q.keepNever': ['永不清理', 'Forever'],
@@ -122,10 +122,10 @@ export const SETTINGS_STRINGS = {
   'set.q.repairConfirm': ['按现有记录继续', 'Continue'],
   'set.q.shortenTitle': ['立即清理 {n} 个旧批次？', 'Clean {n} old batches now?'],
   'set.q.shortenTitle.one': ['立即清理 {n} 个旧批次？', 'Clean {n} old batch now?'],
-  'set.q.shortenBody': ['它们已结束超过 {days} 天，批次记录和回执会被清理。不可撤销；图片仍在素材库。', 'They ended more than {days} days ago; their batch records and receipts are cleaned. This cannot be undone; the images stay in the library.'],
+  'set.q.shortenBody': ['它们已结束超过 {days} 天，批次记录和回执会被清理。不可撤销；图片仍在画廊。', 'They ended more than {days} days ago; their batch records and receipts are cleaned. This cannot be undone; the images stay in the gallery.'],
   'set.q.shortenConfirm': ['清理', 'Clean'],
   'set.q.shortenUnknownTitle': ['改为保留 {days} 天？', 'Keep ended batches for {days} days?'],
-  'set.q.shortenUnknownBody': ['无法预先计算会清理多少个批次。结束超过 {days} 天的批次记录和回执会立即被清理。不可撤销；图片仍在素材库。', 'How many batches this cleans cannot be worked out beforehand. The records and receipts of batches that ended more than {days} days ago are cleaned at once. This cannot be undone; the images stay in the library.'],
+  'set.q.shortenUnknownBody': ['无法预先计算会清理多少个批次。结束超过 {days} 天的批次记录和回执会立即被清理。不可撤销；图片仍在画廊。', 'How many batches this cleans cannot be worked out beforehand. The records and receipts of batches that ended more than {days} days ago are cleaned at once. This cannot be undone; the images stay in the gallery.'],
   'set.q.shortenUnknownConfirm': ['仍然改为 {days} 天', 'Change to {days} days'],
   'set.q.recovered': ['已从素材库补回 {n} 条记录（记录被回退或删除过；这些批次不会被重发）。', '{n} records were recovered from the library (the records had been rolled back or removed; those batches are never sent again).'],
   'set.q.recovered.one': ['已从素材库补回 {n} 条记录（记录被回退或删除过；这些批次不会被重发）。', '{n} record was recovered from the library (the records had been rolled back or removed; that batch is never sent again).'],
@@ -139,11 +139,11 @@ export const SETTINGS_STRINGS = {
   'set.q.r2': ['失败或结果未知的图不会自动重发；只有 NovelAI 回复请求过多（没有出图）时，会在约 60 秒内自动再发。', 'Failed or unknown images are never resent automatically; only when NovelAI answers that there are too many requests (nothing was generated) is the image sent again for about 60 seconds.'],
   'set.q.r3': ['磁盘上限：每批 64 MiB，整个队列 512 MiB。', 'Disk limits: 64 MiB per batch, 512 MiB for the whole queue.'],
 
-  // ── Canvas ────────────────────────────────────────────────────────────────
+  // ── Workbench ────────────────────────────────────────────────────────────────
   'set.cv.stream': ['生成时显示过程预览', 'Show a live preview while generating'],
   'set.cv.streamHint': ['出图时逐步显示中间画面。', 'Shows the image as it forms.'],
   'set.cv.autocomplete': ['输入提示词时补全标签', 'Suggest tags while typing'],
-  'set.cv.superDrop': ['任何模式都能把图片拖到画布上载入', 'Load images dropped on the canvas in every mode'],
+  'set.cv.superDrop': ['任何模式都能把图片拖到工作台上载入', 'Load images dropped on the workbench in every mode'],
   'set.cv.superDropHint': ['关掉时只有文生图、图生图和后期接受拖入。', 'When off, only Txt2Img, Img2Img and Post accept drops.'],
   'set.cv.remember': ['跨次启动记住参数', 'Remember settings between launches'],
   'set.cv.rememberHint': ['关掉的模式下次打开时用默认值。', 'A mode that is off starts from its defaults next time.'],
@@ -157,12 +157,12 @@ export const SETTINGS_STRINGS = {
   'set.cv.pUpscaleHint': ['放大倍数', 'The upscale factor'],
   'set.cv.pDirector': ['Director', 'Director'],
   'set.cv.pDirectorHint': ['工具和它的参数', 'The tool and its settings'],
-  'set.cv.layout': ['画布左栏宽度', 'Canvas left column width'],
-  'set.cv.layoutHint': ['也可以双击左栏右边的分隔条。', 'You can also double-click the divider at its right edge.'],
+  'set.cv.layout': ['工作台手稿页宽度', 'Manuscript width'],
+  'set.cv.layoutHint': ['也可以双击图版与手稿之间的分隔条。', 'You can also double-click the divider between the image and the manuscript.'],
   'set.cv.layoutReset': ['恢复默认宽度', 'Reset widths'],
   'set.cv.layoutDone': ['已恢复默认宽度', 'Widths reset'],
   'set.cv.tpl': ['提示词模板', 'Prompt templates'],
-  'set.cv.tplHint': ['前缀、后缀和负面词，在画布「素材库 › 模板」里套用。', 'A prefix, suffix and negative prompt, applied from the canvas library’s Templates.'],
+  'set.cv.tplHint': ['可在工作台套用模板中的前缀、后缀和负面词。', 'Apply a prefix, suffix and negative prompt together in the workbench.'],
   'set.cv.tplEmpty': ['还没有模板', 'No templates yet'],
   'set.cv.tplName': ['名称', 'Name'],
   'set.cv.tplNamePh': ['例如：写实质量词', 'For example: Realistic quality'],
@@ -216,7 +216,7 @@ export const SETTINGS_STRINGS = {
   'set.st.cat.referencePresets': ['参考预设与参考图', 'Reference presets and images'],
   'set.st.cat.imageHistory': ['本机图片与出图记录', 'Images and generation history'],
   'set.st.cat.promptPresets': ['提示词、风格预设与预览图', 'Prompt and style presets with previews'],
-  'set.st.cat.workspaceData': ['画布与其它本机数据', 'Canvas and other local data'],
+  'set.st.cat.workspaceData': ['工作台与其它本机数据', 'Workbench and other local data'],
   'set.st.catSize': ['{n} 项 · {size}', '{n} items · {size}'],
   'set.st.catSize.one': ['{n} 项 · {size}', '{n} item · {size}'],
   'set.st.credTitle': ['导出 API 凭据？', 'Export the API credentials?'],
@@ -277,8 +277,7 @@ export const SETTINGS_STRINGS = {
   'set.st.logDirFailed': ['打不开日志文件夹', 'Couldn’t open the log folder'],
   'set.st.logMoved': ['已更改日志文件夹', 'Log folder changed'],
 
-  // ── Appearance & language ─────────────────────────────────────────────────
-  'set.ap.lang': ['语言', 'Language'],
+  // ── Language & appearance ─────────────────────────────────────────────────
   // The language options are each shown in their own language (read with uiText of that language).
   'set.ap.langZh': ['中文', 'Chinese'],
   'set.ap.langEn': ['English', 'English'],

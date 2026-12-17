@@ -15,7 +15,8 @@ import { createCaptureFixture } from '../library/capture-fixture';
 import { useAppStore } from '../store';
 import { uiText } from '../ui/i18n';
 import type { BatchItem } from '../workspace/batch-types';
-import { createQueueMonitor, type QueueMonitorView } from '../workspace/queue-monitor';
+import { captureQueue } from '../shell/capture';
+import type { QueueMonitorView } from '../workspace/queue-monitor';
 import { BatchDetail, CancelConfirmText, ConfirmBatchLine } from './BatchDetail';
 import { QueuePage, QueueView } from './QueuePage';
 import { batch, item } from './test-batch';
@@ -38,7 +39,7 @@ function page(view: QueueMonitorView, options: { hasToken?: boolean; selected?: 
 }
 
 describe('queue page on the sample batches (SSR)', () => {
-  it('lists the groups with cards, statuses and sources, and selects the running batch with its pause note (17)', () => {
+  it('lists the groups with cards, statuses and sources, and keeps one progress readout with the selected batch (17)', () => {
     setLanguage('zh-CN');
     const { batches } = createCaptureFixture('zh', now);
     const html = page(loaded(batches));
@@ -52,7 +53,9 @@ describe('queue page on the sample batches (SSR)', () => {
     expect(html).toContain('data-testid="queue-pause-b1"');
     expect(html).toContain('data-testid="queue-cancel-b1"');
     expect(html).not.toContain('data-testid="queue-resume-b1"');
-    expect(text).toContain(zh('q.note.pause'));
+    expect(html).toContain(zh('q.pauseTip'));
+    expect(text.split('7 / 12 张')).toHaveLength(2);
+    expect(html).not.toContain('role="progressbar"');
     expect(html).toContain('data-testid="queue-item-b1-0" data-status="succeeded"');
     expect(html).toMatch(/class="qp-cell-open"[^>]*>[^]*?<\/button><button type="button" class="qp-cell-proof" data-testid="queue-preview-b1-0"/);
     expect(html).toContain(zh('q.item.proof'));
@@ -60,9 +63,18 @@ describe('queue page on the sample batches (SSR)', () => {
     expect(html).toContain('data-testid="queue-item-b1-7" data-status="running"');
     expect(html).toContain('data-testid="queue-item-b1-8" data-status="pending"');
     expect(text).toContain(zh('c.tech'));
-    // Running pulses; the agent source is cyan.
+    // The running status stays live; the index carries no extra progress strip.
     expect(html).toContain('ui-dot--live');
     expect(html).toContain('ui-tag--agent');
+  });
+
+  it('offers each output of a multi-image job to the same workbench proof browser', () => {
+    const result = item(0, 'succeeded');
+    result.results.push({ ...result.results[0], id: 'second', index: 1 });
+    const html = page(loaded([batch('outputs', 'succeeded', [result])]));
+    expect(html).toContain('data-testid="queue-preview-outputs-0"');
+    expect(html).toContain('data-testid="queue-preview-outputs-0.2"');
+    expect(html.match(/class="qp-cell-open"/g)).toHaveLength(2);
   });
 
   it('shows a partly done batch that went on past a failed and an unknown image, and a user pause with Resume; no token disables Resume (18)', () => {
@@ -126,9 +138,10 @@ describe('queue page on the sample batches (SSR)', () => {
     expect(textOf(empty)).toContain(zh('q.empty.d'));
     // The page over a capture monitor: queue-empty shows no batches, queue shows them.
     const fixture = createCaptureFixture('zh', now);
-    const monitor = createQueueMonitor({ call: async () => ({ ok: true, result: { batches: fixture.batches } }) as never });
-    await monitor.refresh();
-    const captured = renderToStaticMarkup(<QueuePage monitor={monitor} api={fixture.api} active={false} capture={{ page: 'queue-empty', lang: 'zh' }} />);
+    const emptyMonitor = captureQueue('queue-empty', fixture.batches);
+    const monitor = captureQueue('shell-queue', fixture.batches);
+    await Promise.all([monitor.refresh(), emptyMonitor.refresh()]);
+    const captured = renderToStaticMarkup(<QueuePage monitor={emptyMonitor} api={fixture.api} active={false} capture={{ page: 'queue-empty', lang: 'zh' }} />);
     expect(captured).toContain('data-testid="queue-empty"');
     expect(captured).not.toContain('queue-batch-b1');
     expect(renderToStaticMarkup(<QueuePage monitor={monitor} api={fixture.api} active={false} capture={{ page: 'shell-queue', lang: 'zh' }} />)).toContain('data-testid="queue-detail-b1"');
@@ -211,8 +224,8 @@ describe('a large manual batch stays cheap to render', () => {
     const elements = (html.match(/<[a-z]/g) ?? []).length;
     const cells = (html.match(/data-testid="queue-item-big-/g) ?? []).length;
     expect(cells).toBe(999);
-    // 698 pending cells are one element each, a finished cell 6 (cell, button, thumb, icon, check mark), plus the
-    // header, notes and the first 20 technical rows: 3,278 elements on this data (2026-11, about 55 ms).
+    // 698 pending cells are one element each, a finished cell has accessible image and proof buttons, plus the
+    // header, notes and the first 20 technical rows.
     expect(elements).toBeLessThan(3600);
   });
 });

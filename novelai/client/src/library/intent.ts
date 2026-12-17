@@ -1,20 +1,24 @@
 import { create } from 'zustand';
 import type { AssetItem } from '../asset-library/types';
 import { navigate } from '../shell/route';
-import type { LibraryView } from './model';
+import { CATEGORY_KINDS, DEFAULT_VIEW, LIBRARY_CATEGORIES, type ArchivedFilter, type LibraryView } from './model';
 
-/**
- * Another page asks the library to show something (step 4b2): the queue page opens a finished image in the detail
- * drawer, or the images of a batch's project. Each request has its own sequence number, so asking for the same item
- * twice opens it twice. Presentation only.
- */
-export interface LibraryIntent { seq: number; view?: LibraryView; open?: { kind: AssetItem['kind']; id: string } }
+interface Target { view?: LibraryView; open?: Pick<AssetItem, 'kind' | 'id'>; query?: string; archived?: ArchivedFilter }
+interface LibraryIntent extends Target { view: LibraryView; materials: boolean }
 export const useLibraryIntent = create<{ intent: LibraryIntent | null }>(() => ({ intent: null }));
 
-let sequence = 0;
-/** Shows the library with this view (default: history) and, optionally, this item's detail. */
-export function openInLibrary(target: Omit<LibraryIntent, 'seq'>) {
-  sequence += 1;
-  useLibraryIntent.setState({ intent: { seq: sequence, ...target } });
-  navigate('library');
+/** A jump belongs to one space. Plain tab changes never reset either space's filters, reader or scroll. */
+export function openInLibrary(target: Target) {
+  const kind = target.open?.kind;
+  const view: LibraryView = target.view ?? (kind ? { type: 'category', category: LIBRARY_CATEGORIES.find(key => CATEGORY_KINDS[key].includes(kind))! } : DEFAULT_VIEW);
+  const materials = view.type === 'trash' || (view.type === 'category' && view.category !== 'history') || (view.type === 'collection' && !!view.materials);
+  useLibraryIntent.setState({ intent: { ...target, view, materials } });
+  navigate(materials ? 'materials' : 'library');
+}
+
+/** Identity, not item id: repeated jumps work and an older effect cannot consume a newer request. */
+export function consumeLibraryIntent(intent: LibraryIntent, materials: boolean) {
+  if (intent.materials !== materials || intent !== useLibraryIntent.getState().intent) return false;
+  useLibraryIntent.setState({ intent: null });
+  return true;
 }

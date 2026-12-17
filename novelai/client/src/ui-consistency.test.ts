@@ -12,23 +12,16 @@ describe("desktop UI consistency guards", () => {
     expect(source).not.toContain("<span>{meta.icon}</span>");
   });
 
-  it("centers weight text and provides direct character-position dragging", () => {
-    // Step 4b3: the prompt's weight editor and the character position pad of the rebuilt canvas (src/canvas).
-    const prompt = fs.readFileSync(path.join(projectRoot, "src", "canvas", "sections", "prompt.tsx"), "utf8");
-    const characters = fs.readFileSync(path.join(projectRoot, "src", "canvas", "sections", "characters.tsx"), "utf8");
-    expect(prompt).toContain("setTagLevelInPrompt(value, index, tag.level + 1)");
-    expect(prompt).toContain("setTagLevelInPrompt(value, index, tag.level - 1)");
-    expect(characters).toContain('className="cv-pad"');
-    expect(characters).toContain('className="cv-pad-marker"');
-    expect(characters).toContain("setPointerCapture(event.pointerId)");
-    expect(characters).toContain("update(caption.id, { ...patch, useCoords: true })");
-  });
-
-  it("lets each character prompt card collapse independently", () => {
-    const characters = fs.readFileSync(path.join(projectRoot, "src", "canvas", "sections", "characters.tsx"), "utf8");
-    expect(characters).toContain("aria-expanded={expanded}");
-    expect(characters).toContain("const toggle = (id: string) =>");
-    expect(characters).toContain("{expanded && <div className=\"cv-char-body\">");
+  it("keeps prompt weights editable and locates characters on the output plate, not in the manuscript", () => {
+    const read = (file: string) => fs.readFileSync(path.join(projectRoot, "src/canvas", file), "utf8");
+    const prompt = read("sections/prompt.tsx");
+    for (const op of ["+", "-"]) expect(prompt).toContain(`setTagLevelInPrompt(value, index, tag.level ${op} 1)`);
+    const overlay = read("PositionOverlay.tsx");
+    expect(overlay).toContain("useCanvasSize(");
+    expect(overlay).toContain("setPointerCapture(");
+    expect(overlay).toContain("shiftKey ? 0.05 : 0.01");
+    expect(read("Stage.tsx")).toContain("<PositionOverlay ");
+    expect(read("sections/characters.tsx")).not.toContain('className="cv-pad"');
   });
 
   it("supports autocomplete and user prompt blocks inside character prompts", () => {
@@ -38,7 +31,7 @@ describe("desktop UI consistency guards", () => {
     const characterModal = fs.readFileSync(path.join(projectRoot, "src", "canvas", "sections", "characters.tsx"), "utf8");
     expect(characterModal).toContain("enabled={autoComplete}");
     expect(characterModal.match(/<PromptTextarea/g)).toHaveLength(2);
-    expect(characterModal).toContain('<PromptLibraryPicker open={picker} anchor={libraryButton} onClose={() => setPicker(false)} field="character"');
+    expect(characterModal).toMatch(/<PromptLibraryPicker\b[^;]*field="character"/);
     expect(characterModal).not.toContain("<PromptChunkControl");
     expect(source).toContain("onTemplate={isPositive ? applyTemplate : undefined}");
   });
@@ -124,11 +117,11 @@ describe("desktop UI consistency guards", () => {
     expect(app).not.toContain('activeTab === "upscale"');
     // The post tools are chosen in the canvas's mode switch (step 4b3).
     const modes = fs.readFileSync(path.join(projectRoot, "src", "canvas", "ModeSwitch.tsx"), "utf8");
-    expect(modes).toContain("{ value: 'enhance', label: t('cv.post.enhance') }, { value: 'upscale', label: t('cv.post.upscale') }, { value: 'director', label: t('cv.post.director') }");
     const canvasPage = fs.readFileSync(path.join(projectRoot, "src", "canvas", "CanvasPage.tsx"), "utf8");
-    expect(canvasPage).toContain("mode === 'enhance' ? <EnhanceSettings />");
-    expect(canvasPage).toContain("mode === 'upscale' ? <UpscaleSettings />");
-    expect(canvasPage).toContain(": <DirectorSettings />}");
+    for (const tool of ["Enhance", "Upscale", "Director"]) {
+      expect(modes).toContain(`'${tool.toLowerCase()}'`);
+      expect(canvasPage).toContain(`<${tool}Settings`);
+    }
   });
 
   it("keeps before/after comparison owned by its exact surface and hides it elsewhere", () => {
@@ -188,12 +181,12 @@ describe("desktop UI consistency guards", () => {
       expect(tokens.has(name), name).toBe(true);
       expect(values, name).toHaveLength(1);
     }
-    // ImageGrid supplies --ar inline on each tile. Canvas dimensions have CSS fallbacks.
+    // Inline measurements have CSS fallbacks.
     const missing = new Set<string>();
     for (const { file, declarations } of styles) {
       for (const { property, value } of declarations) {
         for (const [, name, end] of value.matchAll(/var\(\s*(--[\w-]+)\s*([,)])/g)) {
-          if (defined.has(name) || (name === "--ar" && file === "src/library/library.css")) continue;
+          if (defined.has(name)) continue;
           if (end === ")" || name.startsWith("--ui-") || property === "font" || property === "animation") {
             missing.add(`${file}: ${name}`);
           }
@@ -280,7 +273,8 @@ describe("desktop UI consistency guards", () => {
     expect(stage).toContain('aria-hidden={inpaint || proofOpen || undefined} inert={inpaint || proofOpen}');
     expect(stage).toContain('{proofOpen && <ProofViewport');
     expect(css).not.toMatch(/\.persistent-tools-view\.is-hidden\s*\{[^}]*display:\s*none/s);
-    expect(fs.readFileSync(path.join(projectRoot, "src", "canvas", "canvas.css"), "utf8")).toMatch(/\.cv-vhost > \.cv-viewport \{ position: absolute; inset: 0; \}/);
+    const host = styles.find(rule => rule.selectors.includes(".cv-vhost > .cv-viewport"));
+    expect(host?.declarations).toEqual(expect.arrayContaining([expect.objectContaining({ property: "position", value: "absolute" }), expect.objectContaining({ property: "inset", value: "0" })]));
     // The tools page (step 4b1) and its metadata and reference preset pages (step 4b3c) are gone: a restored one opens
     // the last canvas mode.
     expect(app).not.toContain("<PersistentTabView");
@@ -374,7 +368,7 @@ describe("desktop UI consistency guards", () => {
     expect(inpaint).not.toContain("setCompareX");
     expect(inpaint).not.toContain('window.addEventListener("pointermove"');
     expect(inpaint).toContain("compareClipRef.current.style.clipPath");
-    expect(fs.readFileSync(path.join(projectRoot, "src", "canvas", "canvas.css"), "utf8")).toMatch(/\.cv-compare-clip\s*\{[^}]*will-change:\s*clip-path/s);
+    expect(fs.readFileSync(path.join(projectRoot, "src", "canvas", "stage.css"), "utf8")).toMatch(/\.cv-compare-clip\s*\{[^}]*will-change:\s*clip-path/s);
     expect(css).toMatch(/\.inpaint-compare-after-clip\s*\{[^}]*contain:\s*paint/s);
   });
 

@@ -4,7 +4,7 @@ import { Icon, MenuButton, UiPortal, type IconName, type MenuEntry } from '../ui
 import { localizedDesktopOptionLabel } from '../i18n';
 
 /**
- * Small controls of the canvas's left column (step 4b3): a section with a header, a slider with its number, a number
+ * Small controls of the manuscript: a section with a header, a slider with its number, a number
  * field that commits on blur or Enter (the old CommittedNumberInput rule: typing 1024 never commits 1 first), a select
  * built on the UI kit's menu, and an anchored popover. Text comes from the callers (src/ui/canvas.strings.ts).
  */
@@ -15,15 +15,13 @@ interface SectionProps {
   headerControl?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
-  variant?: 'chapter' | 'strip' | 'signature' | 'technical';
   className?: string;
   changed?: boolean;
   testId?: string;
-  ref?: RefObject<HTMLElement | null>;
 }
 
-export function Section({ title, badge, headerControl, actions, children, variant = 'chapter', className, changed, testId, ref }: SectionProps) {
-  return <section ref={ref} tabIndex={ref ? -1 : undefined} className={clsx('cv-sec', `cv-sec--${variant}`, changed && 'cv-changed', className)} data-testid={testId}>
+export function Section({ title, badge, headerControl, actions, children, className, changed, testId }: SectionProps) {
+  return <section className={clsx('cv-sec', changed && 'cv-changed', className)} data-testid={testId}>
     {title !== undefined || badge || headerControl || actions ? <div className="cv-sh">
       {title !== undefined && <h2 className="cv-sh-t">{title}</h2>}
       {badge}
@@ -35,9 +33,9 @@ export function Section({ title, badge, headerControl, actions, children, varian
 }
 
 /** A label with its value on the right, above a control. */
-export function Labeled({ label, value, children, className, htmlFor }: { label: ReactNode; value?: ReactNode; children: ReactNode; className?: string; htmlFor?: string }) {
-  return <div className={clsx('cv-pf', className)}>
-    <div className="cv-pf-l">{htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span>{label}</span>}{value !== undefined ? <b className="ui-num">{value}</b> : null}</div>
+export function Labeled({ label, value, children }: { label: ReactNode; value?: ReactNode; children: ReactNode }) {
+  return <div className="cv-pf">
+    <div className="cv-pf-l"><span>{label}</span>{value !== undefined ? <b className="ui-num">{value}</b> : null}</div>
     {children}
   </div>;
 }
@@ -46,22 +44,22 @@ export function Labeled({ label, value, children, className, htmlFor }: { label:
 const show = (value: number) => Number.isFinite(value) ? String(value) : '';
 
 /** A number input that keeps a draft while typing and commits normalize(draft) on blur or Enter; Escape reverts. */
-export function NumberField({ value, onCommit, normalize = next => next, min, max, step = 1, label, className, disabled, id, placeholder }: {
-  value: number; onCommit(next: number): void; normalize?: (next: number) => number; min?: number; max?: number; step?: number; label: string; className?: string; disabled?: boolean; id?: string; placeholder?: string;
+export function NumberField({ value, onCommit, normalize = next => next, min, max, step = 1, label, className, disabled }: {
+  value: number; onCommit(next: number): void; normalize?: (next: number) => number; min?: number; max?: number; step?: number; label: string; className?: string; disabled?: boolean;
 }) {
   const [draft, setDraft] = useState(show(value));
   useEffect(() => { setDraft(show(value)); }, [value]);
-  const commit = () => {
+  const commit = (draft: string) => {
     const parsed = Number(draft);
     const next = draft.trim() !== '' && Number.isFinite(parsed) ? normalize(parsed) : value;
     setDraft(show(next));
     if (next !== value) onCommit(next);
   };
-  return <input id={id} className={clsx('ui-input cv-num ui-num', className)} type="number" inputMode="decimal" aria-label={label} value={draft} min={min} max={max} step={step} disabled={disabled} placeholder={placeholder}
-    onChange={event => setDraft(event.target.value)} onBlur={commit}
+  return <input className={clsx('ui-input cv-num ui-num', className)} type="number" inputMode="decimal" aria-label={label} value={draft} min={min} max={max} step={step} disabled={disabled}
+    onChange={event => setDraft(event.target.value)} onBlur={event => commit(event.currentTarget.value)}
     onKeyDown={event => {
       if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
-      else if (event.key === 'Escape') { setDraft(show(value)); event.currentTarget.blur(); }
+      else if (event.key === 'Escape') { event.currentTarget.value = show(value); event.currentTarget.blur(); }
     }} />;
 }
 

@@ -147,7 +147,7 @@ describe('settings sections render (SSR, both languages)', () => {
   it('queue: both limits with their ranges, no-limit switch and the fixed rules', () => {
     setup('zh-CN');
     const zh = page('queue');
-    for (const text of ['单次入队最多', '1–200，默认 20', '排队总数上限', '不限制', '不限制画布上的手动生成', '超出时被拒绝', '每批 64 MiB，整个队列 512 MiB', '不会自动重发']) expect(zh, text).toContain(text);
+    for (const text of ['单次入队最多', '1–200，默认 20', '排队总数上限', '不限制', '不限制工作台上的手动生成', '超出时被拒绝', '每批 64 MiB，整个队列 512 MiB', '不会自动重发']) expect(zh, text).toContain(text);
     setup('en-US', { queueMaxPendingItems: null });
     const en = page('queue');
     expect(en).toContain('Images per enqueue');
@@ -158,12 +158,12 @@ describe('settings sections render (SSR, both languages)', () => {
   it('queue: how long ended batches are kept (queue retention): 7 / 30 / 90 days or forever, 30 by default', () => {
     setup('zh-CN');
     const zh = page('queue');
-    for (const text of ['已结束的批次', '保留', '7 天', '30 天', '90 天', '永不清理', '图片仍在素材库']) expect(zh, text).toContain(text);
+    for (const text of ['已结束的批次', '保留', '7 天', '30 天', '90 天', '永不清理', '图片仍在画廊']) expect(zh, text).toContain(text);
     expect(zh).toMatch(/aria-checked="true"[^>]*>30 天|30 天<\/button>/);
     expect(zh).toMatch(/role="radio"[^>]*aria-checked="true"[^>]*>(?:<[^>]+>)*30 天/);
     setup('en-US', { queueRetentionDays: null });
     const en = page('queue');
-    for (const text of ['Ended batches', 'Keep', '7 days', '90 days', 'Forever', 'the images stay in the library']) expect(en, text).toContain(text);
+    for (const text of ['Ended batches', 'Keep', '7 days', '90 days', 'Forever', 'the images stay in the gallery']) expect(en, text).toContain(text);
     expect(en).toMatch(/role="radio"[^>]*aria-checked="true"[^>]*>(?:<[^>]+>)*Forever/);
   });
 
@@ -192,7 +192,7 @@ describe('settings sections render (SSR, both languages)', () => {
   it('canvas: preview, autocomplete, drop, five remembered modes, column widths and templates', () => {
     setup('zh-CN');
     const zh = page('canvas');
-    for (const text of ['生成时显示过程预览', '输入提示词时补全标签', '任何模式都能把图片拖到画布上载入', '跨次启动记住参数', '文生图', '图生图', '局部重绘', '放大', 'Director', '恢复默认宽度', '提示词模板', 'Realistic', '前缀：masterpiece,', '添加模板']) expect(zh, text).toContain(text);
+    for (const text of ['生成时显示过程预览', '输入提示词时补全标签', '任何模式都能把图片拖到工作台上载入', '跨次启动记住参数', '文生图', '图生图', '局部重绘', '放大', 'Director', '恢复默认宽度', '提示词模板', 'Realistic', '前缀：masterpiece,', '添加模板']) expect(zh, text).toContain(text);
     setup('en-US');
     const en = page('canvas');
     for (const text of ['Show a live preview while generating', 'Remember settings between launches', 'Prompt templates']) expect(en, text).toContain(text);
@@ -211,6 +211,7 @@ describe('settings sections render (SSR, both languages)', () => {
   it('appearance & language: the two languages (each in its own language) and reduce motion, no theme', () => {
     setup('en-US');
     const en = page('appearance');
+    expect(en).toContain('role="radiogroup" aria-label="Interface language"');
     expect(en).toContain('中文');
     expect(en).toContain('English');
     expect(en).toContain('Reduce motion');

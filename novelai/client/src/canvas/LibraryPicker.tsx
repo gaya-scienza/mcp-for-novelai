@@ -464,7 +464,7 @@ export function LibraryImagePicker({ open, anchor, onClose, purpose, mode = 'i2i
       {list.hasMore && <Button size="sm" variant="ghost" className="cv-lib-more" busy={list.loadingMore} onClick={list.loadMore}>{t('cv.lib.more')}</Button>}
     </div>
     <div className="cv-pop-foot">
-      <Button size="sm" variant="ghost" icon="library" onClick={() => { onClose(); openInLibrary({ view: { type: 'category', category: tab === 'references' ? 'references' : 'history' } }); }}>{t('cv.lib.browse')}</Button>
+      <Button size="sm" variant="ghost" icon="library" onClick={() => { onClose(); openInLibrary({ view: { type: 'category', category: tab === 'references' ? 'references' : 'history' } }); }}>{t(tab === 'references' ? 'cv.lib.browse' : 'onb.openLib')}</Button>
       {purpose === 'reference' && <Button size="sm" variant="primary" icon="plus" disabled={!picked.length} busy={busy === 'add'} onClick={() => void addPicked()} data-testid="cv-lib-add">{picked.length ? t('cv.lib.pick.addN', { n: picked.length }) : t('cv.lib.add')}</Button>}
     </div>
   </Popover>;

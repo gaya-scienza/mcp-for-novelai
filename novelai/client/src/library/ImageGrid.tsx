@@ -1,11 +1,14 @@
-import { memo, type CSSProperties, type MouseEvent } from 'react';
+import { memo, useState, type MouseEvent } from 'react';
 import clsx from 'clsx';
 import type { AssetItem } from '../asset-library/types';
 import { Checkbox, Icon, IconButton, MenuButton, Tag, type MenuEntry } from '../ui';
 import { formatTime, type useUiText } from '../ui/i18n';
 import type { LibraryApi } from './api';
 import { Thumb } from './Thumb';
-import { imageAspect, imageCreatedAt, imageSource, itemKey } from './model';
+import { REFERENCE_FOOT } from './grid-layout';
+import { useItemDetail } from './data';
+import { detailImage } from './ImageDetail';
+import { imageCreatedAt, imageSource, itemKey } from './model';
 import { itemTitle } from './present';
 import { preciseTypeLabel } from './reference-params';
 import { isPreciseReferenceType } from '../types';
@@ -19,41 +22,48 @@ export interface TileHandlers {
   collectEntries(item: AssetItem): MenuEntry[];
 }
 
-/**
- * One image of the grid (VirtualGrid.tsx renders the rows): the picture keeps its aspect ratio in a justified row.
- * The agent dot and the collection star always show; the selection box, the collect button and the time/size line
- * appear on hover (user decision 9). index: its place in the view's order (data-index).
- */
-export type TileProps = TileHandlers & { api: LibraryApi; item: AssetItem; index: number; selected: boolean; selecting: boolean; active: boolean; favorited: boolean; source: ReturnType<typeof imageSource>; t: ReturnType<typeof useUiText>['t'];
+/** Only a one- or two-picture plate needs more than the host's 384px preview. */
+function PlateImage({ api, item }: { api: LibraryApi; item: AssetItem }) {
+  const { data, isPending } = useItemDetail(api, item);
+  const src = data && detailImage(data)?.url;
+  const [failed, setFailed] = useState<string>();
+  if (isPending) return <span className="lib-thumb" data-state="loading" />;
+  if (!src || failed === src) return <Thumb api={api} item={item} />;
+  return <span className="lib-thumb" data-state="ready"><img src={src} alt="" decoding="async" draggable={false} onError={() => setFailed(src)} /></span>;
+}
+
+export type TileProps = TileHandlers & { api: LibraryApi; item: AssetItem; index: number; plate?: boolean; selected: boolean; selecting: boolean; active: boolean; favorited: boolean; source: ReturnType<typeof imageSource>; t: ReturnType<typeof useUiText>['t'];
   /** Its place in the grid (grid-layout.ts): a tile keeps its element when the layout changes, so focus and picture stay. */
   x: number; y: number; w: number; h: number };
-export const ImageTile = memo(function ImageTile({ api, item, index, selected, selecting, active, favorited, source, t, onOpen, onSelect, collectEntries, x, y, w, h }: TileProps) {
+export const ImageTile = memo(function ImageTile({ api, item, index, plate, selected, selecting, active, favorited, source, t, onOpen, onSelect, collectEntries, x, y, w, h }: TileProps) {
   const title = itemTitle(item);
   const width = Number(item.payload?.width), height = Number(item.payload?.height);
-  // A 参考图 shows its name, group and mode (精准 · 服装 / 氛围) instead of the time.
-  const reference = item.kind === 'reference_preset' ? referenceTileTag(item.payload, t) : '';
+  const reference = item.kind === 'reference_preset' ? [referenceTileTag(item.payload, t), item.payload.group].filter(Boolean).join(' · ') : '';
   const click = (event: MouseEvent) => {
     if (event.shiftKey) { event.preventDefault(); onSelect(item, 'range'); return; }
     if (selecting || event.metaKey || event.ctrlKey) { event.preventDefault(); onSelect(item, 'toggle'); return; }
     onOpen(item);
   };
-  return <div className={clsx('lib-tile', selected && 'is-sel', active && 'is-active')} style={{ '--ar': imageAspect(item), transform: `translate(${x}px, ${y}px)`, width: w, height: h } as CSSProperties} data-testid={`tile-${item.id}`} data-key={itemKey(item)} data-index={index}>
+  return <div className={clsx('lib-tile', selected && 'is-sel', active && 'is-active')} style={{ left: x, top: y, width: w }} data-testid={`tile-${item.id}`} data-key={itemKey(item)} data-index={index}>
     <button type="button" className="lib-tile-open" aria-label={t('tile.open', { name: title })} aria-pressed={selecting ? selected : undefined} onClick={click}>
-      <Thumb api={api} item={item} alt="" />
+      <span className="lib-tile-picture" style={{ height: h }}>
+        {plate ? <PlateImage api={api} item={item} /> : <Thumb api={api} item={item} />}
+        {source.kind === 'agent' && <i className="lib-tile-src" title={t('tile.fromAgent', { name: source.label })} aria-label={t('tile.fromAgent', { name: source.label })} />}
+        {item.archived && <span className="lib-tile-arch"><Tag>{t('lib.archivedBadge')}</Tag></span>}
+      </span>
+      {reference && <span className="lib-tile-caption" style={{ height: REFERENCE_FOOT }} title={`${title}\n${reference}`}>
+        <b>{title}</b><span>{reference}</span>
+      </span>}
     </button>
-    <span className="lib-tile-ov" aria-hidden="true" />
+    {(selected || active) && <i className="ui-kado" aria-hidden="true" />}
     <span className="lib-tile-tl"><Checkbox variant="overlay" checked={selected} label={t('tile.select')} onChange={() => onSelect(item, 'toggle')} /></span>
-    {!selecting && <span className="lib-tile-tr">
-      <MenuButton label={t('tile.collect')} placement="bottom-end" entries={collectEntries(item)}>{trigger => <IconButton {...trigger} tone="overlay" size="sm" icon={favorited ? 'starFill' : 'star'} label={t('tile.collect')} />}</MenuButton>
+    {(!selecting || favorited) && <span className={clsx('lib-tile-tr', favorited && 'lib-tile-fav')} title={favorited ? t('tile.collected') : undefined}>
+      {selecting ? <Icon name="starFill" size={14} /> : <MenuButton label={t('tile.collect')} placement="bottom-end" entries={collectEntries(item)}>{trigger => <IconButton {...trigger} size="sm" icon={favorited ? 'starFill' : 'star'} label={t('tile.collect')} />}</MenuButton>}
     </span>}
-    {reference ? <span className="lib-tile-name" aria-hidden="true"><b>{title}</b><span className="lib-tile-name-sub"><Tag tone="accent">{reference}</Tag>{item.payload?.group ? <span>{String(item.payload.group)}</span> : null}</span></span>
-    : <span className="lib-tile-bl" aria-hidden="true">
+    {!reference && <span className="lib-tile-bl" aria-hidden="true">
       <span>{formatTime(imageCreatedAt(item))}</span>
       {width > 0 && height > 0 && <span className="ui-num">{width}×{height}</span>}
       {source.kind === 'agent' && <span className="lib-tile-agent">{source.label}</span>}
     </span>}
-    {source.kind === 'agent' && <i className="lib-tile-src" title={t('tile.fromAgent', { name: source.label })} aria-label={t('tile.fromAgent', { name: source.label })} />}
-    {favorited && <span className="lib-tile-fav" title={t('tile.collected')}><Icon name="starFill" size={14} /></span>}
-    {item.archived && <span className="lib-tile-arch"><Tag>{t('lib.archivedBadge')}</Tag></span>}
   </div>;
 });

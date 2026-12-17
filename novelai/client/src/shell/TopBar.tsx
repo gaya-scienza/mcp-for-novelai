@@ -1,14 +1,14 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import clsx from 'clsx';
-import { BrandMark, Dot, Icon, IconButton, MenuButton, Tooltip } from '../ui';
-import { formatNumber, useUiText, type UiLang } from '../ui/i18n';
-import type { UiStringKey } from '../ui/strings';
+import { BrandMark, Icon, IconButton, MenuButton, Tooltip } from '../ui';
+import { formatNumber, useUiText } from '../ui/i18n';
 import { useAppStore } from '../store';
 import { getWorkspaceRuntime, subscribeWorkspaceRuntime } from '../workspace/runtime';
 import type { WorkspaceController } from '../workspace/controller';
 import { isBatchTerminal, type BatchJob } from '../workspace/batch-types';
-import { queueRunning, useQueueView, type QueueMonitor } from '../workspace/queue-monitor';
-import type { ShellPage, ShellRoute } from './route';
+import { batchCounts, batchGroup, STATUS_TEXT } from '../queue/model';
+import { useQueueView, type QueueMonitor } from '../workspace/queue-monitor';
+import { SPACES, type ShellRoute } from './route';
 import { WindowControls } from './WindowControls';
 import { updateUiState } from './update-state';
 
@@ -18,9 +18,11 @@ import { updateUiState } from './update-state';
  */
 export function queueSummary(batches: readonly BatchJob[]) {
   const active = batches.filter(batch => !isBatchTerminal(batch.status));
-  const current = active.find(batch => ['running', 'pausing', 'cancelling'].includes(batch.status)) ?? active.at(-1);
-  const done = current ? current.items.filter(item => ['succeeded', 'failed', 'unknown', 'cancelled', 'skipped'].includes(item.status)).length : 0;
-  return { active: active.length, running: queueRunning(batches), done, total: current?.count ?? 0 };
+  const current = active.find(batch => batchGroup(batch.status) === 'active') ?? active.at(-1);
+  const counts = current && batchCounts(current);
+  const issue = counts?.unknown ? 'q.flag.unknown' : counts?.failed ? 'q.flag.failed'
+    : !current && ['partial', 'blocked'].includes(batches[0]?.status) ? STATUS_TEXT[batches[0].status] : null;
+  return { active: active.length, running: !!current && batchGroup(current.status) === 'active', done: counts?.ended ?? 0, total: current?.count ?? 0, issue } as const;
 }
 
 const noController = () => () => {};
@@ -31,12 +33,6 @@ export function useAgentDraftPending() {
   const view = useSyncExternalStore(controller ? controller.subscribe : noController, controller ? controller.getView : emptyView, emptyView);
   return !!view?.draft && view.draft.origin !== 'client';
 }
-
-const NAV: Array<{ page: ShellPage; label: UiStringKey }> = [
-  { page: 'library', label: 'nav.library' },
-  { page: 'canvas', label: 'nav.canvas' },
-  { page: 'queue', label: 'nav.queue' },
-];
 
 export interface TopBarProps {
   route: ShellRoute;
@@ -51,12 +47,14 @@ export function TopBar({ route, onNavigate, onOpenAccount, monitor, capture = fa
   const { t, lang } = useUiText();
   const account = useAppStore(state => state.account);
   const refreshAccount = useAppStore(state => state.refreshAccount);
-  const refreshSettings = useAppStore(state => state.refreshSettings);
   const updateInfo = useAppStore(state => state.updateInfo);
   const updateProgress = useAppStore(state => state.updateProgress);
   const updateNotice = useAppStore(state => state.updateNotice);
   const update = updateUiState(updateProgress, updateInfo?.hasUpdate ? updateInfo.latestVersion : undefined);
-  const queue = queueSummary(useQueueView(monitor).batches);
+  const view = useQueueView(monitor);
+  const queue = queueSummary(view.batches);
+  const issue = view.error ? 'q.readFailed' : queue.issue;
+  const activityTip = issue ?? (queue.running ? 'top.queueRunning' : queue.active ? 'top.queueWaiting' : 'top.queueIdle');
   const draftPending = useAgentDraftPending();
 
   // Opus balances refresh every minute while the window is visible (moved from the old title bar).
@@ -66,33 +64,10 @@ export function TopBar({ route, onNavigate, onOpenAccount, monitor, capture = fa
     return () => window.clearInterval(timer);
   }, [capture, account.hasToken, account.tierLevel, refreshAccount]);
 
-  const setLanguage = async (next: UiLang) => {
-    if (next === lang) return;
-    const code = next === 'zh' ? 'zh-CN' : 'en-US';
-    if (capture) { useAppStore.setState(state => ({ settings: state.settings ? { ...state.settings, language: code } : state.settings })); return; }
-    await window.naiDesktop.setSetting('language', code);
-    await refreshSettings();
-  };
-
   const anlas = typeof account.anlasBalance === 'number' ? formatNumber(account.anlasBalance, lang) : '—';
   return <header className="ui-scope as-topbar">
-    <div className="as-brand"><BrandMark size={18} /><span>{t('app.name')}</span></div>
-    <nav className="as-nav" aria-label={t('nav.main')}>
-      {NAV.map(item => {
-        const current = route === item.page;
-        const button = <button key={item.page} type="button" className={clsx('as-nav-item', current && 'is-on')} aria-current={current ? 'page' : undefined} onClick={() => onNavigate(item.page)}>
-          <span>{t(item.label)}</span>
-          {item.page === 'canvas' && draftPending && <i className="as-nav-badge" aria-label={t('top.draftTip')} />}
-          {item.page === 'queue' && queue.active > 0 && <span className="as-live-pill" data-testid="queue-live"><Dot tone="agent" live={queue.running} />{t('top.queueProgress', { done: queue.done, total: queue.total })}</span>}
-        </button>;
-        // The wrapper stays in place whether or not a hint shows (no remount of the button when batches come and go). On
-        // the queue page itself the hint would only cover the batch title below it (review rework 4b2).
-        if (item.page === 'queue') return <Tooltip key={item.page} content={t(queue.running ? 'top.queueRunning' : 'top.queueWaiting')} placement="bottom" disabled={queue.active === 0 || current}>{button}</Tooltip>;
-        if (item.page === 'canvas') return <Tooltip key={item.page} content={t('top.draftTip')} placement="bottom" disabled={!draftPending}>{button}</Tooltip>;
-        return button;
-      })}
-    </nav>
-    <div className="as-top-right">
+    <div className="as-masthead">
+      <div className="as-brand"><BrandMark size={23} />{t('app.name')}</div>
       {updateNotice && !updateInfo?.hasUpdate && <MenuButton label={t(updateNotice.kind === 'updated' ? 'top.updated' : 'top.updateIncomplete', { version: updateNotice.to })} placement="bottom-end" entries={[
         { id: 'notes', icon: 'external', label: t('top.updatedNotes'), onSelect: () => { void window.naiDesktop.openExternal(updateNotice.releaseUrl); } },
         { id: 'details', icon: 'info', label: t('top.updateDetails'), onSelect: () => onNavigate('settings') },
@@ -106,17 +81,30 @@ export function TopBar({ route, onNavigate, onOpenAccount, monitor, capture = fa
         { id: 'later', icon: 'clock', label: t('top.updateLater'), onSelect: () => useAppStore.getState().dismissUpdate() },
         { id: 'ignore', icon: 'x', label: t('top.updateIgnore'), onSelect: () => { void useAppStore.getState().ignoreUpdate(updateInfo.latestVersion!).catch(() => undefined); } },
       ]}>{trigger => <button type="button" className="as-update-pill" data-testid="update-pill" {...trigger}><Icon name={update.busy ? 'download' : updateProgress?.phase === 'failed' ? 'alert' : 'sparkle'} size={14} />{update.pill ? t(update.pill.key, update.pill.params) : t('top.update', { version: updateInfo.latestVersion! })}</button>}</MenuButton>}
+    </div>
+    <nav className="as-nav" aria-label={t('nav.main')}>
+      {SPACES.map(page => {
+        const pending = page === 'canvas' && draftPending;
+        const button = <button key={page} type="button" className="as-nav-item" data-nav={page} aria-current={route === page ? 'page' : undefined} onClick={() => onNavigate(page)}>
+          {t(`nav.${page}`)}{pending && <i className="as-nav-badge" />}
+        </button>;
+        return page === 'canvas' ? <Tooltip key={page} content={t('top.draftTip')} placement="bottom" disabled={!pending}>{button}</Tooltip> : button;
+      })}
+    </nav>
+    <div className="as-top-right">
+      <Tooltip placement="bottom" content={t(activityTip)} disabled={route === 'queue'}>
+        <button type="button" className={clsx('as-activity', issue && 'is-alert')} data-nav="queue" aria-current={route === 'queue' ? 'page' : undefined} onClick={() => onNavigate('queue')}>
+          <Icon name={issue ? 'alert' : 'activity'} size={17} />{t('nav.queue')}
+          {queue.active > 0 && <span className="ui-num" data-testid="queue-live">{t('top.queueProgress', { done: queue.done, total: queue.total })}</span>}
+        </button>
+      </Tooltip>
       <Tooltip placement="bottom" content={account.hasToken ? `${t('top.anlasTip', { tier: account.tierName ?? 'NovelAI', n: anlas })}${account.stale ? ` · ${t('top.anlasStale')}` : ''}` : t('top.notConnectedTip')}>
         <button type="button" className={clsx('as-anlas', !account.hasToken && 'is-off', account.stale && 'is-stale')} onClick={onOpenAccount}>
           <Icon name="bolt" size={14} />
           {account.hasToken ? <><b className="ui-num">{anlas}</b><span>Anlas</span></> : <span>{t('top.notConnected')}</span>}
         </button>
       </Tooltip>
-      {/* Two plain toggle buttons (Tab reaches both; the pressed one is the current language). */}
-      <div className="as-langsw" role="group" aria-label={t('top.lang')}>
-        {(['zh', 'en'] as const).map(value => <button key={value} type="button" aria-pressed={lang === value} className={clsx(lang === value && 'is-on')} onClick={() => void setLanguage(value)} lang={value === 'zh' ? 'zh-CN' : 'en'}>{t(value === 'zh' ? 'top.langZh' : 'top.langEn')}</button>)}
-      </div>
-      <IconButton icon="settings" label={t('nav.settings')} active={route === 'settings'} onClick={() => onNavigate('settings')} />
+      <IconButton icon="settings" data-nav="settings" aria-current={route === 'settings' ? 'page' : undefined} label={t('nav.settings')} active={route === 'settings'} onClick={() => onNavigate('settings')} />
       <WindowControls />
     </div>
   </header>;

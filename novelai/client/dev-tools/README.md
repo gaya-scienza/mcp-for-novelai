@@ -83,7 +83,7 @@ clamps it to the screen's work area (the result reports what was applied).
 ## ui — drive the window through DevTools
 
 ```sh
-node dev-tools/ui.mjs route library --port 9333                    # library | canvas | queue | settings (clicks the top bar, then moves the pointer off it)
+node dev-tools/ui.mjs route library --port 9333                    # library | canvas | materials | queue | settings (clicks the top bar, then moves the pointer off it)
 node dev-tools/ui.mjs click '[data-testid^="tile-"] button.lib-tile-open' --port 9333 [--nth 0] [--modifiers Meta] [--double] [--right] [--force]
 node dev-tools/ui.mjs click 'button.lib-tile-open' --nth 2 --port 9333   # the THIRD visible tile: --nth counts visible matches from 0
 node dev-tools/ui.mjs click-text 取消 --port 9333 --within '[role="dialog"]' [--exact]

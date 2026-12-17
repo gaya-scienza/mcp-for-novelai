@@ -9,7 +9,7 @@ export const LEGACY_STRINGS = {
   'hp.title': ['恢复已保存的参数', 'Restore saved parameters'],
   'hp.adopt': ['采用配方', 'Adopt recipe'],
   'hp.review': ['核对试稿配方', 'Review proof recipe'],
-  'hp.adopted': ['已采用试稿配方', 'Proof recipe adopted'],
+  'hp.adopted': ['已采用 B 的参数', 'Adopted B’s settings'],
   'hp.undoAdoption': ['撤销采用', 'Undo adoption'],
   'hp.undoAdoptionTip': ['撤销最近采用的配方（手稿改动前可用）', 'Undo the last adoption until the next edit'],
   'hp.adoptionUndone': ['已撤销采用，恢复原手稿', 'Adoption undone. Your previous draft is back.'],
