@@ -7,10 +7,10 @@
 
 [下载](https://github.com/lwyq1209/mcp-for-novelai/releases/latest) · [MCP 工具](docs/mcp-tools.md) · [`nai` 命令行](docs/cli.md) · [更新记录](CHANGELOG.md)
 
-![队列页：nai 命令行入队的批次正在出图，Claude Code 和 Codex 的批次排在后面，手动出的图在下方](docs/images/queue.png)
+![活动页：nai 命令行入队的 cafe-scene 批次正在出图，Claude Code 和 Codex 的批次排在后面，已完成的 Claude Code 批次在下方](docs/images/queue.png)
 
-*所有图走同一个队列：终端里用 `nai` 入队的批次正在出图，Claude Code 和 Codex 通过 MCP 入队的批次排在后面，画布上手动出的图
-在下方。*
+*所有图走同一个队列：终端里用 `nai` 入队的 `cafe-scene` 批次正在出图（3 / 6），Claude Code 和 Codex 通过 MCP 入队的批次
+排在后面，已完成的 `style-tests` 批次在下方。*
 
 ## 两种用法：MCP 和 `nai`
 
@@ -72,13 +72,21 @@ nai queue result 0641ccfd-…
 {"status":"enqueued","batchId":"0641ccfd-1cb4-48ef-99aa-4fdfd2f6bb12","count":6}
 ```
 
+想要一步完成准备、入队、等待并保存原图，直接用 `nai generate -f draft.json -o portrait.png`；要一次抽 4 张打包成
+ZIP，用 `nai generate -f draft.json --count 4 -o picks.zip`。配好[默认风格预设](docs/cli.md#styles-and-generation)
+后，草稿里只需写场景、角色和尺寸。每次调用都会新建批次（除非传 `--key`），中断后可用 `nai generate resume <key>` 续传
+到原定路径。草稿或命令行都可以直接指定本地文件、已保存参考图或历史图作为源图与精确参考：
+`nai generate --scene "rain" --source ./crop.png --ref "MK III" -o result.png`。
+
 再举几个：
 
 ```sh
 nai tags "looking at viewer"        # 标签的 Danbooru 信息：规范名、作品数、wiki
 nai ref add armor.png --name "MK III" --type outfit   # 把一张图存成可复用的参考图
 nai asset recipe 2ce58f34-… --replay -o replay.json   # 按当次的输入图原样重做一张图
-nai workspace read                  # 画布上现在有什么；图片存成文件
+nai batch prepare -f plan.json -o prepared.json --jobs 4   # 并发准备命名批次
+nai queue export <batchId> -f prepared.json --out ./views --zip   # 不重复入队，导出原图、manifest 和 ZIP
+nai workspace read                  # 工作台上现在有什么；图片存成文件
 nai call asset_library @args.json   # 用 JSON 参数调用任意工具的任意操作
 nai skill                           # 与已安装版本对应的 Agent 使用指南
 ```
@@ -91,11 +99,11 @@ nai skill                           # 与已安装版本对应的 Agent 使用�
 | `material_library` | `nai material …` | 提示词素材：标签、组合、心得；搜索标签；标签封面 |
 | `tag_details` | `nai tags` | 标签的 Danbooru 信息：规范名、别名、作品数、wiki、共现标签 |
 | `prepare_recipe` | `nai prepare` | 冻结一份配方（文生图、图生图、局部重绘、增强、放大、Director），读回实际生效的输入 |
-| `enqueue_recipes` | `nai enqueue` | **出图**：把冻结的配方放进队列（付费，不再确认） |
+| `enqueue_recipes` | `nai enqueue`、`nai generate` | **出图**：把冻结的配方放进队列（付费，不再确认） |
 | `list_queue` | `nai queue list` | 队列：各状态的数量和前 8 个批次，Agent 和手动的都在内 |
 | `read_queue` | `nai queue read` | 一个批次：状态、进度、已保存的图片；可以等到它出完 |
 | `get_queue_result` | `nai queue result` | 查看一张已保存的图，或整批结果的缩略图 |
-| `read_workspace` | `nai workspace read` | 画布的状态和画布上的图片 |
+| `read_workspace` | `nai workspace read` | 工作台的状态和工作台上的图片（`Share with Agent`） |
 
 只有 `enqueue_recipes` 会开始出图。`read_workspace` 只读取画布，不出图也不改画布；批次的暂停、继续和取消在应用的
 队列页里操作。没有专门命令的操作都可以用 `nai call <tool>` 调用。详见 [MCP 工具参考](docs/mcp-tools.md)和
@@ -111,65 +119,81 @@ Agent 能用它们做什么：
 - **画布上有的都能用**：V5 Full 的 High / Medium 档位、增强 Max✨，以及取自参考图、历史图片或本地文件的精确参考
   （角色、风格、服装）。
 - **出完图收尾**：把一次出图存进它自己的项目，把图片归入收藏夹，把标签、组合、心得存成素材，写好风格预设并配上
-  样图，给图片打码导出不带元数据的 JPG。
+  样图，给图片打码导出不带元数据的 PNG、WebP 或 JPG。
 
 ## 应用里
 
-### 素材库
+全新的 **Kado** 界面提供宣纸浅色（**Paper**）与玄墨深色（**Sumi**）双主题、玉石折页品牌图标，以及五个专注视图：
+**画廊（Gallery）**、**工作台（Workbench）**、**素材（Materials）**、**活动（Activity）**和**设置（Settings）**。
 
-![素材库：按天分组的历史图片，其中一张在详情抽屉里打开，显示它的提示词、设置和出图的 Agent](docs/images/library.png)
+### 画廊
 
-首页。按天分组的历史图片、参考图和提示词素材，支持搜索、筛选（模式、模型、日期、来源、归档）、收藏夹、项目、
-版本历史和多选。图片的详情抽屉里是它当时的提示词和设置、是谁出的图，任何一项都可以送回画布。删除的条目进入**最近
-删除**，保留 30 天。
+| 全部作品 | 单图阅读器与配方抽屉 |
+| --- | --- |
+| ![画廊：按原比例混排的作品网格，覆盖各项目与收藏夹](docs/images/library.png) | ![画廊阅读器：单图展示、下方显示出图 Agent、模型与种子，右侧为 Prompt / Settings / Info 抽屉](docs/images/library-reader.png) |
+
+首页。作品按原始长宽比混排，可展开左侧**目录（Directory）**切换项目、收藏夹与**最近删除**（保留 30 天），支持搜索、
+筛选（模式、模型、日期、来源、归档）、多选批处理与版本历史。点开任意图片进入沉浸式阅读器，查看提示词、设置、输入快照和
+出图来源，也可以直接 **Reuse** 或 **Compare in Workbench**。
+
+### 工作台
+
+| 纸墨浅色（Paper） | 玄墨深色（Sumi） |
+| --- | --- |
+| ![Paper 浅色主题工作台：左侧 ProofStrip 胶片栏、中间咖啡馆主图，右侧 Manuscript 配方台含无损标签筹码与画师权重推子](docs/images/canvas.png) | ![Sumi 深色主题工作台：同样的 Manuscript 配方台、无损标签筹码、Warm watercolor 画师推子与左侧 ProofStrip](docs/images/theme-sumi.png) |
+
+手动工作台，支持 **Txt2Img**、**Img2Img**、**Inpaint** 和 **Post**（增强 1×、2×，V5 上还有 Max✨；放大；Director 工具：
+去背景、线稿、草图、上色、表情、整理）。右侧 **Manuscript** 配方台可在 **Tags** 与原始 **Text** 间无损切换：就地编辑带权
+重标签筹码、直接拖动已启用风格预设的**画师权重推子**、定位角色坐标，在底部精简参数抽屉里调整采样参数。
+
+左侧实时 **ProofStrip** 胶片栏并排保留近期出图，支持只读 **A/B 对比**、单步可撤销 **adopt**，以及 **Share with Agent**
+交接。模型覆盖 NovelAI Diffusion V3 到 V5（含 V5 Full High / Medium 档位）、V4.5 与 V5 精确参考（角色、风格、角色与
+风格；V5 另有服装），以及支持氛围参考的模型的氛围参考。Agent 可以读取工作台并把当前稿直接出图，但不修改工作台。
+
+![局部重绘：源图上涂出的蒙版、右侧 closed eyes 与 gentle smile 标签筹码以及启用中的画师推子](docs/images/inpaint.png)
 
 ### 风格预设
 
-![风格预设：带权重和开关的画师列表、属于这个风格的负面词和样图](docs/images/style-preset.png)
+![风格预设：Warm watercolor 的样图、Use in Workbench 按钮、应用后的风格文本以及带权重和开关的画师列表](docs/images/style-preset.png)
 
-一个风格不只是一段提示词。预设里存着画师列表（每位有权重和开关）、属于这个风格的负面词、推荐的采样设置、备注，以及
-最多六张带标签的样图。在画布上选中就套用，Agent 按 id 套用。
+一个风格不只是一段提示词。预设里存着画师列表（每位有权重和开关）、属于这个风格的负面词、独立的去文字负面词与正向词
+（允许文字时自动跳过）、推荐的采样设置、备注，以及最多六张带标签的样图。点 **Use in Workbench** 即可套用，Agent 也可
+按 id 套用。
 
-### 画布
+### 活动（同一个队列）
 
-| 文生图 | 局部重绘，蒙版直接画在图上 |
-| --- | --- |
-| ![文生图出图后的画布，下方是最近出的图](docs/images/canvas.png) | ![局部重绘：在源图上涂出的蒙版](docs/images/inpaint.png) |
-
-手动工作台，支持文生图、图生图、局部重绘和后期：增强（1×、2×，V5 上还有 Max✨）、放大、Director 工具（去背景、线稿、
-草图、上色、表情、整理）。模型从 NovelAI Diffusion V3 到 V5，V5 Full 可切换 High / Medium 生成档位。V4.5 和 V5 支持
-精确参考（角色、风格、角色与风格；V5 还有服装），支持氛围参考的模型可以用氛围参考。Agent 可以读取画布并把画布上的稿
-直接出图，但不修改画布。
-
-### 同一个队列
-
-Agent 和画布的每张图都按顺序走同一个队列（本页最上面那张图）。可以按批次暂停、继续、取消。一张图失败或结果未知不会
+Agent 和工作台的每张图都按顺序走同一个队列（本页最上面那张图）。可以按批次暂停、继续、取消。一张图失败或结果未知不会
 卡住任何人：只标记这一张（不会重发），队列接着往下出；NovelAI 回复「请求过多」时会在约一分钟内自动重发；应用重启后，
 没出完的批次自动接着出。
 
 ### 打码导出
 
-![打码导出：在图片的一部分上涂了马赛克，右侧是导出设置](docs/images/censor.png)
+![打码导出：在图片的一部分上涂了马赛克，右侧是画笔/套索/橡皮、马赛克参数和 PNG/WebP/JPG 无损导出设置](docs/images/censor.png)
 
-在图上涂出要遮住的区域，用马赛克、模糊、纯黑或纯白盖住，导出完全不带元数据的 JPG：没有提示词、没有出图设置、没有
-EXIF，也没有 NovelAI 的隐藏数据。可以一张一张导，也可以一次最多 100 张；素材库里的原图只读不改。Agent 用
-`asset_library` 的 `censor`（`nai asset censor`）做同样的事。
+在图上涂出要遮住的区域，用马赛克、模糊、纯黑或纯白盖住，导出完全不带元数据的 24 位无损 PNG（默认）、无损 WebP 或 4:4:4
+高保真 JPG：没有提示词、没有出图设置、没有 EXIF，也没有 NovelAI 的隐藏数据。可以一张一张导，也可以一次最多 100 张；素材库里
+的原图只读不改。Agent 用 `asset_library` 的 `censor`（`nai asset censor`）做同样的事。
 
-### 标签和参考图
+### 参考图和标签
 
-![带封面的标签素材、标签的 Danbooru 信息和组合托盘](docs/images/tags.png)
+![素材 › 参考图：按分组整理的统一参考图库，顶部支持 Outfit / Character / Style / Character + style / Vibe transfer 筛选](docs/images/references.png)
+
+原先的导入图已统一收敛进**素材 › 参考图（References）**：想反复用的 PNG、JPEG、WebP 图片按分组整理，带着参考类型和
+强度；工作台和 Agent 都能拿它当精确参考，或当图生图、局部重绘和后期的源图（支持 `--source` / `--ref` 直传本地文件）。
+新出的历史图片还会记下当次用到的源图、蒙版和参考图快照。
+
+![素材 › 标签：带封面的标签列表、右侧详情面板，以及展开了三个标签的组合托盘](docs/images/tags.png)
 
 查标签的规范名、别名、作品数、wiki 和常一起出现的标签；按英文前缀搜标签（装了可选词典后也能用中文词搜）。留下来的
-标签成为素材，可以配封面图。想反复用的 PNG、JPEG、WebP 图片存成**参考图**，按分组整理，带着参考类型和强度；画布和
-Agent 都能拿它当精确参考，或当图生图、局部重绘和后期的源图。新出的历史图片还会记下当次用到的源图、蒙版和参考图。
+标签成为带封面的素材，可以放进底部**组合托盘（Combo tray）**保存为组合或一键应用到工作台。
 
 ### 其它
 
+- **Kado 双主题**：顶栏随时在**纸墨浅色（Paper）**与**玄墨深色（Sumi）**之间切换，配 macOS 原生红绿灯标题栏及中英文界面。
 - **更新**：应用自己发现新版本；点「更新并重启」后，它核对发布的签名并原地替换自己（见[更新](#更新)）。
 - **备份**：自动备份，以及可在别的电脑上恢复的 `.naisbackup` 导出；自动备份从不包含 API token。
-- 中文、英文界面，深色主题。
 
-截图为英文界面，图片是合成的示例图，由本地的 NovelAI 替身服务生成。
+截图为英文界面，图片是合成的示例图，由本地的 NovelAI 替身服务生成（标签预览未联网查询 Danbooru）。
 
 ## 快速开始
 
@@ -259,7 +283,7 @@ Windows 上也可以双击 `novelai\scripts\start-client.cmd`）。详见[构建
 macOS 上经由 LaunchServices 在后台启动；Windows 上在 Agent 的进程树之外启动（WMI），关掉 Agent 的终端不会带走应用；
 Linux 上作为脱离的进程启动。
 
-![设置 › MCP 接入：最近的连接、所选 Agent 的命令和工具列表](docs/images/settings-mcp.png)
+![设置 › MCP 接入：来自 codex、Claude Code、nai-cli 与 Pi 的最近连接、所选 Agent 的命令和 9 个工具](docs/images/settings-mcp.png)
 
 <details>
 <summary><b>各客户端的配置</b>（Claude Code、Cursor、Codex、Pi、DeepSeek Harness 及其它）</summary>

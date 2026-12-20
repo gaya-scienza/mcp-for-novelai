@@ -8,10 +8,10 @@ recipes, queues images and organises your library, while you watch, steer and pa
 
 [Download](https://github.com/lwyq1209/mcp-for-novelai/releases/latest) · [MCP tools](docs/mcp-tools.md) · [The `nai` command line](docs/cli.md) · [Changelog](CHANGELOG.md)
 
-![The queue page: a batch queued from the nai command line is running, batches from Claude Code and Codex wait behind it, and images made by hand are below](docs/images/queue.png)
+![The Activity page: a cafe-scene batch queued from the nai command line is running, batches from Claude Code and Codex wait behind it, and a finished Claude Code batch is below](docs/images/queue.png)
 
-*One queue for everyone: a batch from `nai` in a terminal is running, batches that Claude Code and Codex queued over MCP
-wait behind it, and the images made by hand on the canvas are below.*
+*One queue for everyone: a `cafe-scene` batch from `nai` in a terminal is running (3 of 6), batches that Claude Code and
+Codex queued over MCP wait behind it, and a finished `style-tests` batch is below.*
 
 ## Two ways to drive it: MCP and `nai`
 
@@ -88,7 +88,9 @@ A few more:
 nai tags "looking at viewer"        # Danbooru facts: canonical name, post count, wiki
 nai ref add armor.png --name "MK III" --type outfit   # keep an image as a reusable reference
 nai asset recipe 2ce58f34-… --replay -o replay.json   # remake an image with the exact inputs it was made from
-nai workspace read                  # what is on the canvas now; images saved as files
+nai batch prepare -f plan.json -o prepared.json --jobs 4   # prepare a named batch concurrently
+nai queue export <batchId> -f prepared.json --out ./views --zip   # export originals, manifest and ZIP without re-enqueueing
+nai workspace read                  # what is on the workbench now; images saved as files
 nai call asset_library @args.json   # any action of any tool, with JSON arguments
 nai skill                           # the agent guide for the installed version
 ```
@@ -105,7 +107,7 @@ nai skill                           # the agent guide for the installed version
 | `list_queue` | `nai queue list` | The queue: counts by status and the first 8 batches, agent and manual ones |
 | `read_queue` | `nai queue read` | One batch: status, progress, saved images; can wait until it is done |
 | `get_queue_result` | `nai queue result` | View one saved image, or a batch's results as thumbnails |
-| `read_workspace` | `nai workspace read` | The canvas's state and its images |
+| `read_workspace` | `nai workspace read` | The workbench's state and its images (`Share with Agent`) |
 
 Only `enqueue_recipes` starts generation. `read_workspace` only reads the canvas; batches are paused, resumed and
 cancelled on the queue page of the app. `nai call <tool>` reaches every action that has no command of its own.
@@ -124,72 +126,95 @@ What an agent can do with them:
 - **Use what the canvas has**: V5 Full at High or Medium effort, Enhance Max✨, and precise references (character,
   style, outfit) taken from reference images, history images or local files.
 - **Tidy up afterwards**: save a run into its own project, file images into collections, keep tags, combos and notes
-  as materials, write style presets with their sample images, and censor an image into a metadata-free JPG.
+  as materials, write style presets with their sample images, and censor an image into a metadata-free PNG, WebP or JPG.
 
 ## In the app
 
-### Library
+The redesigned **Kado** interface pairs a paper-and-ink light theme (**Paper**) with a deep slate dark theme (**Sumi**),
+a jade folded-plate app mark, and five focused views: **Gallery**, **Workbench**, **Materials**, **Activity** and
+**Settings**.
 
-![The library: history images by day, with one image open in the detail drawer showing its prompt, its settings and the agent that made it](docs/images/library.png)
+### Gallery
 
-The home page. History images by day, reference images and prompt materials, with search, filters (mode, model, date,
-source, archived), collections, projects, version history and multi-select. An image's drawer shows the prompt and
-settings it was made with and who made it, and sends any of it back to the canvas. Deleted items go to **Recently
-deleted** for 30 days.
+| All works | Reader with prompt, settings and info |
+| --- | --- |
+| ![The gallery: works laid out in their natural aspect ratios across projects and collections](docs/images/library.png) | ![Gallery reader: a single image with its agent badge, model and seed below, and its Prompt, Settings and Info drawer on the right](docs/images/library-reader.png) |
+
+The home page. Works are displayed in their natural aspect ratios with a collapsible **Directory** sidebar for projects,
+collections and **Recently deleted** (kept 30 days), plus search, filters (mode, model, date, source, archived), batch
+selection and version history. Click any image to open the full-screen reader with its prompt, settings, input snapshot
+and who made it — or jump straight into **Reuse** and **Compare in Workbench**.
+
+### Workbench
+
+| Paper (light) | Sumi (dark) |
+| --- | --- |
+| ![Workbench in Paper light theme: proof strip on the left, cafe illustration in the center, and the Manuscript Recipe Deck with lossless tag chips and artist weight faders on the right](docs/images/canvas.png) | ![Workbench in Sumi dark theme: the same Manuscript layout with lossless tag chips, Warm watercolor artist faders, and proof strip](docs/images/theme-sumi.png) |
+
+A manual workbench for **Txt2Img**, **Img2Img**, **Inpaint** and **Post** (Enhance 1×, 2×, and Max✨ on V5; Upscale;
+Director tools: remove background, line art, sketch, colorize, emotion and declutter). The right-hand **Manuscript**
+Recipe Deck switches between **Tags** and raw **Text** without losing formatting or spans: edit weighted tag chips in
+place, drag **artist weight faders** directly on an active style preset, place characters, and tune sampling in the
+compact footer drawer.
+
+On the left, the live **ProofStrip** keeps recent results side by side with read-only **A/B compare**, single-step
+undoable **adopt**, and **Share with Agent** handoff. NovelAI Diffusion V3 to V5 are supported, including the High /
+Medium effort switch of V5 Full, precise references (character, style, character & style; outfit on V5) on V4.5 and V5,
+and Vibe references on the models that have them. Agents read the workbench and can generate what it holds; they do not
+edit it.
+
+![Inpaint in Workbench: a mask painted over the subject with closed eyes and gentle smile tag chips and active artist faders on the right](docs/images/inpaint.png)
 
 ### Style presets
 
-![A style preset: its artists with weights and on/off switches, the negative text of the style and its sample images](docs/images/style-preset.png)
+![A style preset: Warm watercolor with its sample image, Use in Workbench button, applied style text, and artists with weights and on/off switches](docs/images/style-preset.png)
 
 A style is more than a prompt. A preset keeps its artists (each with a weight and an on/off switch), the negative text
-that belongs to the style, recommended sampling settings, notes and up to six labelled sample images. Choosing one on
-the canvas applies it, and an agent applies it by id.
+that belongs to the style, separate text-suppressing negative and style tags (skipped when text is allowed), recommended
+sampling settings, notes and up to six labelled sample images. Click **Use in Workbench** to apply it, or let an agent
+apply it by id.
 
-### Canvas
+### Activity (one queue)
 
-| Txt2Img | Inpaint, with the mask painted on the image |
-| --- | --- |
-| ![The canvas after a Txt2Img generation, with the recent images below](docs/images/canvas.png) | ![Inpaint: a mask painted over part of the source image](docs/images/inpaint.png) |
-
-A manual workbench for Txt2Img, Img2Img, Inpaint and Post: Enhance (1×, 2×, and Max✨ on V5), Upscale and the Director
-tools (remove background, line art, sketch, colorize, emotion, declutter). NovelAI Diffusion V3 to V5, with the High /
-Medium effort switch of V5 Full. Precise references (character, style, character & style; outfit on V5) on V4.5 and V5,
-and Vibe references on the models that have them. Agents read the canvas and can generate what it holds; they do not
-edit it.
-
-### One queue
-
-Every image, from an agent or from the canvas, goes through one queue in order (the picture at the top of this page).
+Every image, from an agent or from the workbench, goes through one queue in order (the picture at the top of this page).
 Pause, resume and cancel per batch. A failed or unknown image never holds anyone up: only that image is marked (never
 resent) and the queue goes on; a "too many requests" answer is retried for about a minute, and after a restart
 unfinished batches continue by themselves.
 
 ### Censor and export
 
-![Censor and export: a mosaic painted over part of an image, with the export settings on the right](docs/images/censor.png)
+![Censor and export: a mosaic painted over part of an image, with Brush/Lasso/Eraser tools, mosaic controls and PNG/WebP/JPG lossless export settings on the right](docs/images/censor.png)
 
-Paint over part of an image to cover it with a mosaic, a blur, black or white, and save JPGs that carry no metadata at
-all: no prompt, no settings, no EXIF, none of NovelAI's hidden data. One image or up to 100 at a time; the originals in
-the library are only read. An agent does the same with `asset_library` `censor` (`nai asset censor`).
+Paint over part of an image to cover it with a mosaic, a blur, black or white, and save lossless 24-bit PNGs (default),
+lossless WebPs or full-chroma 4:4:4 JPGs that carry no metadata at all: no prompt, no settings, no EXIF, none of
+NovelAI's hidden data. One image or up to 100 at a time; the originals in the library are only read. An agent does the
+same with `asset_library` `censor` (`nai asset censor`).
 
-### Tags and reference images
+### References and tags
 
-![Tags as materials with covers, a tag's Danbooru facts, and the combo tray](docs/images/tags.png)
+![Materials › References: reusable reference images organised into groups with filters for Outfit, Character, Style, Character + style and Vibe transfer](docs/images/references.png)
 
-A tag's canonical name, aliases, post count, wiki and the tags it appears with; tag search from an English prefix (or a
-Chinese word, with the optional dictionary). Tags you keep become materials with a cover image. PNG, JPEG and WebP
-images you want to reuse become **reference images**, sorted into groups with their reference type and strength: a
-precise reference or the source of an Img2Img, Inpaint or Post image, from the canvas or from an agent. A new history
-image also keeps the source, mask and references it was made from.
+Imported studies now live together with reusable assets under **Materials › References**: PNG, JPEG and WebP images
+sorted into groups with their reference type and strength, ready as a precise reference or as the source of an Img2Img,
+Inpaint or Post run from the workbench or from an agent (`--source` / `--ref`, including direct local files). New
+history images also keep an input snapshot of the source, mask and references they were made from.
+
+![Materials › Tags: tag materials with covers, detail panel on the right, and the expanded Combo tray with three tags](docs/images/tags.png)
+
+Look up a tag's canonical name, aliases, post count, wiki and co-occurring tags; search from an English prefix (or a
+Chinese word, with the optional dictionary). Tags you keep become materials with a cover image and can be combined in
+the **Combo tray** before saving as a combo or applying straight to the workbench.
 
 ### Also
 
+- **Kado themes**: switch between **Paper** (light) and **Sumi** (dark) from the top bar at any time, with native macOS
+  traffic lights and English / Chinese interface.
 - **Updates**: the app finds new releases and, when you choose **Update and restart**, checks the release's signature
   and replaces itself in place (see [Updates](#updates)).
 - **Backups**: automatic backups and portable `.naisbackup` exports; your API token is never in an automatic backup.
-- English and Chinese interface, dark theme.
 
-Screenshots show synthetic sample images, made with a local stand-in for NovelAI.
+Screenshots show synthetic sample images, made with a local stand-in for NovelAI (no live Danbooru lookup was run for
+the tag preview).
 
 ## Get started
 
@@ -297,7 +322,7 @@ to open the app (it still waits for an app that is already starting). A server y
 never starts the app. On macOS the app starts through LaunchServices in the background; on Windows outside the agent's
 process tree (WMI), so closing the agent's terminal does not close it; on Linux as a detached process.
 
-![Settings › MCP access: recent connections, the command for the agent you pick, and the tools](docs/images/settings-mcp.png)
+![Settings › MCP access: recent connections from codex, Claude Code, nai-cli and Pi, the command for the agent you pick, and the 9 tools](docs/images/settings-mcp.png)
 
 <details>
 <summary><b>The configuration for each client</b> (Claude Code, Cursor, Codex, Pi, DeepSeek Harness, others)</summary>
