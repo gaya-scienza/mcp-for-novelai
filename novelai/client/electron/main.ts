@@ -14,7 +14,7 @@ import { createAssetLibraryService } from './asset-library-service';
 import { createHistoryImageReader } from './asset-library-image';
 import { createAssetImageExporter } from './asset-image-export';
 import { handleAssetImageExport } from './asset-image-export-ipc';
-import { createCensoredExporter, handleCensoredExport } from './censored-export';
+import { createCensoredExporter, createLibrarySourceReader, handleCensoredExport } from './censored-export';
 import { createCensorImageMethod } from './censor-image';
 import { createBatchService } from "./batch-service";
 import { createQueueRecipeService, QUEUE_METHODS, QUEUE_WORKSPACE } from "./queue-recipe-service";
@@ -579,14 +579,20 @@ function registerIpc() {
     return selected.canceled ? undefined : selected.filePath;
   } });
   ipcMain.handle('novelai:assets:export-images', (event, args) => handleAssetImageExport(event, mainWindow, args, exportImages));
-  // Censored JPG export (src/censor): the window renders, the main process encodes and writes.
+  // Censored export (src/censor): the main process composites directly on the registered original with sharp and encodes PNG / WebP / JPG.
   // Test clients (dev-tools): NAI_DEV_TOOLS_EXPORT_DIR names the folder to save in, without a dialog a test cannot answer.
   const exportDirect = process.env.NAI_DEV_TOOLS_EXPORT_DIR;
   const exportCensored = createCensoredExporter({
-    chooseFile: async defaultName => {
+    readSourceBytes: createLibrarySourceReader(repository),
+    chooseFile: async (defaultName, format) => {
       if (exportDirect) return path.join(exportDirect, defaultName);
       if (!mainWindow || mainWindow.isDestroyed()) return undefined;
-      const selected = await dialog.showSaveDialog(mainWindow, { title: hostText('dialog.exportCensored'), defaultPath: defaultName, filters: [{ name: hostText('dialog.jpegFiles'), extensions: ['jpg'] }] });
+      const filter = format === 'png'
+        ? { name: hostText('dialog.pngFiles'), extensions: ['png'] }
+        : format === 'webp'
+          ? { name: hostText('dialog.webpFiles'), extensions: ['webp'] }
+          : { name: hostText('dialog.jpegFiles'), extensions: ['jpg', 'jpeg'] };
+      const selected = await dialog.showSaveDialog(mainWindow, { title: hostText('dialog.exportCensored'), defaultPath: defaultName, filters: [filter] });
       return selected.canceled ? undefined : selected.filePath;
     },
     chooseFolder: async () => {

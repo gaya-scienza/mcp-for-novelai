@@ -8,8 +8,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 // asset_library {action:"censor"}: the image's size from the strict thumbnail read, the mask rasterized here, one
-// host render (censor_image), then a new JPEG in <project root>/novelai/library-exports — or, with preview, only the
-// picture. Offline: the host is a recording double (the real render is tested in client/electron/censor-image.test.ts).
+// host render (censor_image), then a new lossless PNG (default), lossless WebP or 4:4:4 JPG in
+// <project root>/novelai/library-exports — or, with preview, only the picture. Offline: the host is a recording double.
 const { createNovelAiMcpServer, BridgeError } = await import('../src/mcp.mjs');
 const { encodeMaskPng } = await import('../src/recipe-masks.mjs');
 const { CENSOR_HOST_OUTDATED_MESSAGE, validateCensor } = await import('../src/image-censor.mjs');
@@ -21,15 +21,24 @@ const HISTORY = { kind: 'history', id: 'h1', revision: 2, assetId: 'a1' };
 const PRESET = { kind: 'reference_preset', id: '0f0e0d0c-0b0a-4908-8706-050403020100', revision: 1 };
 const MASK = { units: 'px', layers: [{ op: 'add', shape: { type: 'rect', x: 2, y: 3, width: 4, height: 3 } }] };
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 1, 2, 3, 4, 5, 6, 7, 0xff, 0xd9]);
-const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([8, 0, 0, 0]), Buffer.from('WEBPVP8 ')]);
+const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([8, 0, 0, 0]), Buffer.from('WEBPVP8L')]);
 
 /** The host's strict image reply (thumbnail read): an 8×8 PNG original. */
 const thumbnail = (args, overrides = {}) => ({ kind: args.kind, id: args.id, revision: args.revision, assetId: args.assetId ?? 'preset-original', role: 'original', variant: args.variant ?? 'thumbnail',
   mimeType: 'image/png', width: 8, height: 8, byteLength: pngBytes.length, sha256: sha(pngBytes), sourceMimeType: 'image/png', sourceWidth: 8, sourceHeight: 8, sourceByteLength: pngBytes.length, sourceSha256: sha(pngBytes),
   contentBinding: 'recorded-sha256', data: png, ...overrides });
 /** The host's censor_image reply for the bytes it "rendered". */
-const rendered = (args, bytes = args.preview ? WEBP : JPEG, overrides = {}) => ({ kind: args.kind, id: args.id, revision: args.revision, preview: args.preview, saved: false, style: args.style, sizePx: args.sizePx ?? (args.style === 'mosaic' ? 4 : null), featherPx: args.featherPx,
-  image: { mimeType: args.preview ? 'image/webp' : 'image/jpeg', width: 8, height: 8, byteLength: bytes.length, sha256: sha(bytes), data: bytes.toString('base64') }, ...overrides });
+const rendered = (args, bytes, overrides = {}) => {
+  const format = args.format ?? 'png';
+  const mimeType = args.preview ? 'image/webp' : format === 'webp' ? 'image/webp' : format === 'jpg' ? 'image/jpeg' : 'image/png';
+  const payload = bytes ?? (args.preview || format === 'webp' ? WEBP : format === 'jpg' ? JPEG : pngBytes);
+  return {
+    kind: args.kind, id: args.id, revision: args.revision, preview: args.preview, saved: false,
+    style: args.style, sizePx: args.sizePx ?? (args.style === 'mosaic' ? 4 : null), featherPx: args.featherPx,
+    image: { mimeType, width: 8, height: 8, byteLength: payload.length, sha256: sha(payload), data: payload.toString('base64') },
+    ...overrides,
+  };
+};
 const host = (method, args) => method === 'censor_image' ? rendered(args) : thumbnail(args);
 
 async function project(t) {
@@ -51,23 +60,31 @@ async function connect(t, { root, exports }, handler = host) {
 /** The 8×8 selection of MASK: columns 2–5 of rows 3–5. */
 const expectedMask = () => { const selection = new Uint8Array(64); for (let y = 3; y < 6; y++) for (let x = 2; x < 6; x++) selection[y * 8 + x] = 1; return encodeMaskPng(selection, 8, 8).toString('base64'); };
 
-test('censor writes the rendered JPEG under a new name and reports what was covered', async t => {
+test('censor writes a lossless PNG by default under a new name, and also supports WebP and JPG', async t => {
   const dirs = await project(t);
   const { call, calls } = await connect(t, dirs);
   const result = await call({ action: 'censor', ...HISTORY, mask: MASK });
   assert.deepEqual(calls.map(item => item.method), ['asset_library', 'censor_image'], 'one size read, one render');
   assert.deepEqual(calls[0].args, { action: 'image', ...HISTORY, variant: 'thumbnail' });
-  assert.deepEqual(calls[1].args, { ...HISTORY, sourceSha256: sha(pngBytes), mask: expectedMask(), style: 'mosaic', featherPx: 0, quality: 95, preview: false });
-  assert.equal(result.file, 'novelai/library-exports/censored-history-h1-r2.jpg');
-  assert.equal(result.fileName, 'censored-history-h1-r2.jpg');
+  assert.deepEqual(calls[1].args, { ...HISTORY, sourceSha256: sha(pngBytes), mask: expectedMask(), style: 'mosaic', featherPx: 0, format: 'png', quality: 98, preview: false });
+  assert.equal(result.file, 'novelai/library-exports/censored-history-h1-r2.png');
+  assert.equal(result.fileName, 'censored-history-h1-r2.png');
   assert.equal(result.pathBase, 'project-root');
-  assert.deepEqual({ exported: result.exported, preview: result.preview, mimeType: result.mimeType, quality: result.quality, byteLength: result.byteLength, sha256: result.sha256, metadata: result.metadata, style: result.style, sizePx: result.sizePx, width: result.width, height: result.height, generationSubmitted: result.generationSubmitted },
-    { exported: true, preview: false, mimeType: 'image/jpeg', quality: 95, byteLength: JPEG.length, sha256: sha(JPEG), metadata: 'none', style: 'mosaic', sizePx: 4, width: 8, height: 8, generationSubmitted: false });
+  assert.deepEqual({ exported: result.exported, preview: result.preview, format: result.format, mimeType: result.mimeType, quality: result.quality, byteLength: result.byteLength, sha256: result.sha256, metadata: result.metadata, style: result.style, sizePx: result.sizePx, width: result.width, height: result.height, generationSubmitted: result.generationSubmitted },
+    { exported: true, preview: false, format: 'png', mimeType: 'image/png', quality: null, byteLength: pngBytes.length, sha256: sha(pngBytes), metadata: 'none', style: 'mosaic', sizePx: 4, width: 8, height: 8, generationSubmitted: false });
   assert.deepEqual(result.covered, { pixels: 12, percent: 18.75, bbox: { x: 2, y: 3, width: 4, height: 3 } });
   assert.deepEqual(result.mask.layers, [{ op: 'add', kind: 'rect', pixels: 12 }]);
   assert.ok(!JSON.stringify(result).includes(dirs.root), 'the absolute project root never reaches the model');
-  assert.deepEqual(await readFile(join(dirs.root, result.file)), JPEG, 'the file is the host render, byte for byte');
-  assert.equal((await call({ action: 'censor', ...HISTORY, mask: MASK })).file, 'novelai/library-exports/censored-history-h1-r2-2.jpg', 'a second export never replaces the first');
+  assert.deepEqual(await readFile(join(dirs.root, result.file)), pngBytes, 'the file is the host render, byte for byte');
+  assert.equal((await call({ action: 'censor', ...HISTORY, mask: MASK })).file, 'novelai/library-exports/censored-history-h1-r2-2.png', 'a second export never replaces the first');
+
+  const webpResult = await call({ action: 'censor', ...HISTORY, mask: MASK, format: 'webp' });
+  assert.equal(webpResult.file, 'novelai/library-exports/censored-history-h1-r2.webp');
+  assert.deepEqual({ format: webpResult.format, mimeType: webpResult.mimeType, quality: webpResult.quality }, { format: 'webp', mimeType: 'image/webp', quality: null });
+
+  const jpgResult = await call({ action: 'censor', ...HISTORY, mask: MASK, format: 'jpg', quality: 92 });
+  assert.equal(jpgResult.file, 'novelai/library-exports/censored-history-h1-r2.jpg');
+  assert.deepEqual({ format: jpgResult.format, mimeType: jpgResult.mimeType, quality: jpgResult.quality }, { format: 'jpg', mimeType: 'image/jpeg', quality: 92 });
 });
 
 test('censor preview returns the picture as an image and writes nothing', async t => {
@@ -91,7 +108,7 @@ test('censor takes a reference image by its preset identity', async t => {
   const result = await call({ action: 'censor', ...PRESET, mask: MASK, style: 'black' });
   assert.deepEqual(calls[0].args, { action: 'image', ...PRESET, variant: 'thumbnail' });
   assert.deepEqual({ kind: calls[1].args.kind, id: calls[1].args.id, revision: calls[1].args.revision, assetId: calls[1].args.assetId, style: calls[1].args.style }, { ...PRESET, assetId: undefined, style: 'black' });
-  assert.equal(result.file, `novelai/library-exports/censored-reference_preset-${PRESET.id}-r1.jpg`);
+  assert.equal(result.file, `novelai/library-exports/censored-reference_preset-${PRESET.id}-r1.png`);
   assert.equal(result.sizePx, null);
 });
 
@@ -100,7 +117,8 @@ test('censor refuses bad arguments before any host call', async t => {
   const { call, calls } = await connect(t, dirs);
   for (const args of [
     { action: 'censor', ...HISTORY }, { action: 'censor', kind: 'history', id: 'h1', revision: 2, mask: MASK }, { action: 'censor', ...PRESET, assetId: 'a1', mask: MASK },
-    { action: 'censor', kind: 'tag', id: 't', revision: 1, mask: MASK }, { action: 'censor', ...HISTORY, mask: MASK, style: 'sticker' }, { action: 'censor', ...HISTORY, mask: MASK, style: 'white', sizePx: 8 },
+    { action: 'censor', kind: 'tag', id: 't', revision: 1, mask: MASK }, { action: 'censor', ...HISTORY, mask: MASK, style: 'sticker' }, { action: 'censor', ...HISTORY, mask: MASK, format: 'gif' },
+    { action: 'censor', ...HISTORY, mask: MASK, style: 'white', sizePx: 8 },
     { action: 'censor', ...HISTORY, mask: MASK, sizePx: 1 }, { action: 'censor', ...HISTORY, mask: MASK, quality: 101 }, { action: 'censor', ...HISTORY, mask: MASK, featherPx: 49 },
     { action: 'censor', ...HISTORY, mask: MASK, variant: 'original' }, { action: 'censor', ...HISTORY, mask: MASK, name: 'x.jpg' }, { action: 'censor', ...HISTORY, mask: MASK, revision: 0 },
     { action: 'censor', ...HISTORY, mask: { units: 'px', layers: [] } }, { action: 'censor', ...HISTORY, mask: { units: 'px', layers: [{ op: 'subtract', shape: { type: 'rect', x: 0, y: 0, width: 2, height: 2 } }] } },
@@ -122,6 +140,8 @@ test('censor refuses an empty mask, a rotated original and an outdated client wi
   handler = (method, args) => { if (method === 'censor_image') throw new BridgeError('unsupported_method', 'unknown'); return thumbnail(args); };
   const outdated = await call({ action: 'censor', ...HISTORY, mask: MASK });
   assert.equal(outdated.error.code, 'host_outdated'); assert.equal(outdated.error.message, CENSOR_HOST_OUTDATED_MESSAGE);
+  handler = (method, args) => { if (method === 'censor_image') throw new BridgeError('invalid_argument', 'censor_image does not accept: format.'); return thumbnail(args); };
+  assert.equal((await call({ action: 'censor', ...HISTORY, mask: MASK })).error.code, 'host_outdated', 'a client before multi-format censor reports host_outdated');
   handler = (method, args) => { if (method === 'censor_image') throw new BridgeError('image_changed', 'The original is not the one the mask was made for.'); return thumbnail(args); };
   assert.equal((await call({ action: 'censor', ...HISTORY, mask: MASK })).error.code, 'image_changed', 'a host refusal keeps its code');
   assert.deepEqual(await readdir(dirs.exports).catch(() => []), [], 'no file was written');
@@ -132,8 +152,8 @@ test('censor checks the host render before writing it', async t => {
   let reply = args => rendered(args);
   const { call } = await connect(t, dirs, (method, args) => method === 'censor_image' ? reply(args) : thumbnail(args));
   for (const bad of [
-    args => rendered(args, JPEG, { saved: true }), args => rendered(args, Buffer.from('not a jpeg at all')), args => ({ ...rendered(args), image: { ...rendered(args).image, sha256: 'f'.repeat(64) } }),
-    args => ({ ...rendered(args), image: { ...rendered(args).image, width: 16 } }), args => ({ ...rendered(args), image: { ...rendered(args).image, mimeType: 'image/png' } }), args => ({ ...rendered(args), preview: true }), () => ({}),
+    args => rendered(args, pngBytes, { saved: true }), args => rendered(args, Buffer.from('not an image at all')), args => ({ ...rendered(args), image: { ...rendered(args).image, sha256: 'f'.repeat(64) } }),
+    args => ({ ...rendered(args), image: { ...rendered(args).image, width: 16 } }), args => ({ ...rendered(args), image: { ...rendered(args).image, mimeType: 'image/jpeg' } }), args => ({ ...rendered(args), preview: true }), () => ({}),
   ]) {
     reply = bad;
     assert.equal((await call({ action: 'censor', ...HISTORY, mask: MASK })).error.code, 'invalid_response');

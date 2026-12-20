@@ -1,15 +1,68 @@
+import type { CensorStyle } from './model';
+
 /**
- * Censored JPG export (desktop only): the window renders each image with its censoring already applied and hands the
- * main process plain pixels; the main process only encodes them as JPEG and writes the files. Nothing of the library
- * record (prompts, settings, the original file's bytes or metadata) crosses this boundary, only a file name stem.
+ * Censored image export (desktop): the window either names the registered library original together with a 1-channel
+ * 8-bit antialiased stroke mask (null when uncovered) so the main process composites directly on the sharp-decoded
+ * original without browser-canvas colour drift, or hands over opaque RGBA pixels as a fallback. The output file is
+ * encoded from plain RGB pixels only (PNG 24-bit lossless, WebP VP8L lossless, or 4:4:4 Annex-K JPEG), carrying zero
+ * metadata and zero NovelAI stealth signatures.
  */
-export const CENSORED_EXPORT_LIMITS = Object.freeze({ images: 100, pixels: 24_000_000, minQuality: 60, maxQuality: 100, stem: 120 });
+export type CensorFormat = 'png' | 'webp' | 'jpg';
+export const CENSOR_FORMATS: readonly CensorFormat[] = ['png', 'webp', 'jpg'];
+export const CENSOR_FORMAT_EXTENSIONS: Record<CensorFormat, string> = Object.freeze({ png: 'png', webp: 'webp', jpg: 'jpg' });
+export const CENSOR_FORMAT_MIMES: Record<CensorFormat, 'image/png' | 'image/webp' | 'image/jpeg'> = Object.freeze({
+  png: 'image/png',
+  webp: 'image/webp',
+  jpg: 'image/jpeg',
+});
+
+export const CENSORED_EXPORT_LIMITS = Object.freeze({
+  images: 100,
+  pixels: 32_000_000,
+  fileBytes: 64 * 1024 * 1024,
+  minQuality: 60,
+  maxQuality: 100,
+  defaultQuality: 98,
+  stem: 120,
+});
+
+export interface CensoredExportSource {
+  kind: 'history' | 'reference_preset';
+  id: string;
+  revision: number;
+  assetId?: string;
+}
+
+export type CensoredExportWriteRequest =
+  /** Main-process sharp pipeline: reads the registered original directly and composites only where mask > 0. */
+  | {
+      action: 'write';
+      session: string;
+      name: string;
+      source: CensoredExportSource;
+      width?: number;
+      height?: number;
+      mask: Uint8Array | null;
+      style: CensorStyle;
+      sizePx?: number;
+      feather: number;
+      quality?: number;
+    }
+  /** Raw opaque RGBA pixel fallback: width × height × 4 bytes. */
+  | {
+      action: 'write';
+      session: string;
+      name: string;
+      width: number;
+      height: number;
+      pixels: Uint8Array;
+      quality?: number;
+    };
 
 export type CensoredExportRequest =
   /** Asks where to save: a file for one image, a folder for several. */
-  | { action: 'begin'; count: number; name: string }
-  /** One rendered image: RGBA, 8 bit, width × height × 4 bytes, already opaque. */
-  | { action: 'write'; session: string; name: string; width: number; height: number; pixels: Uint8Array; quality: number }
+  | { action: 'begin'; count: number; name: string; format?: CensorFormat }
+  | CensoredExportWriteRequest
   | { action: 'finish'; session: string };
 
 export type CensoredExportResult =

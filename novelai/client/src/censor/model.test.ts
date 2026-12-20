@@ -80,16 +80,18 @@ describe('strokes', () => {
 describe('settings', () => {
   it('falls back to the defaults for anything unknown or out of range', () => {
     expect(parseCensorSettings(null)).toEqual(DEFAULT_CENSOR_SETTINGS);
-    expect(parseCensorSettings({ style: 'sticker', mosaicSize: 'big', feather: -3, quality: 5, brushSize: 9999 })).toEqual({ ...DEFAULT_CENSOR_SETTINGS, feather: 0, quality: 70, brushSize: 600 });
-    expect(parseCensorSettings({ style: 'blur', mosaicSize: 8, blurSize: 20, feather: 6, brushSize: 44, quality: 90 })).toEqual({ style: 'blur', mosaicSize: 8, blurSize: 20, feather: 6, brushSize: 44, quality: 90 });
+    expect(parseCensorSettings({ style: 'sticker', format: 'gif', mosaicSize: 'big', feather: -3, quality: 5, brushSize: 9999 })).toEqual({ ...DEFAULT_CENSOR_SETTINGS, feather: 0, quality: 70, brushSize: 600 });
+    expect(parseCensorSettings({ style: 'blur', format: 'webp', mosaicSize: 8, blurSize: 20, feather: 6, brushSize: 44, quality: 90 })).toEqual({ style: 'blur', format: 'webp', mosaicSize: 8, blurSize: 20, feather: 6, brushSize: 44, quality: 90 });
   });
-  it('saves and reads back', () => {
+  it('saves, reads back, and upgrades legacy v1 settings to lossless PNG', () => {
     const values = new Map<string, string>();
     const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
     expect(loadCensorSettings(storage)).toEqual(DEFAULT_CENSOR_SETTINGS);
-    saveCensorSettings({ ...DEFAULT_CENSOR_SETTINGS, style: 'black', quality: 88 }, storage);
-    expect(loadCensorSettings(storage)).toEqual({ ...DEFAULT_CENSOR_SETTINGS, style: 'black', quality: 88 });
-    values.set([...values.keys()][0], '{broken');
+    values.set('nai.censor.settings.v1', JSON.stringify({ style: 'blur', blurSize: 16, feather: 4, quality: 95 }));
+    expect(loadCensorSettings(storage)).toEqual({ ...DEFAULT_CENSOR_SETTINGS, style: 'blur', blurSize: 16, feather: 4, format: 'png', quality: 98 });
+    saveCensorSettings({ ...DEFAULT_CENSOR_SETTINGS, style: 'black', format: 'jpg', quality: 88 }, storage);
+    expect(loadCensorSettings(storage)).toEqual({ ...DEFAULT_CENSOR_SETTINGS, style: 'black', format: 'jpg', quality: 88 });
+    values.set('nai.censor.settings.v2', '{broken');
     expect(loadCensorSettings(storage)).toEqual(DEFAULT_CENSOR_SETTINGS);
   });
 });

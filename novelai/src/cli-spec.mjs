@@ -138,9 +138,9 @@ export const COMMANDS = Object.freeze([
     options: { kind: { type: 'enum', values: ['history', 'reference_preset'], value: 'history|reference_preset' }, revision, 'asset-id': { type: 'string', value: '<assetId>' }, original: { type: 'flag' }, out, force } },
   { path: ['asset', 'export'], positionals: [{ name: 'historyId', required: true }], summary: 'Copy a history original into novelai/library-exports.', tools: 'asset_library',
     options: { revision, 'asset-id': { type: 'string', value: '<assetId>' } } },
-  { path: ['asset', 'censor'], positionals: [{ name: 'id', required: true }], summary: 'Cover a masked area and write a metadata-free JPG into novelai/library-exports (--preview: save the censored picture here, write nothing there).', tools: 'asset_library',
+  { path: ['asset', 'censor'], positionals: [{ name: 'id', required: true }], summary: 'Cover a masked area and write a metadata-free lossless PNG (default), lossless WebP or 4:4:4 JPG into novelai/library-exports (--preview: save the censored picture here, write nothing there).', tools: 'asset_library',
     options: { kind: { type: 'enum', values: ['history', 'reference_preset'], value: 'history|reference_preset' }, revision, 'asset-id': { type: 'string', value: '<assetId>' }, mask: { type: 'json', value: '<json|@file>', required: true },
-      style: { type: 'enum', values: ['mosaic', 'blur', 'black', 'white'], value: '<style>' }, 'size-px': { type: 'int', value: '<n>' }, 'feather-px': { type: 'int', value: '<n>' }, quality: { type: 'int', value: '<n>' }, preview: { type: 'flag' }, out, force } },
+      style: { type: 'enum', values: ['mosaic', 'blur', 'black', 'white'], value: '<style>' }, 'size-px': { type: 'int', value: '<n>' }, 'feather-px': { type: 'int', value: '<n>' }, format: { type: 'enum', values: ['png', 'webp', 'jpg'], value: 'png|webp|jpg' }, quality: { type: 'int', value: '<n>' }, preview: { type: 'flag' }, out, force } },
   { path: ['asset', 'collections'], summary: 'List collections (id, name).', tools: 'asset_library' },
 
   ...styleCommands,

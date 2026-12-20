@@ -9,12 +9,12 @@ import { libraryErrorText } from '../library/errors';
 import { fileName, itemTitle } from '../library/present';
 import { Thumb } from '../library/Thumb';
 import { WindowControls } from '../shell/WindowControls';
-import { censoredExportStem } from './export-types';
+import { CENSOR_FORMATS, censoredExportStem, type CensoredExportSource, type CensorFormat } from './export-types';
 import {
   addStroke, blurSizeOf, brushSizeOf, CENSOR_RANGES, CENSOR_STYLES, CENSOR_TOOLS, clearStrokes, hasCensoring, loadCensorSettings, mosaicSizeOf, recallHistory, redoStroke,
   rememberHistory, saveCensorSettings, standardMosaicSize, undoStroke, type CensorHistory, type CensorSettings, type CensorStroke, type CensorStyle, type CensorTool,
 } from './model';
-import { buildLayer, canvasOf, CensorImageError, composeOverlay, contextOf, drawStroke, loadBase, paintMask, renderCensored, type CensorImageFailure } from './render';
+import { buildLayer, canvasOf, CensorImageError, composeOverlay, contextOf, drawStroke, loadBase, measureImage, paintMask, renderCensored, renderMaskAlpha, type CensorImageFailure } from './render';
 import './censor.css';
 
 export interface CensorEditorProps {
@@ -27,16 +27,23 @@ export interface CensorEditorProps {
 const keyOf = (item: Pick<AssetItem, 'kind' | 'id'>) => `${item.kind}:${item.id}`;
 const TOOL_ICONS: Record<CensorTool, IconName> = { brush: 'brush', lasso: 'lasso', eraser: 'eraser' };
 const TOOL_KEYS: Record<string, CensorTool> = { b: 'brush', l: 'lasso', e: 'eraser' };
+const FORMAT_LABELS: Record<CensorFormat, string> = { png: 'PNG', webp: 'WebP', jpg: 'JPG' };
 const MAX_SCALE = 32;
 const STAGE_PADDING = 28;
 
-/** The original of a library image (the same file the detail drawer shows). */
-async function originalUrl(api: LibraryApi, item: Pick<AssetItem, 'kind' | 'id'>): Promise<string> {
+/** Resolves the registered original URL (for live editor preview) and strict identity (for direct main-process sharp compositing). */
+async function resolveOriginal(api: LibraryApi, item: Pick<AssetItem, 'kind' | 'id' | 'revision'>): Promise<{ url: string; source: CensoredExportSource | null }> {
   const detail = await api.assetLibrary({ action: 'ui-read', kind: item.kind, id: item.id }) as AssetDetail;
   const assets = detail?.assets ?? [];
-  const url = (assets.find(asset => asset.role === 'original' && asset.fileUrl) ?? assets.find(asset => asset.fileUrl))?.fileUrl ?? detail?.item?.payload?.fileUrl;
+  const original = assets.find(asset => asset.role === 'original' && asset.fileUrl);
+  const url = (original ?? assets.find(asset => asset.fileUrl))?.fileUrl ?? detail?.item?.payload?.fileUrl;
   if (typeof url !== 'string' || !url) throw new CensorImageError('unreadable');
-  return url;
+  const revision = detail?.item?.revision ?? item.revision;
+  const source: CensoredExportSource | null =
+    (item.kind === 'history' || item.kind === 'reference_preset') && Number.isSafeInteger(revision) && revision >= 1 && original
+      ? { kind: item.kind, id: item.id, revision, ...(original.id ? { assetId: original.id } : {}) }
+      : null;
+  return { url, source };
 }
 
 type View = { scale: number; x: number; y: number };
@@ -44,8 +51,8 @@ type Gesture = { type: 'pan'; pointer: number; fromX: number; fromY: number; x: 
 
 /**
  * Censor and export (for posting): the image full size, a brush, a lasso and an eraser to mark what to cover, the
- * covering shown as it will be saved (mosaic, blur or a flat colour), then a JPG without any metadata. The library's
- * original is only read. Several images are censored one after another and exported together.
+ * covering shown as it will be saved (mosaic, blur or a flat colour), then a metadata-free lossless PNG (default),
+ * lossless WebP, or full-chroma 4:4:4 JPG composited directly on the registered original by the main process.
  */
 export function CensorEditor(props: CensorEditorProps) {
   // The surface mounts once the overlay root exists, so its effects always find its elements.
@@ -90,6 +97,7 @@ function CensorSurface({ api, items, onClose }: CensorEditorProps) {
   const width = ready ? image.width : 0, height = ready ? image.height : 0;
   const mosaic = mosaicSizeOf(settings, width, height), blur = blurSizeOf(settings, width, height), brush = brushSizeOf(settings, width, height);
   const standard = standardMosaicSize(width, height);
+  const fmt = FORMAT_LABELS[settings.format];
 
   const update = (patch: Partial<CensorSettings>) => setSettings(current => { const next = { ...current, ...patch }; saveCensorSettings(next); return next; });
   const commit = (next: CensorHistory) => { if (next === historyRef.current) return; historyRef.current = next; setHistory(next); rememberHistory(key, next); refreshMarks(); };
@@ -115,7 +123,8 @@ function CensorSurface({ api, items, onClose }: CensorEditorProps) {
     setImage(null); setFailure(null);
     activeRef.current = null; gestureRef.current = null;
     void (async () => {
-      const loaded = await loadBase(await originalUrl(api, item));
+      const { url } = await resolveOriginal(api, item);
+      const loaded = await loadBase(url);
       const base = baseRef.current, overlay = overlayRef.current;
       if (!live || !base || !overlay) return;
       base.width = overlay.width = loaded.width; base.height = overlay.height = loaded.height;
@@ -257,16 +266,55 @@ function CensorSurface({ api, items, onClose }: CensorEditorProps) {
   const exportAll = async () => {
     if (busy || !api.exportCensoredImage) return;
     const total = items.length;
+    const exportFormat = settings.format;
+    const formatLabel = FORMAT_LABELS[exportFormat];
     setBusy({ done: 0, total });
     try {
-      const begun = await api.exportCensoredImage({ action: 'begin', count: total, name: censoredExportStem(fileName(items[0]) || itemTitle(items[0])) });
+      const begun = await api.exportCensoredImage({
+        action: 'begin',
+        count: total,
+        name: censoredExportStem(fileName(items[0]) || itemTitle(items[0])),
+        format: exportFormat,
+      });
       if (begun.status !== 'ready') return;
       let failed = 0;
+      const chosenSizePx = settings.style === 'mosaic' ? (settings.mosaicSize ?? undefined)
+        : settings.style === 'blur' ? (settings.blurSize ?? undefined) : undefined;
       for (const [position, entry] of items.entries()) {
         try {
-          const pixels = renderCensored(await loadBase(await originalUrl(api, entry)), recallHistory(keyOf(entry)).strokes, settings);
-          await api.exportCensoredImage({ action: 'write', session: begun.session, name: censoredExportStem(fileName(entry) || itemTitle(entry)), width: pixels.width, height: pixels.height,
-            pixels: new Uint8Array(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength), quality: settings.quality });
+          const entryKey = keyOf(entry);
+          const recalled = entryKey === key ? historyRef.current : recallHistory(entryKey);
+          const { url, source } = await resolveOriginal(api, entry);
+          const name = censoredExportStem(fileName(entry) || itemTitle(entry));
+          if (source) {
+            let mask: Uint8Array | null = null;
+            if (hasCensoring(recalled)) {
+              const dims = image && image.key === entryKey ? { width: image.width, height: image.height } : await measureImage(url);
+              mask = renderMaskAlpha(dims.width, dims.height, recalled.strokes);
+            }
+            await api.exportCensoredImage({
+              action: 'write',
+              session: begun.session,
+              name,
+              source,
+              mask,
+              style: settings.style,
+              ...(chosenSizePx !== undefined ? { sizePx: chosenSizePx } : {}),
+              feather: settings.feather,
+              quality: settings.quality,
+            });
+          } else {
+            const pixels = renderCensored(await loadBase(url), recalled.strokes, settings);
+            await api.exportCensoredImage({
+              action: 'write',
+              session: begun.session,
+              name,
+              width: pixels.width,
+              height: pixels.height,
+              pixels: new Uint8Array(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength),
+              quality: settings.quality,
+            });
+          }
         } catch { failed++; }
         setBusy({ done: position + 1, total });
       }
@@ -274,7 +322,11 @@ function CensorSurface({ api, items, onClose }: CensorEditorProps) {
       const written = done.status === 'done' ? done.written : total - failed, reveal = done.status === 'done' ? done.reveal : null;
       if (!written) { showToast({ message: t('cz.exportFailed'), tone: 'danger' }); return; }
       showToast({
-        message: language => failed ? uiText(language, 'cz.exportedPartial', { n: written, m: failed }) : uiText(language, 'cz.exported', { n: written }), tone: failed ? 'warn' : 'ok', durationMs: 9000,
+        message: language => failed
+          ? uiText(language, 'cz.exportedPartial', { n: written, m: failed, fmt: formatLabel })
+          : uiText(language, 'cz.exported', { n: written, fmt: formatLabel }),
+        tone: failed ? 'warn' : 'ok',
+        durationMs: 9000,
         action: reveal && api.openInExplorer ? { label: language => uiText(language, 'cz.reveal'), onClick: () => void api.openInExplorer!(reveal) } : undefined,
       });
       if (!failed) onClose();
@@ -410,16 +462,17 @@ function CensorSurface({ api, items, onClose }: CensorEditorProps) {
           </section>
           <section className="cz-sec">
             <h3>{t('cz.output')}</h3>
-            <SliderField label={t('cz.quality')} value={settings.quality} min={CENSOR_RANGES.quality.min} max={CENSOR_RANGES.quality.max} step={1} testId="censor-quality" onChange={next => update({ quality: next })} />
-            <p className="cz-hint">{t('cz.note')}</p>
-            {ready && !covered && <p className="cz-hint" data-testid="censor-uncovered">{t('cz.uncovered')}</p>}
+            <Seg<CensorFormat> full label={t('cz.format')} value={settings.format} onChange={format => update({ format })} options={CENSOR_FORMATS.map(value => ({ value, label: t(`cz.format.${value}`) }))} />
+            {settings.format === 'jpg' && <SliderField label={t('cz.quality')} value={settings.quality} min={CENSOR_RANGES.quality.min} max={CENSOR_RANGES.quality.max} step={1} testId="censor-quality" onChange={next => update({ quality: next })} />}
+            <p className="cz-hint" data-testid="censor-note">{t(`cz.note.${settings.format}`)}</p>
+            {ready && !covered && <p className="cz-hint" data-testid="censor-uncovered">{t('cz.uncovered', { fmt })}</p>}
           </section>
         </div>
         <div className="cz-foot">
           {busy && <p className="cz-progress ui-num" role="status" data-testid="censor-progress"><Spinner size={14} /> {t('cz.exporting', { n: Math.min(busy.total, busy.done + 1), m: busy.total })}</p>}
           <div className="cz-row">
             <Button onClick={onClose} disabled={!!busy} data-testid="censor-cancel">{t('cz.cancel')}</Button>
-            <Button variant="primary" icon="download" busy={!!busy} disabled={(!many && !ready) || !api.exportCensoredImage} onClick={() => void exportAll()} data-testid="censor-export">{many ? t('cz.exportAll', { n: items.length }) : t('cz.export')}</Button>
+            <Button variant="primary" icon="download" busy={!!busy} disabled={(!many && !ready) || !api.exportCensoredImage} onClick={() => void exportAll()} data-testid="censor-export">{many ? t('cz.exportAll', { n: items.length, fmt }) : t('cz.export', { fmt })}</Button>
           </div>
         </div>
       </aside>

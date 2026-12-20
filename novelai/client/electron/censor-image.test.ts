@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
+import { pngChunkTypes } from './asset-image-sanitize';
 import { createCensorImageMethod, renderCensoredPixels } from './censor-image';
 import { mosaicCells } from '../src/censor/model';
 
@@ -36,6 +37,19 @@ describe('renderCensoredPixels', () => {
     expect(Math.abs(inside[0] - cells.data[cellAt])).toBeLessThan(Math.abs(inside[0] - at(flat, 16, 20)[0]) + 1);
   });
 
+  it('supports null mask and raw-alpha editor mask without extra edge blur at featherPx 0', async () => {
+    const source = await sourcePng(), flat = await sharp(source).flatten({ background: '#fff' }).ensureAlpha().raw().toBuffer();
+    const uncovered = await renderCensoredPixels({ source, mask: null, style: 'mosaic', featherPx: 0 });
+    expect(uncovered.covered).toEqual({ pixels: 0, fraction: 0, bbox: null });
+    expect(uncovered.pixels.equals(flat)).toBe(true);
+
+    const rawAlpha = new Uint8Array(W * H);
+    rawAlpha[10 * W + 10] = 255;
+    const sharpEdge = await renderCensoredPixels({ source, mask: rawAlpha, maskEncoding: 'raw-alpha', style: 'black', featherPx: 0 });
+    expect(at(sharpEdge.pixels, 10, 10)).toEqual([0, 0, 0, 255]);
+    expect(at(sharpEdge.pixels, 11, 10)).toEqual(at(flat, 11, 10));
+  });
+
   it('follows the image for the default cell size, and covers with black, white and blur', async () => {
     const source = await sourcePng(), flat = await sharp(source).flatten({ background: '#fff' }).ensureAlpha().raw().toBuffer(), mask = await maskPng(8, 8, 56, 40);
     expect((await renderCensoredPixels({ source, mask, style: 'mosaic', featherPx: 0 })).sizePx).toBe(4);
@@ -69,26 +83,40 @@ describe('censor_image', () => {
     return { source, readOriginal, run: createCensorImageMethod(readOriginal), mask: (await maskPng(16, 8, 48, 40)).toString('base64') };
   }
 
-  it('returns the JPEG of the image size with nothing but picture data', async () => {
+  it('returns a 24-bit lossless PNG by default with zero metadata and exact pixels outside the mask', async () => {
     const { source, readOriginal, run, mask } = await setup();
-    const result = await run({ ...target, sourceSha256: sha(source), mask, style: 'mosaic', sizePx: 8, featherPx: 0, quality: 90, preview: false });
+    const flat = await sharp(source).flatten({ background: '#fff' }).ensureAlpha().raw().toBuffer();
+    const result = await run({ ...target, sourceSha256: sha(source), mask, style: 'mosaic', sizePx: 8, featherPx: 0, preview: false });
     expect(readOriginal).toHaveBeenCalledWith(target);
-    expect(result).toMatchObject({ ...target, preview: false, saved: false, style: 'mosaic', sizePx: 8, featherPx: 0, quality: 90, source: { width: W, height: H, sha256: sha(source) }, covered: { pixels: 1024 } });
+    expect(result).toMatchObject({ ...target, preview: false, saved: false, style: 'mosaic', sizePx: 8, featherPx: 0, format: 'png', quality: null, source: { width: W, height: H, sha256: sha(source) }, covered: { pixels: 1024 } });
     const bytes = Buffer.from(result.image.data, 'base64'), meta = await sharp(bytes).metadata();
-    expect(result.image).toMatchObject({ mimeType: 'image/jpeg', width: W, height: H, byteLength: bytes.length, sha256: sha(bytes) });
-    expect([meta.format, meta.width, meta.height, meta.chromaSubsampling, meta.exif, meta.icc, meta.xmp]).toEqual(['jpeg', W, H, '4:4:4', undefined, undefined, undefined]);
+    expect(result.image).toMatchObject({ mimeType: 'image/png', width: W, height: H, byteLength: bytes.length, sha256: sha(bytes) });
+    expect([meta.format, meta.width, meta.height, meta.channels, meta.hasAlpha, meta.exif, meta.icc, meta.xmp]).toEqual(['png', W, H, 3, false, undefined, undefined, undefined]);
+    expect(pngChunkTypes(bytes).every(type => ['IHDR', 'pHYs', 'IDAT', 'IEND'].includes(type))).toBe(true);
     expect(bytes.toString('latin1')).not.toContain('SECRET_PROMPT');
-    // The covered area is flat cells (JPEG noise aside); the picture outside still has its stripes.
     const decoded = await sharp(bytes).ensureAlpha().raw().toBuffer();
-    expect(Math.abs(at(decoded, 26, 18)[2] - at(decoded, 27, 18)[2])).toBeLessThan(16);
-    expect(Math.abs(at(decoded, 4, 4)[2] - at(decoded, 5, 4)[2])).toBeGreaterThan(150);
+    expect(at(decoded, 4, 4)).toEqual(at(flat, 4, 4));
+  });
+
+  it('supports lossless WebP and 4:4:4 Annex-K JPEG formats', async () => {
+    const { source, run, mask } = await setup();
+    const webp = await run({ ...target, sourceSha256: sha(source), mask, style: 'mosaic', sizePx: 8, featherPx: 0, format: 'webp', preview: false });
+    expect(webp).toMatchObject({ format: 'webp', quality: null });
+    const webpMeta = await sharp(Buffer.from(webp.image.data, 'base64')).metadata();
+    expect([webpMeta.format, webpMeta.width, webpMeta.height, webpMeta.hasAlpha]).toEqual(['webp', W, H, false]);
+
+    const jpg = await run({ ...target, sourceSha256: sha(source), mask, style: 'mosaic', sizePx: 8, featherPx: 0, format: 'jpg', quality: 90, preview: false });
+    expect(jpg).toMatchObject({ format: 'jpg', quality: 90 });
+    const jpgBytes = Buffer.from(jpg.image.data, 'base64'), jpgMeta = await sharp(jpgBytes).metadata();
+    expect([jpgMeta.format, jpgMeta.width, jpgMeta.height, jpgMeta.chromaSubsampling, jpgMeta.exif, jpgMeta.icc, jpgMeta.xmp]).toEqual(['jpeg', W, H, '4:4:4', undefined, undefined, undefined]);
+    expect(jpgBytes.toString('latin1')).not.toContain('SECRET_PROMPT');
   });
 
   it('returns a WebP preview and takes a reference image without assetId', async () => {
     const { run, readOriginal, mask } = await setup();
     const result = await run({ kind: 'reference_preset', id: 'r1', revision: 1, mask, style: 'black', preview: true });
     expect(readOriginal).toHaveBeenCalledWith({ kind: 'reference_preset', id: 'r1', revision: 1 });
-    expect(result).toMatchObject({ kind: 'reference_preset', preview: true, saved: false, style: 'black', sizePx: null, featherPx: 0, quality: null });
+    expect(result).toMatchObject({ kind: 'reference_preset', preview: true, saved: false, style: 'black', sizePx: null, featherPx: 0, format: null, quality: null });
     const bytes = Buffer.from(result.image.data, 'base64');
     expect((await sharp(bytes).metadata()).format).toBe('webp');
     expect(result.image).toMatchObject({ mimeType: 'image/webp', width: W, height: H, byteLength: bytes.length });
@@ -99,7 +127,7 @@ describe('censor_image', () => {
     await expect(run({ ...target, sourceSha256: 'f'.repeat(64), mask, style: 'mosaic', preview: false })).rejects.toMatchObject({ code: 'image_changed' });
     readOriginal.mockClear();
     const base = { ...target, mask, style: 'mosaic', preview: false };
-    for (const bad of [{ ...base, style: 'sticker' }, { ...base, sizePx: 1 }, { ...base, style: 'black', sizePx: 8 }, { ...base, featherPx: 49 }, { ...base, quality: 59 }, { ...base, preview: undefined }, { ...base, mask: 'not base64!' },
+    for (const bad of [{ ...base, style: 'sticker' }, { ...base, format: 'gif' }, { ...base, sizePx: 1 }, { ...base, style: 'black', sizePx: 8 }, { ...base, featherPx: 49 }, { ...base, quality: 59 }, { ...base, preview: undefined }, { ...base, mask: 'not base64!' },
       { ...base, mask: Buffer.from('plain text').toString('base64') }, { ...base, assetId: undefined }, { ...base, kind: 'tag' }, { ...base, path: '/tmp/x' }, { ...base, kind: 'reference_preset' }, { ...base, kind: 'study', assetId: undefined }, null])
       await expect(run(bad), JSON.stringify(bad)?.slice(0, 80)).rejects.toMatchObject({ code: 'invalid_argument' });
     expect(readOriginal).not.toHaveBeenCalled();

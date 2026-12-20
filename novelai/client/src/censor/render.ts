@@ -2,13 +2,14 @@ import { CENSORED_EXPORT_LIMITS } from './export-types';
 import { blurSizeOf, hasCensoring, mosaicCells, mosaicSizeOf, type CensorSettings, type CensorStroke } from './model';
 
 /**
- * Canvas drawing of the censored JPG export. The editor's live view and the export call the same functions, so the
- * saved file is what the editor shows.
+ * Canvas drawing of the censor editor. Live preview renders on explicit sRGB 2D canvases so wide-gamut displays do not
+ * shift colours; actual file export sends only the 1-channel 8-bit antialiased stroke mask (`renderMaskAlpha`) to the
+ * main process so uncovered pixels come straight from sharp's decode of the registered original.
  *
- * base    the image on white (JPEG has no transparency), at its own size
+ * base    the image on white (exported images have no transparency), at its own size
  * layer   the whole image censored (mosaic, blur or a flat colour)
  * mask    the strokes, opaque where the image is to be covered
- * overlay the layer cut to the mask (soft edge included); drawn over the base it gives the result
+ * overlay the layer cut to the mask (soft edge included); drawn over the base it gives the preview
  */
 export type CensorImageFailure = 'too_large' | 'unreadable';
 export class CensorImageError extends Error { constructor(readonly failure: CensorImageFailure) { super(failure); } }
@@ -19,12 +20,25 @@ export function canvasOf(width: number, height: number): HTMLCanvasElement {
   return canvas;
 }
 export function contextOf(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
-  const context = canvas.getContext('2d');
+  let context: CanvasRenderingContext2D | null = null;
+  try { context = canvas.getContext('2d', { colorSpace: 'srgb' }); } catch { context = null; }
+  if (!context) context = canvas.getContext('2d');
   if (!context) throw new CensorImageError('unreadable');
   return context;
 }
 
 const readUrl = async (url: string) => { const response = await fetch(url); if (!response.ok) throw new Error('unreadable'); return response.arrayBuffer(); };
+
+/** Reads the upright dimensions of the image at `url` without rasterizing a full base canvas. */
+export async function measureImage(url: string, read: (url: string) => Promise<ArrayBuffer> = readUrl): Promise<{ width: number; height: number }> {
+  let bitmap: ImageBitmap;
+  try { bitmap = await createImageBitmap(new Blob([await read(url)])); } catch { throw new CensorImageError('unreadable'); }
+  try {
+    if (bitmap.width < 1 || bitmap.height < 1) throw new CensorImageError('unreadable');
+    if (bitmap.width * bitmap.height > CENSORED_EXPORT_LIMITS.pixels) throw new CensorImageError('too_large');
+    return { width: bitmap.width, height: bitmap.height };
+  } finally { bitmap.close(); }
+}
 
 /** The image at `url`, upright (EXIF orientation applied), in sRGB, on white. Only its pixels are read. */
 export async function loadBase(url: string, read: (url: string) => Promise<ArrayBuffer> = readUrl): Promise<HTMLCanvasElement> {
@@ -112,6 +126,24 @@ export function paintMask(mask: HTMLCanvasElement, strokes: readonly CensorStrok
   for (const stroke of strokes) drawStroke(context, stroke, mask.width, mask.height);
 }
 
+/**
+ * Extracts the 1-channel 8-bit antialiased alpha mask (`width × height` bytes) of `strokes`, or `null` when no pixel is
+ * covered, for main-process sharp compositing directly on the registered original.
+ */
+export function renderMaskAlpha(width: number, height: number, strokes: readonly CensorStroke[]): Uint8Array | null {
+  if (!hasCensoring({ strokes: [...strokes], redo: [] })) return null;
+  const mask = canvasOf(width, height);
+  paintMask(mask, strokes);
+  const rgba = contextOf(mask).getImageData(0, 0, width, height).data;
+  const alpha = new Uint8Array(width * height);
+  let any = false;
+  for (let i = 0, at = 3; i < alpha.length; i++, at += 4) {
+    const v = rgba[at];
+    if (v) { alpha[i] = v; any = true; }
+  }
+  return any ? alpha : null;
+}
+
 /** The layer where the mask is, with `feather` pixels of soft edge. */
 export function composeOverlay(overlay: HTMLCanvasElement, mask: HTMLCanvasElement, layer: HTMLCanvasElement, feather: number) {
   const context = contextOf(overlay);
@@ -125,7 +157,7 @@ export function composeOverlay(overlay: HTMLCanvasElement, mask: HTMLCanvasEleme
   context.globalCompositeOperation = 'source-over';
 }
 
-/** The finished picture: RGBA pixels, opaque. */
+/** The finished picture: RGBA pixels, opaque (used as fallback when a registered original identity is unavailable). */
 export function renderCensored(base: HTMLCanvasElement, strokes: readonly CensorStroke[], settings: CensorSettings): ImageData {
   const { width, height } = base;
   if (!hasCensoring({ strokes: [...strokes], redo: [] })) return contextOf(base).getImageData(0, 0, width, height);

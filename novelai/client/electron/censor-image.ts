@@ -1,47 +1,80 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { hostError } from './host-error';
-import { encodeCensoredJpeg } from './censored-export';
+import { encodeCensoredImage } from './censored-export';
+import { CENSOR_FORMATS, CENSOR_FORMAT_MIMES, type CensorFormat } from '../src/censor/export-types';
 import { CENSOR_RANGES, CENSOR_STYLES, mosaicCells, standardBlurSize, standardMosaicSize, type CensorStyle } from '../src/censor/model';
 
 /**
- * censor_image (bridge method of the asset_library tool's censor action): one registered history original or reference image (reference_preset)
- * with a mask the MCP server rasterized, censored the way the window's editor does it (src/censor: the same mosaic
- * cells from the top left corner, the image on white), returned as a preview or as the JPEG to save. The original is
- * read through the library's strict original read and never written; nothing is saved here (the MCP server writes the
- * file into the project's export folder).
+ * censor_image (bridge method of the asset_library tool's censor action) and shared main-process censor compositor:
+ * reads one registered history original or reference image (reference_preset), composites mosaic / blur / black / white
+ * on white sRGB pixels, leaving uncovered pixels identical to sharp's direct original decode, and encodes as metadata-free
+ * 24-bit lossless PNG (default), lossless VP8L WebP, or 4:4:4 Annex-K JPEG.
  */
-export const CENSOR_IMAGE_LIMITS = Object.freeze({ maskBytes: 4 * 1024 * 1024, pixels: 32_000_000, previewEdge: 1024, previewBytes: 1024 * 1024, seconds: 30, minQuality: 60, maxQuality: 100 });
+export const CENSOR_IMAGE_LIMITS = Object.freeze({ maskBytes: 4 * 1024 * 1024, pixels: 32_000_000, previewEdge: 1024, previewBytes: 1024 * 1024, seconds: 30, minQuality: 60, maxQuality: 100, defaultQuality: 98 });
 const refuse = (message: string): never => { throw hostError('invalid_argument', message); };
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 export interface CensorRenderInput {
-  /** The original's bytes (PNG, JPEG or WebP, upright). */
+  /** The original's bytes (PNG, JPEG or WebP). */
   source: Buffer;
-  /** 8-bit greyscale PNG of the source size: 255 where the image is covered. */
-  mask: Buffer;
+  /**
+   * 8-bit greyscale mask of the source size (255 where covered), either as a PNG (`maskEncoding: 'png'`, default,
+   * rasterized binary mask that receives a 0.5 px anti-aliased transition at featherPx 0) or as raw 1-channel stroke
+   * alpha bytes (`maskEncoding: 'raw-alpha'`, already antialiased by the editor's vector brush/lasso), or `null` when
+   * no area is covered.
+   */
+  mask: Buffer | Uint8Array | null;
+  maskEncoding?: 'png' | 'raw-alpha';
   style: CensorStyle;
   /** Mosaic cell edge or blur radius in pixels; undefined follows the image (src/censor/model.ts). */
   sizePx?: number;
-  /** Soft edge in pixels; 0 keeps the edge one anti-aliased pixel wide. */
+  /** Soft edge in pixels; 0 keeps the crisp / vector-antialiased edge. */
   featherPx: number;
 }
 export interface CensorRendered { pixels: Buffer; width: number; height: number; sizePx: number | null; covered: { pixels: number; fraction: number; bbox: { x: number; y: number; width: number; height: number } | null } }
 
-/** The censored picture as opaque RGBA pixels. */
+/** The censored picture as opaque RGBA pixels, with uncovered pixels untouched from sharp's direct sRGB decode. */
 export async function renderCensoredPixels(input: CensorRenderInput): Promise<CensorRendered> {
   const open = (bytes: Buffer) => sharp(bytes, { limitInputPixels: CENSOR_IMAGE_LIMITS.pixels }).timeout({ seconds: CENSOR_IMAGE_LIMITS.seconds });
-  const base = await open(input.source).flatten({ background: '#ffffff' }).toColourspace('srgb').removeAlpha().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const base = await open(input.source).rotate().flatten({ background: '#ffffff' }).toColourspace('srgb').removeAlpha().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width, height } = base.info;
   if (base.info.channels !== 4) return refuse('The image cannot be read as an RGB picture.');
-  const mask = await open(input.mask).extractChannel(0).toColourspace('b-w').raw().toBuffer({ resolveWithObject: true });
-  if (mask.info.width !== width || mask.info.height !== height || mask.info.channels !== 1) return refuse(`The mask is ${mask.info.width}×${mask.info.height}; it must have the size of the image, ${width}×${height}.`);
-  let count = 0, left = width, top = height, right = -1, bottom = -1;
-  for (let y = 0, at = 0; y < height; y++) for (let x = 0; x < width; x++, at++) if (mask.data[at] >= 128) { count++; if (x < left) left = x; if (x > right) right = x; if (y < top) top = y; if (y > bottom) bottom = y; }
-  // The strokes of the editor have anti-aliased edges; a rasterized mask gets the same one-pixel transition.
-  const soft = await sharp(mask.data, { raw: { width, height, channels: 1 } }).blur(Math.max(0.5, input.featherPx / 2)).toColourspace('b-w').raw().toBuffer({ resolveWithObject: true });
-  if (soft.info.channels !== 1 || soft.data.length !== width * height) return refuse('The mask could not be prepared.');
-  const weights = soft.data;
+  const defaultSizePx = input.style === 'mosaic' ? (input.sizePx ?? standardMosaicSize(width, height))
+    : input.style === 'blur' ? (input.sizePx ?? standardBlurSize(width, height)) : null;
+  if (input.mask === null) {
+    return { pixels: Buffer.from(base.data), width, height, sizePx: defaultSizePx, covered: { pixels: 0, fraction: 0, bbox: null } };
+  }
+  const encoding = input.maskEncoding ?? 'png';
+  let maskData: Buffer;
+  if (encoding === 'raw-alpha') {
+    if (input.mask.byteLength !== width * height) return refuse(`The mask has ${input.mask.byteLength} bytes; it must match the image size, ${width}×${height}.`);
+    maskData = Buffer.from(input.mask.buffer, input.mask.byteOffset, input.mask.byteLength);
+  } else {
+    const maskBuffer = Buffer.isBuffer(input.mask) ? input.mask : Buffer.from(input.mask.buffer, input.mask.byteOffset, input.mask.byteLength);
+    const decodedMask = await open(maskBuffer).extractChannel(0).toColourspace('b-w').raw().toBuffer({ resolveWithObject: true });
+    if (decodedMask.info.width !== width || decodedMask.info.height !== height || decodedMask.info.channels !== 1) return refuse(`The mask is ${decodedMask.info.width}×${decodedMask.info.height}; it must have the size of the image, ${width}×${height}.`);
+    maskData = decodedMask.data;
+  }
+  let count = 0, anyPositive = false, left = width, top = height, right = -1, bottom = -1;
+  for (let y = 0, at = 0; y < height; y++) for (let x = 0; x < width; x++, at++) {
+    const v = maskData[at];
+    if (v > 0) anyPositive = true;
+    if (v >= 128) { count++; if (x < left) left = x; if (x > right) right = x; if (y < top) top = y; if (y > bottom) bottom = y; }
+  }
+  if (!anyPositive) {
+    return { pixels: Buffer.from(base.data), width, height, sizePx: defaultSizePx, covered: { pixels: 0, fraction: 0, bbox: null } };
+  }
+  // Editor vector masks already carry 1 px anti-aliased alpha at featherPx 0; rasterized binary PNG masks get 0.5 sigma.
+  const sigma = encoding === 'raw-alpha' ? (input.featherPx > 0 ? input.featherPx / 2 : 0) : Math.max(0.5, input.featherPx / 2);
+  let weights: Buffer;
+  if (sigma > 0) {
+    const soft = await sharp(maskData, { raw: { width, height, channels: 1 } }).blur(sigma).toColourspace('b-w').raw().toBuffer({ resolveWithObject: true });
+    if (soft.info.channels !== 1 || soft.data.length !== width * height) return refuse('The mask could not be prepared.');
+    weights = soft.data;
+  } else {
+    weights = maskData;
+  }
   const out = Buffer.from(base.data);
   let sizePx: number | null = null, layer: (at: number, x: number, y: number) => readonly [number, number, number];
   if (input.style === 'mosaic') {
@@ -79,7 +112,7 @@ async function previewOf(rendered: CensorRendered) {
 type Original = { data: string; mimeType: string; width: number; height: number; sha256: string; assetId: string };
 type Target = { kind: 'history'; id: string; revision: number; assetId: string } | { kind: 'reference_preset'; id: string; revision: number };
 const record = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : refuse('censor_image takes an object.');
-const KEYS = ['kind', 'id', 'revision', 'assetId', 'sourceSha256', 'mask', 'style', 'sizePx', 'featherPx', 'quality', 'preview'];
+const KEYS = ['kind', 'id', 'revision', 'assetId', 'sourceSha256', 'mask', 'style', 'sizePx', 'featherPx', 'format', 'quality', 'preview'];
 
 /** readOriginal: the library's strict original read (asset_library {action:image, variant:original}). */
 export function createCensorImageMethod(readOriginal: (target: Target) => Promise<Original>) {
@@ -91,27 +124,28 @@ export function createCensorImageMethod(readOriginal: (target: Target) => Promis
     if (typeof args.id !== 'string' || !args.id || !Number.isSafeInteger(args.revision) || args.revision < 1) refuse('id and revision must name one saved revision.');
     if (args.kind === 'history' ? typeof args.assetId !== 'string' || !args.assetId : args.assetId !== undefined) refuse('assetId names a history original; a reference image has none.');
     if (!CENSOR_STYLES.includes(args.style)) refuse(`style must be one of ${CENSOR_STYLES.join(', ')}.`);
+    const format: CensorFormat = args.format === undefined ? 'png' : CENSOR_FORMATS.includes(args.format) ? args.format : refuse(`format must be one of ${CENSOR_FORMATS.join(', ')}.`);
     const range = args.style === 'blur' ? CENSOR_RANGES.blur : CENSOR_RANGES.mosaic;
     if (args.sizePx !== undefined && (!Number.isSafeInteger(args.sizePx) || args.sizePx < range.min || args.sizePx > range.max || args.style === 'black' || args.style === 'white')) refuse(`sizePx is the mosaic cell or the blur radius: an integer from ${range.min} to ${range.max}, not used with black or white.`);
-    const featherPx = args.featherPx ?? 0, quality = args.quality ?? 95;
+    const featherPx = args.featherPx ?? 0, quality = args.quality ?? CENSOR_IMAGE_LIMITS.defaultQuality;
     if (!Number.isSafeInteger(featherPx) || featherPx < CENSOR_RANGES.feather.min || featherPx > CENSOR_RANGES.feather.max) refuse(`featherPx must be an integer from ${CENSOR_RANGES.feather.min} to ${CENSOR_RANGES.feather.max}.`);
     if (!Number.isSafeInteger(quality) || quality < CENSOR_IMAGE_LIMITS.minQuality || quality > CENSOR_IMAGE_LIMITS.maxQuality) refuse(`quality must be an integer from ${CENSOR_IMAGE_LIMITS.minQuality} to ${CENSOR_IMAGE_LIMITS.maxQuality}.`);
     if (typeof args.preview !== 'boolean') refuse('preview must be true or false.');
     if (typeof args.mask !== 'string' || !args.mask || args.mask.length > CENSOR_IMAGE_LIMITS.maskBytes * 1.4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(args.mask)) refuse('mask must be the base64 of a PNG of at most 4 MiB.');
     const mask = Buffer.from(args.mask, 'base64');
-    if (mask.length > CENSOR_IMAGE_LIMITS.maskBytes || !mask.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) refuse('mask must be the base64 of a PNG of at most 4 MiB.');
+    if (mask.length > CENSOR_IMAGE_LIMITS.maskBytes || !mask.subarray(0, 8).equals(Buffer.from([137, 80, 78, 13, 10, 26, 10])) && !mask.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) refuse('mask must be the base64 of a PNG of at most 4 MiB.');
     const original = await readOriginal(args.kind === 'history' ? { kind: 'history', id: args.id, revision: args.revision, assetId: args.assetId } : { kind: 'reference_preset', id: args.id, revision: args.revision });
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(original.mimeType)) throw hostError('unsupported_image', 'Only PNG, JPEG and WebP originals can be censored.');
     // The mask was made for the original the caller measured; a different original now is refused, never censored.
     if (args.sourceSha256 !== undefined && args.sourceSha256 !== original.sha256) throw hostError('image_changed', 'The original is not the one the mask was made for; read the image again.');
     let rendered: CensorRendered;
-    try { rendered = await renderCensoredPixels({ source: Buffer.from(original.data, 'base64'), mask, style: args.style, sizePx: args.sizePx, featherPx }); }
+    try { rendered = await renderCensoredPixels({ source: Buffer.from(original.data, 'base64'), mask, maskEncoding: 'png', style: args.style, sizePx: args.sizePx, featherPx }); }
     catch (error: any) { if (typeof error?.code === 'string' && /^[a-z_]+$/.test(error.code)) throw error; throw hostError('invalid_image', 'The image or the mask could not be decoded; nothing was produced.'); }
     const image = args.preview ? await previewOf(rendered)
-      : { mimeType: 'image/jpeg' as const, data: await encodeCensoredJpeg(rendered.pixels, rendered.width, rendered.height, quality), width: rendered.width, height: rendered.height };
+      : { mimeType: CENSOR_FORMAT_MIMES[format], data: await encodeCensoredImage(rendered.pixels, rendered.width, rendered.height, { format, quality }), width: rendered.width, height: rendered.height };
     return {
       kind: args.kind, id: args.id, revision: args.revision, assetId: original.assetId, preview: args.preview, saved: false,
-      style: args.style, sizePx: rendered.sizePx, featherPx, quality: args.preview ? null : quality,
+      style: args.style, sizePx: rendered.sizePx, featherPx, format: args.preview ? null : format, quality: args.preview || format !== 'jpg' ? null : quality,
       source: { width: rendered.width, height: rendered.height, sha256: original.sha256 }, covered: rendered.covered,
       image: { mimeType: image.mimeType, width: image.width, height: image.height, byteLength: image.data.length, sha256: sha256(image.data), data: image.data.toString('base64') },
     };

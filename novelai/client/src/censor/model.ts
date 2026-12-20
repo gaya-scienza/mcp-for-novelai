@@ -1,5 +1,7 @@
+import { CENSOR_FORMATS, type CensorFormat } from './export-types';
+
 /**
- * Censored JPG export: what the editor keeps (strokes, settings) and the pixel maths that needs no canvas.
+ * Censored image export: what the editor keeps (strokes, settings) and the pixel maths that needs no canvas.
  * Coordinates and sizes are in image pixels. Drawing itself is in render.ts.
  */
 export type CensorStyle = 'mosaic' | 'blur' | 'black' | 'white';
@@ -21,10 +23,20 @@ export interface CensorSettings {
   feather: number;
   /** Brush diameter in pixels; null follows each image (standardBrushSize). */
   brushSize: number | null;
-  /** JPEG quality. */
+  /** Output format: lossless 24-bit PNG (default), lossless VP8L WebP, or 4:4:4 Annex-K JPG. */
+  format: CensorFormat;
+  /** JPEG quality (used when format is jpg). */
   quality: number;
 }
-export const DEFAULT_CENSOR_SETTINGS: CensorSettings = Object.freeze({ style: 'mosaic', mosaicSize: null, blurSize: null, feather: 0, brushSize: null, quality: 95 });
+export const DEFAULT_CENSOR_SETTINGS: CensorSettings = Object.freeze({
+  style: 'mosaic',
+  mosaicSize: null,
+  blurSize: null,
+  feather: 0,
+  brushSize: null,
+  format: 'png',
+  quality: 98,
+});
 export const CENSOR_RANGES = Object.freeze({
   mosaic: { min: 2, max: 96 }, blur: { min: 2, max: 96 }, feather: { min: 0, max: 48 }, brush: { min: 2, max: 600 }, quality: { min: 70, max: 100 },
 });
@@ -53,12 +65,25 @@ export function parseCensorSettings(raw: unknown): CensorSettings {
     blurSize: size(value.blurSize, CENSOR_RANGES.blur),
     feather: size(value.feather, CENSOR_RANGES.feather) ?? DEFAULT_CENSOR_SETTINGS.feather,
     brushSize: size(value.brushSize, CENSOR_RANGES.brush),
+    format: CENSOR_FORMATS.includes(value.format as CensorFormat) ? value.format as CensorFormat : DEFAULT_CENSOR_SETTINGS.format,
     quality: size(value.quality, CENSOR_RANGES.quality) ?? DEFAULT_CENSOR_SETTINGS.quality,
   };
 }
-const SETTINGS_KEY = 'nai.censor.settings.v1';
+const SETTINGS_KEY = 'nai.censor.settings.v2';
+const LEGACY_SETTINGS_KEY = 'nai.censor.settings.v1';
 export function loadCensorSettings(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): CensorSettings {
-  try { return parseCensorSettings(JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null')); } catch { return { ...DEFAULT_CENSOR_SETTINGS }; }
+  try {
+    const saved = storage?.getItem(SETTINGS_KEY);
+    if (saved) return parseCensorSettings(JSON.parse(saved));
+    const legacyRaw = storage?.getItem(LEGACY_SETTINGS_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      const parsed = parseCensorSettings(legacy);
+      // Migrate v1 brush/style habits while upgrading untouched v1 default JPG quality (95) to lossless PNG + 98 JPG default.
+      return { ...parsed, format: 'png', quality: legacy?.quality === 95 ? DEFAULT_CENSOR_SETTINGS.quality : parsed.quality };
+    }
+    return { ...DEFAULT_CENSOR_SETTINGS };
+  } catch { return { ...DEFAULT_CENSOR_SETTINGS }; }
 }
 export function saveCensorSettings(settings: CensorSettings, storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage) {
   try { storage?.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* the settings then last for this window only */ }

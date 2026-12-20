@@ -502,11 +502,11 @@ const HANDLERS = {
   },
   async 'asset censor'(ctx) {
     const o = ctx.options, kind = o.kind ?? 'history', id = ctx.positionals.id;
-    if (o.out !== undefined && !o.preview) usage('--out saves the --preview picture; without --preview the JPG goes into novelai/library-exports.');
+    if (o.out !== undefined && !o.preview) usage('--out saves the --preview picture; without --preview the censored file goes into novelai/library-exports.');
     const mask = await readJsonArgument(o.mask, '--mask', ctx.cwd);
     if (!record(mask)) usage('--mask must be a JSON object ({units, layers}).');
     const identity = await historyIdentity(ctx, id, kind);
-    const args = defined({ action: 'censor', kind, id, revision: identity.revision, assetId: kind === 'history' ? identity.assetId : undefined, mask, style: o.style, sizePx: o['size-px'], featherPx: o['feather-px'], quality: o.quality, preview: o.preview });
+    const args = defined({ action: 'censor', kind, id, revision: identity.revision, assetId: kind === 'history' ? identity.assetId : undefined, mask, style: o.style, sizePx: o['size-px'], featherPx: o['feather-px'], format: o.format, quality: o.quality, preview: o.preview });
     const { value, saved } = await callWithImages(ctx, 'asset_library', args, 'censor-preview');
     return ok(withSaved(value, saved));
   },
