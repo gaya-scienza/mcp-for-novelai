@@ -8,7 +8,7 @@ export function restoredContent(current:LibraryItem,previous:LibraryItem):Record
   const payload=structuredClone(current.payload),old=previous.payload;
   const fields:Partial<Record<LibraryItem['kind'],string[]>>={
     tag:['name','notes','tag','links'],combo:['name','notes','components','links'],note:['name','notes','links'],
-    style_preset:['name','prompt'],positive_preset:['name','prompt'],prompt_chunk:['name','content'],
+    style_preset:['name','prompt','artists','modules','negativePrompt','textNegativePrompt','characterStylePrompt','textStylePrompt','params','notes'],positive_preset:['name','prompt'],prompt_chunk:['name','content'],
     reference_preset:['name','notes','kind','infoExtracted','strength','preciseType','fidelity','informationExtracted','sourceUrl','sourceAuthor'],
   };
   const now=new Date().toISOString();

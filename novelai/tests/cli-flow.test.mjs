@@ -783,6 +783,40 @@ test('generate: an empty draft style still uses the default; a frozen retry need
   assert.equal(h.jobs.length, 1);
 });
 
+test('--mods: resolve, generate and a single prepare switch preset modules per id over the draft, and report an unknown module', async t => {
+  const h = await host(t), style = { kind: 'style_preset', id: 'lit', name: 'Lit', revision: 1, archived: false,
+    payload: { name: 'Lit', prompt: 'watercolor', negativePrompt: 'photo', modules: [{ id: 'rim', prompt: 'rim light', negativePrompt: 'flat lighting' }, { id: 'ambient', enabled: false, prompt: 'ambient occlusion' }],
+      params: { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, sampler: 'k_euler', noiseSchedule: 'karras', qualityPreset: 'none', ucPreset: 3 } } };
+  const call = h.bridge.call;
+  h.bridge.call = async (method, args, ...rest) => {
+    if (method !== 'asset_library' || args.kind !== 'style_preset') return call(method, args, ...rest);
+    assert.deepEqual([args.action, args.id], ['read', 'lit']);
+    return { item: style, assets: [], links: [], memberships: [] };
+  };
+  await mkdir(join(h.data, 'nai-cli'));
+  await writeFile(join(h.data, 'nai-cli', 'default-style.json'), JSON.stringify({ id: 'lit' }));
+  const draft = { defaults: { width: 896, height: 1152, mods: { ambient: true } }, items: [{ name: 'a', scene: 'garden' }, { name: 'b', scene: 'park', mods: { rim: false, halo: true } }] };
+  await writeFile(join(h.project, 'draft.json'), JSON.stringify(draft));
+  const resolved = await h.nai(['resolve', '-f', 'draft.json', '--mods', '-ambient', '-o', 'expanded.json']);
+  assert.equal(resolved.code, EXIT.ok, resolved.text);
+  const expanded = JSON.parse(await readFile(join(h.project, 'expanded.json'), 'utf8')).items;
+  assert.deepEqual(expanded.map(item => [item.stylePrompt, item.negativePrompt, 'mods' in item]), [['watercolor, rim light', 'photo, flat lighting', false], ['watercolor', 'photo', false]]);
+  assert.deepEqual(resolved.out.warnings.map(w => [w.name, w.code, w.unknownModules]), [['b', 'style_module_unknown', ['halo']]]);
+  const generated = await h.nai(['generate', '-f', 'draft.json', '--key', 'mods-test']);
+  assert.equal(generated.code, EXIT.ok, generated.text);
+  assert.deepEqual(generated.out.preparationWarnings.map(w => [w.name, w.code]), [['b', 'style_module_unknown']]);
+  // A single prepare: the preset's warnings come back with the readback; --mods and --canvas do not mix.
+  const prepared = await h.nai(['prepare', '--scene', 'pond', '--width', '896', '--height', '1152', '--mods', 'ambient,-rim,+glow', '--negative-remove', 'photo', '--preview']);
+  assert.equal(prepared.code, EXIT.ok, prepared.text);
+  assert.deepEqual(prepared.out.warnings.map(w => [w.code, w.unknownModules]), [['style_module_unknown', ['glow']]]);
+  assert.equal(prepared.out.warnings[0].name, undefined);
+  const sent = h.calls.filter(entry => entry.method === 'preview_queue_recipe').at(-1).args;
+  assert.equal(JSON.stringify(sent).includes('ambient occlusion'), true);
+  assert.equal(JSON.stringify(sent).includes('rim light'), false);
+  for (const argv of [['prepare', '--canvas', 'w1', '--expected-revision', '3', '--mods', '-rim'], ['prepare', '--scene', 'x', '--mods', '+']])
+    assert.equal((await h.nai(argv)).code, EXIT.usage, argv.join(' '));
+});
+
 test('generate -o: one original only, or --count draws from one frozen recipe to a ZIP without a side folder', async t => {
   const h = await host(t), file = join(h.project, 'one.json');
   await writeFile(file, JSON.stringify({ ...batchDefaults(), scene: 'shore', characters: ['a sailor', 'a bird'] }));

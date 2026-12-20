@@ -1,15 +1,16 @@
 import { useAppStore } from '../store';
 import { supportsNAIModelMode, type GenerateParams, type ModelMode, type NaiDesktopApi } from '../types';
-import { characterStylePrefixed, stylePresetAppliedStyle, stylePresetApplication, type StylePresetLike } from '../style-preset';
+import { characterStylePrefixed, joinPromptParts, matchStylePresetApplication, renderStylePreset, stylePresetApplication, type MatchedStylePresetApplication, type StyleMods, type StylePresetLike } from '../style-preset';
 import { sameValues, type GuardedStep } from './guarded-undo';
 import { setPromptField, type RecipeScope } from './scope';
 
 /**
  * How a Style preset is applied on the canvas, as the user last chose (two settings). keepLocked: a locked Style or
  * negative prompt of the base recipe is left as it is (the canvas's own picker); without it a locked field takes the
- * preset's text and its saved copy follows (the library's apply, unchanged).
+ * preset's text and its saved copy follows (the library's apply, unchanged). `mods` switches modules off or on
+ * over the preset's defaults (absent: each module as the preset has it).
  */
-export interface StylePresetApplyOptions { withParams: boolean; allowText: boolean; keepLocked?: boolean }
+export interface StylePresetApplyOptions { withParams: boolean; allowText: boolean; keepLocked?: boolean; mods?: StyleMods }
 export const stylePresetApplyOptions = (settings: { stylePresetApplyParams?: boolean; stylePresetAllowText?: boolean } | null | undefined): StylePresetApplyOptions =>
   ({ withParams: settings?.stylePresetApplyParams === true, allowText: settings?.stylePresetAllowText === true });
 
@@ -116,10 +117,10 @@ export async function applyStylePresetToCanvas(preset: StylePresetLike, scope: R
   const application = stylePresetApplication(preset, options), inpaint = scope === 'inpaint' && !!store.inpaintRecipe;
   // Read live state after the host writes when this is the app's store; a caller's own store object is read as given.
   const current: () => Store = store === useAppStore.getState() ? () => useAppStore.getState() : () => store;
-  // The presets whose Style the recipe has before this one is applied (with or without their text part).
+  // The presets whose Style the recipe has before this one is applied (any module switches, with or without their text part).
   const before = String((inpaint ? store.inpaintRecipe!.stylePrompt : store.params?.stylePrompt) ?? '').trim();
   const previous = before ? (store.settings?.stylePromptPresets ?? [])
-    .filter(other => stylePresetAppliedStyle(other) === before || stylePresetAppliedStyle(other, true) === before)
+    .filter(other => matchStylePresetApplication(other, before) !== null)
     .map(other => other.characterStylePrompt) : [];
   const locked = (key: LockableField) => !inpaint && !!(key === 'stylePrompt' ? store.settings?.lockStylePrompt : store.settings?.lockNegativePrompt);
 
@@ -176,4 +177,44 @@ export async function applyStylePresetToCanvas(preset: StylePresetLike, scope: R
   // The family is read back by the caller (refreshSettings); the step expects the one just saved.
   const after = { ...read(), ...(modelMode ? { modelMode } : {}) };
   return { style, negative, params, character, kept, step: recipeStep(scope, read, was, after, api) };
+}
+
+/** What switching a module (or the text choice) of the preset in use did: the texts written, the ones kept, its undo. */
+export interface StyleModuleToggled { style: boolean; negative: boolean; kept: LockableField[]; step: GuardedStep<RecipeFields> | null }
+
+/**
+ * Switches modules (or the text choice) of the preset the recipe's Style is an application of (`match`, read from the
+ * live texts by matchStylePresetApplication). The texts are the only state: the preset is rendered as it was matched
+ * and as switched, and only a text that changes is written. Never touches the settings, the model family or the
+ * characters.
+ * - Style: the new rendering, unless the base Style is locked (then kept).
+ * - Negative: the new rendering, with the user's own tags after the preset's (match.negativeTail) kept after it;
+ *   kept when the base negative is locked or no longer begins with the preset's (negativeMatched 'none').
+ */
+export function toggleStylePresetOnCanvas(preset: StylePresetLike, match: MatchedStylePresetApplication, next: { mods?: Record<string, boolean>; allowText?: boolean }, scope: RecipeScope,
+  store: Store = useAppStore.getState(), api?: Pick<NaiDesktopApi, 'setSetting'>): StyleModuleToggled {
+  const inpaint = scope === 'inpaint' && !!store.inpaintRecipe, where: RecipeScope = inpaint ? 'inpaint' : 'base';
+  const current: () => Store = store === useAppStore.getState() ? () => useAppStore.getState() : () => store;
+  const was = renderStylePreset(preset, { allowText: match.allowText, mods: match.mods });
+  const now = renderStylePreset(preset, { allowText: next.allowText ?? match.allowText, mods: next.mods ?? match.mods });
+  const locked = (key: LockableField) => !inpaint && !!(key === 'stylePrompt' ? store.settings?.lockStylePrompt : store.settings?.lockNegativePrompt);
+  const writes: [LockableField, string][] = [], kept: LockableField[] = [];
+  if (now.stylePrompt !== was.stylePrompt) {
+    if (locked('stylePrompt')) kept.push('stylePrompt'); else writes.push(['stylePrompt', now.stylePrompt]);
+  }
+  if (now.negativePrompt !== was.negativePrompt) {
+    if (locked('negativePrompt') || match.negativeMatched === 'none') kept.push('negativePrompt');
+    else writes.push(['negativePrompt', match.negativeMatched === 'prefix' && match.negativeTail ? joinPromptParts(now.negativePrompt, match.negativeTail) : now.negativePrompt]);
+  }
+  const keys = writes.map(([key]) => key);
+  // A lock placed after the switch refuses its undo (as applying a preset's does).
+  const read = (): RecipeFields => {
+    const state = current();
+    return { recipe: pickRecipe(state, where, keys), ...(inpaint ? {} : { locked: keys.filter(key => key === 'stylePrompt' ? state.settings?.lockStylePrompt : state.settings?.lockNegativePrompt) }) };
+  };
+  const before = read(), target = current();
+  for (const [key, value] of writes) {
+    if (inpaint) target.setInpaintRecipeParam(key, value); else target.setParam(key, value);
+  }
+  return { style: keys.includes('stylePrompt'), negative: keys.includes('negativePrompt'), kept, step: recipeStep(where, read, before, read(), api) };
 }

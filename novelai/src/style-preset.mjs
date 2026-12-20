@@ -4,26 +4,37 @@
  * recipe that is frozen holds plain text and values and no link to the preset (a later edit of the preset changes no
  * recipe; a revision passes stylePresetId again and takes the preset as it is then).
  *
- * - Style: the enabled artists, then the preset's prompt, then the call's own stylePrompt, joined with ", ".
+ * - Style: the enabled artists, then the preset's prompt, then its modules that are on, then the call's own stylePrompt,
+ *   joined with ", ".
  *   An artist of weight 1 is written as its name, any other weight as weight::name:: (negative weights too).
- * - Negative: the preset's negativePrompt, then its textNegativePrompt (the text that keeps writing out of the image;
- *   left out with allowText:true, and only then: the prompts are never searched for speech bubbles), then the call's
- *   own negativePrompt.
+ * - Modules: ordered blocks of the preset, each with a Style and a negative fragment and a default state; the call's
+ *   mods {id: boolean} switches them per call (an id the preset does not have is reported, never refused).
+ * - Negative: the preset's negativePrompt, then the negativePrompt of its modules that are on, then its
+ *   textNegativePrompt (the text that keeps writing out of the image; left out with allowText:true, and only then: the
+ *   prompts are never searched for speech bubbles), then the call's own negativePrompt.
  * - Text suppression: textStylePrompt (positive) goes after the preset's prompt, before the call's stylePrompt; with
  *   allowText:true it is left out together with textNegativePrompt.
  * - Character style: characterStylePrompt goes before the first character's prompt (not when that prompt already holds
  *   it whole at comma boundaries, nor with applyCharacterStyle:false); no character is created.
- * - negativeRemove: exact top-level tags taken out of the preset's negative texts; the call's own negativePrompt stays.
+ * - negativeRemove: exact top-level tags taken out of the preset's negative texts (its modules' included); the call's
+ *   own negativePrompt stays.
  * - Sampling settings: a setting the preset recommends is used where the call has none; the call's own value wins.
  *
- * The text rules (comma parts, artists, the character prefix) are client/shared/prompt/style-preset-text.mjs, shared
+ * The text rules (comma parts, artists, modules, the character prefix) are client/shared/prompt/style-preset-text.mjs, shared
  * with the window. Pure functions; the one host read is readStylePreset (asset_library read, the method recipe sources already use).
  */
 import { BridgeError } from './bridge-client.mjs';
-import { artistPromptText, characterStylePrefixed, containsPromptRun, joinPromptParts, promptPart as part, promptTags, stylePresetStyleText, topLevelPromptParts, writableArtists } from '../client/shared/prompt/style-preset-text.mjs';
+import {
+  STYLE_MODULE_ID_RE, STYLE_PRESET_MODULE_LIMIT, artistPromptText, characterStylePrefixed, containsPromptRun, joinPromptParts, matchStylePresetApplication,
+  mergeStyleMods, parseStyleModsFlag, promptPart as part, promptTags, renderStylePreset, resolveStyleModules, stylePresetStyleText, topLevelPromptParts,
+  writableArtists, writableModules,
+} from '../client/shared/prompt/style-preset-text.mjs';
 
-// The prompt text rules, one source with the window.
-export { artistPromptText, containsPromptRun, joinPromptParts, stylePresetStyleText, topLevelPromptParts };
+// The prompt text and module rules, one source with the window.
+export {
+  STYLE_MODULE_ID_RE, STYLE_PRESET_MODULE_LIMIT, artistPromptText, containsPromptRun, joinPromptParts, matchStylePresetApplication, mergeStyleMods,
+  parseStyleModsFlag, renderStylePreset, resolveStyleModules, stylePresetStyleText, topLevelPromptParts, writableModules,
+};
 
 /** The sampling settings a style preset may recommend (contracts StylePresetParamsSchema). */
 export const STYLE_PRESET_PARAM_FIELDS = Object.freeze(['model', 'steps', 'cfgScale', 'cfgRescale', 'sampler', 'noiseSchedule', 'ucPreset', 'qualityPreset']);
@@ -45,10 +56,12 @@ function withoutTags(text, remove, removed) {
 
 /**
  * The call with the preset written into it. Returns {args, applied}: `args` are prepare_recipe arguments without
- * stylePresetId, allowText, applyCharacterStyle and negativeRemove (what recipePlan validates and freezes), `applied`
+ * stylePresetId, allowText, applyCharacterStyle, negativeRemove and mods (what recipePlan validates and freezes), `applied`
  * is the readback's stylePreset entry: the texts as frozen, which parts took effect, the names of the settings taken
  * from the preset (params) and of the settings the preset recommends that the call wrote itself (overridden).
  *
+ * - mods {id: boolean} turns modules of the preset on or off for this call (renderStylePreset); applied.modules lists
+ *   which are on and off, applied.unknownModules the ids the preset does not have (with availableModules).
  * - textStylePrompt (the positive part that keeps writing out of the image) goes after the preset's prompt and before
  *   the call's stylePrompt; allowText:true leaves it out with textNegativePrompt.
  * - characterStylePrompt is put before the first character's prompt, unless that prompt already holds it whole (at
@@ -58,13 +71,14 @@ function withoutTags(text, remove, removed) {
  */
 export function applyStylePreset(args, item) {
   const payload = item.payload, allowText = args.allowText === true;
+  const rendered = renderStylePreset(payload, { allowText, mods: args.mods });
   const artists = writableArtists(payload), enabled = artists.filter(artist => artist.enabled === true);
   const textStyle = part(payload.textStylePrompt);
-  const stylePrompt = joinPromptParts(...enabled.map(artistPromptText), payload.prompt, allowText ? '' : textStyle, args.stylePrompt);
+  const stylePrompt = joinPromptParts(rendered.stylePrompt, args.stylePrompt);
   const remove = new Set((Array.isArray(args.negativeRemove) ? args.negativeRemove : []).map(tag => typeof tag === 'string' ? tag.trim() : '').filter(Boolean)), removed = new Set();
-  const presetStyleNegative = part(payload.negativePrompt), presetTextNegative = part(payload.textNegativePrompt);
-  const styleNegative = part(withoutTags(presetStyleNegative, remove, removed));
-  const textNegative = allowText ? presetTextNegative : part(withoutTags(presetTextNegative, remove, removed));
+  const presetTextNegative = part(payload.textNegativePrompt);
+  const styleNegative = part(withoutTags(rendered.styleNegative, remove, removed));
+  const textNegative = allowText ? presetTextNegative : part(withoutTags(rendered.textNegative, remove, removed));
   const own = part(args.negativePrompt);
   const negativePrompt = joinPromptParts(styleNegative, allowText ? '' : textNegative, own);
   const state = (preset, result) => !preset ? 'none' : result ? 'applied' : 'removed';
@@ -87,7 +101,7 @@ export function applyStylePreset(args, item) {
       if (prompt !== first.prompt) characters.characters = [{ ...first, prompt }, ...args.characters.slice(1)];
     }
   }
-  const { stylePresetId: _id, allowText: _allowText, applyCharacterStyle: _character, negativeRemove: _remove, ...rest } = args;
+  const { stylePresetId: _id, allowText: _allowText, applyCharacterStyle: _character, negativeRemove: _remove, mods: _mods, ...rest } = args;
   const notes = typeof payload.notes === 'string' ? payload.notes.trim() : '';
   const notFound = [...remove].filter(tag => !removed.has(tag));
   return {
@@ -97,11 +111,13 @@ export function applyStylePreset(args, item) {
       ...(item.archived === true ? { archived: true } : {}),
       stylePrompt, negativePrompt,
       ...(artists.length ? { artists: { used: enabled.length, off: artists.length - enabled.length } } : {}),
+      ...(rendered.modules.length ? { modules: { on: rendered.activeIds, off: rendered.offIds } } : {}),
+      ...(rendered.unknownIds.length ? { unknownModules: rendered.unknownIds, availableModules: rendered.modules.map(mod => mod.id) } : {}),
       ...(textStyle ? { textStyle: allowText ? 'skipped' : 'applied' } : {}),
       ...(part(args.stylePrompt) ? { yourStylePrompt: 'appended' } : {}),
       ...(characterStatus ? { characterStyle: { prompt: characterStyle, status: characterStatus } } : {}),
       negative: {
-        style: state(presetStyleNegative, styleNegative),
+        style: state(rendered.styleNegative, styleNegative),
         text: !presetTextNegative ? 'none' : allowText ? 'skipped' : state(presetTextNegative, textNegative),
         ...(own ? { yours: 'appended' } : {}),
         ...(removed.size ? { removed: [...removed] } : {}),

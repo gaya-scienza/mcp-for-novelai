@@ -65,6 +65,20 @@
 .cv-style-pill:hover { border-color: var(--ui-accent); color: var(--ui-text-1); }
 .cv-style-pill img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; flex: none; }
 .cv-style-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-style-pill small { flex: none; color: var(--ui-text-3); font-size: 10.5px; }
+
+/* Style preset modules: a row of switch chips under the Style (and in its picker); the live text is their only state */
+.cv-mods { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; padding-bottom: 4px; border-bottom: 1px dashed var(--ui-line-2); }
+.cv-pop-mods .cv-mods { padding-bottom: 0; border-bottom: 0; }
+.cv-mod { display: inline-flex; align-items: center; gap: 5px; height: 22px; max-width: 100%; padding: 0 8px 0 7px; border: 1px dashed var(--ui-chip-edge); border-radius: 99px; background: transparent; color: var(--ui-text-3); font: 500 11.5px/1 var(--ui-font); cursor: pointer; }
+.cv-mod::before { content: ''; flex: none; width: 6px; height: 6px; border: 1px solid currentColor; border-radius: 50%; box-sizing: border-box; }
+.cv-mod span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-mod:hover { border-color: var(--ui-accent); color: var(--ui-text-1); }
+.cv-mod.is-on { border-style: solid; border-color: var(--ui-accent); background: var(--ui-accent-soft); color: var(--ui-accent-text); }
+.cv-mod.is-on::before { background: currentColor; }
+.cv-mod--text { margin-left: 4px; }
+.cv-mod-reset { display: inline-flex; align-items: center; gap: 3px; height: 22px; margin-left: auto; padding: 0 6px; border: 0; border-radius: var(--ui-r-control); background: transparent; color: var(--ui-text-3); font-size: 11.5px; cursor: pointer; }
+.cv-mod-reset:hover { background: var(--ui-bg-3); color: var(--ui-accent-text); }
 
 /* ── Block Editor: Tag Chips, Dual-line Glosses, Prose Blocks & Artist Faders ── */
 .cv-beditor { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -268,6 +282,8 @@
 .cv-pop-preview img { flex: 1; min-width: 0; height: 96px; object-fit: cover; }
 .cv-pop-marks { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: 1px; }
 .cv-pop-marks i { padding: 0 5px; background: var(--ui-bg-3); color: var(--ui-text-3); font-size: 11.5px; font-style: normal; font-weight: 400; line-height: 16px; }
+.cv-pop-mods { padding: 4px 12px 8px; border-top: 1px solid var(--ui-line-2); }
+.cv-pop-mods .cv-pop-gh { padding: 4px 0 6px; text-transform: none; }
 .cv-pop-opts { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--ui-line-2); font-size: 12px; color: var(--ui-text-2); }
 .cv-pop-foot { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px; border-top: 1px solid var(--ui-line-2); }
 .cv-form { display: flex; flex-direction: column; gap: 12px; }

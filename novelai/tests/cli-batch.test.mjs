@@ -143,3 +143,16 @@ test('batchNames: an unchecked receipt is refused before any expansion', () => {
   assert.throws(() => batchNames([{ name: 'a', count: 150 }, { name: 'b', count: 51 }]), usageError(/201 images/));
   for (const bad of [[], {}, null, [null], Array.from({ length: 201 }, (_, i) => ({ name: `n${i}` }))]) assert.throws(() => batchNames(bad), usageError(/named receipt/));
 });
+
+test('batchItems: mods merge per module id, the item winning; no mods key when neither layer switches one; a malformed layer is refused', async () => {
+  const { recipes } = batchItems({ defaults: { mode: 't2i', mods: { rim: false, glow: true } }, items: [{ name: 'a' }, { name: 'b', mods: { glow: false, halo: true } }] });
+  assert.deepEqual(recipes.map(recipe => recipe.mods), [{ rim: false, glow: true }, { rim: false, glow: false, halo: true }]);
+  assert.equal(Object.hasOwn(batchItems({ defaults: { mode: 't2i', mods: {} }, items: [{ name: 'a' }] }).recipes[0], 'mods'), false);
+  assert.equal(Object.hasOwn(batchItems({ items: [{ name: 'a', mode: 't2i' }] }).recipes[0], 'mods'), false);
+  assert.throws(() => batchItems({ items: [{ name: 'a', mode: 't2i', mods: { rim: 1 } }] }), usageError(/Item 0 \("a"\): mods must be an object/));
+  assert.throws(() => batchItems({ defaults: { mode: 't2i', mods: 'rim' }, items: [{ name: 'a' }] }), usageError(/mods must be an object/));
+  // prepareBatch sends each item its merged switches.
+  const sent = [];
+  await prepareBatch({ defaults: { mode: 't2i', mods: { rim: false } }, items: [{ name: 'a', positivePrompt: 'p0', mods: { rim: true } }] }, async args => { sent.push(args); return readback(0); });
+  assert.deepEqual(sent[0].mods, { rim: true });
+});

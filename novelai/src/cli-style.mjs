@@ -15,7 +15,7 @@ export { styleCommands } from './cli-style-spec.mjs';
 
 export const DEFAULT_STYLE_FILE = 'default-style.json';
 /** The fields `asset_library create {kind:"style_preset", patch}` takes, in the order an export writes them. */
-export const STYLE_PATCH_FIELDS = Object.freeze(['name', 'group', 'prompt', 'characterStylePrompt', 'textStylePrompt', 'artists', 'negativePrompt', 'textNegativePrompt', 'params', 'notes']);
+export const STYLE_PATCH_FIELDS = Object.freeze(['name', 'group', 'prompt', 'characterStylePrompt', 'textStylePrompt', 'artists', 'modules', 'negativePrompt', 'textNegativePrompt', 'params', 'notes']);
 /** Text fields an export always writes (empty when the preset has none), so a file shows where they go. */
 const ALWAYS_EXPORTED = new Set(['characterStylePrompt', 'textStylePrompt']);
 const PAGE = 20, MAX_PAGES = 500;

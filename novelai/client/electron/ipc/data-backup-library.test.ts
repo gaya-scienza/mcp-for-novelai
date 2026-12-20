@@ -327,7 +327,7 @@ it.each([
 it.each([
   ['every category (the library archive restores the presets)', [...categories]],
   ['some categories (the preset list of the backup is read)', ['imageHistory', 'promptPresets']],
-] as const)('a style preset keeps its artists, negative texts, sampling settings, notes and six labelled sample images through a backup: %s', async (_label, chosen) => {
+] as const)('a style preset keeps its artists, modules, negative texts, sampling settings, notes and six labelled sample images through a backup: %s', async (_label, chosen) => {
   const context = await source();
   // Six sample images in the preset's own folder, each with what it shows.
   const folder = path.join(context.userDataRoot, 'style-prompt-previews', 'style-1');
@@ -341,6 +341,7 @@ it.each([
   }
   const structured = {
     artists: [{ name: 'artist:fixture_artist', weight: 1.2, enabled: true }, { name: 'artist:other', weight: -1.5, enabled: false }],
+    modules: [{ id: 'rim', name: 'Rim light', prompt: 'rim light', negativePrompt: 'flat lighting' }, { id: 'ambient', enabled: false, prompt: 'ambient occlusion' }],
     negativePrompt: '3d, photo', textNegativePrompt: 'text, speech bubble', characterStylePrompt: 'thick outlines', textStylePrompt: 'no text',
     params: { model: 'nai-diffusion-5-full', sampler: 'k_euler_ancestral', noiseSchedule: 'karras', steps: 28, cfgScale: 5, cfgRescale: 0, ucPreset: 0, qualityPreset: 'standard' },
     notes: 'One character: Base only.',
@@ -361,6 +362,29 @@ it.each([
     if (chosen.length < categories.length) expect(path.dirname(image.filePath)).toBe(path.join(destination.userDataRoot, 'style-prompt-previews', 'style-1'));
     expect((await fs.readFile(image.filePath)).toString()).toBe(`SFW sample ${index}`);
   }
+});
+
+it('a per-category import keeps a style preset whose modules differ from the one of the same name and prompt already there; the same modules are the same preset', async () => {
+  const context = await source();
+  const modules = [{ id: 'rim', prompt: 'rim light' }, { id: 'ambient', enabled: false, negativePrompt: 'dark' }];
+  context.repository.put('style_preset', 'style-1', { ...context.repository.get('style_preset', 'style-1')!.payload, modules });
+  const exported = await exportDataBackup({ destination: 'internal', categories: ['promptPresets'] });
+  expect(exported).toMatchObject({ ok: true });
+  const destination = await fixture();
+  const preset = { id: 'style-1', name: 'Watercolor', prompt: ' watercolor\n', group: 'paint', createdAt: now };
+  destination.repository.put('style_preset', 'style-1', { ...preset, modules: [{ id: 'rim', prompt: 'rim light' }] });
+  const restored = await importDataBackup({ path: exported.path!, categories: ['promptPresets'], confirmConfigurationOverwrite: false });
+  expect(restored.ok, restored.message).toBe(true);
+  const styles = destination.repository.all('style_preset').map(item => item.payload);
+  expect(styles).toHaveLength(2);
+  expect(styles.find(payload => payload.id === 'style-1')!.modules).toEqual([{ id: 'rim', prompt: 'rim light' }]);
+  expect(styles.find(payload => payload.id !== 'style-1')).toMatchObject({ name: 'Watercolor (1)', prompt: ' watercolor\n', modules });
+  // The same modules (key order aside) are the same preset: nothing is added.
+  const same = await fixture();
+  same.repository.put('style_preset', 'style-1', { ...preset, modules: modules.map(module => Object.fromEntries(Object.entries(module).reverse())) });
+  const again = await importDataBackup({ path: exported.path!, categories: ['promptPresets'], confirmConfigurationOverwrite: false });
+  expect(again.ok, again.message).toBe(true);
+  expect(same.repository.all('style_preset').map(item => item.id)).toEqual(['style-1']);
 });
 
 it('createdFolderPath turns the long-path forms Node returns on Windows back into plain paths', () => {

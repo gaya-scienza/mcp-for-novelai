@@ -9,9 +9,9 @@ import { StylePresetImagesManager } from '../StylePresetImages';
 import type { StylePromptPreset } from '../../types';
 import { Popover, Select } from '../controls';
 import type { RecipeScope } from '../scope';
-import { stylePresetAppliedStyle, stylePresetHas } from '../../style-preset';
-import { applyStylePresetToCanvas, stylePresetApplyOptions, type LockableField } from '../style-preset-apply';
-export { stylePresetAppliedStyle, stylePresetApplyOptions };
+import { findActiveStylePreset, matchStylePresetApplication, resolveStyleModules, stylePresetAppliedStyle, stylePresetHas, writableModules, type MatchedStylePresetApplication } from '../../style-preset';
+import { applyStylePresetToCanvas, stylePresetApplyOptions, toggleStylePresetOnCanvas, type LockableField } from '../style-preset-apply';
+export { stylePresetApplyOptions };
 import { showStepToast } from '../guarded-undo';
 
 const EMPTY: StylePromptPreset[] = [];
@@ -40,6 +40,7 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
   const { t, language } = useUiText();
   const presets = useAppStore(state => state.settings?.stylePromptPresets ?? EMPTY);
   const current = useAppStore(state => scope === 'inpaint' && state.inpaintRecipe ? state.inpaintRecipe.stylePrompt : state.params.stylePrompt);
+  const currentNegative = useAppStore(state => scope === 'inpaint' && state.inpaintRecipe ? state.inpaintRecipe.negativePrompt : state.params.negativePrompt);
   const groups = useStyleGroups(presets);
   const [hovered, setHovered] = useState('');
   const [imagesFor, setImagesFor] = useState('');
@@ -52,9 +53,10 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
   const lockedNegative = useAppStore(state => !(scope === 'inpaint' && state.inpaintRecipe) && !!state.settings?.lockNegativePrompt);
   const partName = (field: LockableField) => t(field === 'stylePrompt' ? 'cv.style.part.style' : 'cv.style.part.negative');
   const lockedParts = [...(lockedStyle ? ['stylePrompt' as const] : []), ...(lockedNegative ? ['negativePrompt' as const] : [])].map(partName).join(t('c.listSep'));
-  // The preset in use: the one whose style (artists and prompt) is the current Style.
-  const inUse = (preset: StylePromptPreset) => stylePresetAppliedStyle(preset, options.allowText) === current.trim() && current.trim() !== '';
-  const shown = presets.find(preset => preset.id === hovered) ?? presets.find(inUse);
+  // The presets in use: the ones the current Style is an application of (any module switches, text allowed or not).
+  const inUse = (preset: StylePromptPreset) => matchStylePresetApplication(preset, current, currentNegative, { preferredAllowText: options.allowText }) !== null;
+  const active = findActiveStylePreset(presets, current, currentNegative, options.allowText);
+  const shown = presets.find(preset => preset.id === hovered) ?? active?.preset;
   const groupName = (group: string) => group === DEFAULT_GROUP ? t('cv.style.default') : group;
   async function apply(preset: StylePromptPreset) {
     let written;
@@ -101,6 +103,10 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
         })}
       </div>
       {shown && (shown.previewImages ?? []).length > 0 && <div className="cv-pop-preview">{(shown.previewImages ?? []).map(image => <img key={image.id} src={image.fileUrl} title={image.label || undefined} alt={`${shown.name} · ${image.label || image.name}`} />)}</div>}
+      {active && writableModules(active.preset).length > 0 && <div className="cv-pop-mods">
+        <div className="cv-pop-gh"><span>{t('cv.style.mods.of', { name: active.preset.name })}</span></div>
+        <StyleModuleChips scope={scope} preset={active.preset} match={active.match} testId="cv-style-pop-modules" />
+      </div>}
       {lockedParts && <div className="cv-note" data-testid="cv-style-locked"><Icon name="lock" size={13} /><span>{t('cv.style.lockNote', { parts: lockedParts })}</span></div>}
       <div className="cv-pop-opts" data-testid="cv-style-options">
         <label className="cv-inline-toggle cv-inline-toggle--row" title={t('cv.style.withParamsTip')}><span>{t('cv.style.withParams')}</span><Toggle checked={options.withParams} label={t('cv.style.withParams')} onChange={value => void setOption('stylePresetApplyParams', value)} /></label>
@@ -119,12 +125,41 @@ export function StylePresetPicker({ open, anchor, onClose, scope = 'base' }: { o
 function StylePresetMarks({ preset }: { preset: StylePromptPreset }) {
   const { t } = useUiText();
   const has = stylePresetHas(preset);
-  if (!has.negative && !has.textNegative && !has.params && !has.character) return null;
+  if (!has.negative && !has.textNegative && !has.params && !has.character && !has.modules) return null;
   return <span className="cv-pop-marks">
+    {has.modules > 0 && <i title={t('cv.style.hasModules', { n: has.modules })}>{t('cv.style.mods')}</i>}
     {has.character && <i title={t('cv.style.hasCharacter')}>{t('cv.style.part.character')}</i>}
     {(has.negative || has.textNegative) && <i title={t('cv.style.hasNegative')}>{t('cv.style.part.negative')}</i>}
     {has.params > 0 && <i title={t('cv.style.hasParams')}>{t('cv.style.part.params')}</i>}
   </span>;
+}
+
+/**
+ * The module switches of the preset in use, as a row of chips (the Style section and the picker): each module on or
+ * off, the text choice when the preset has text-suppressing tags, and a way back to the preset's defaults. The live
+ * texts are the only state: `match` is read from them, and a click rewrites only the text that changes (one undo).
+ */
+export function StyleModuleChips({ scope, preset, match, testId = 'cv-style-modules' }: { scope: RecipeScope; preset: StylePromptPreset; match: MatchedStylePresetApplication; testId?: string }) {
+  const { t } = useUiText();
+  const modules = resolveStyleModules(preset, match.mods).modules;
+  if (!modules.length) return null;
+  const partName = (field: LockableField) => t(field === 'stylePrompt' ? 'cv.style.part.style' : 'cv.style.part.negative');
+  const defaults = modules.every(mod => mod.on === mod.defaultOn);
+  function run(next: { mods?: Record<string, boolean>; allowText?: boolean }, message: string) {
+    const done = toggleStylePresetOnCanvas(preset, match, next, scope);
+    const kept = done.kept.map(partName).join(t('c.listSep'));
+    if (!done.step) { showToast(done.kept.length ? { message: t('cv.style.mod.nothing', { parts: kept }), tone: 'warn' } : { message: t('cv.style.mod.noop') }); return; }
+    showStepToast(t, done.kept.length ? message + t('cv.style.mod.kept', { parts: kept }) : message, done.step);
+  }
+  const tip = (mod: typeof modules[number]) => [`${mod.name} · ${mod.id}`, mod.prompt && `${t('cv.style.mod.style')}: ${mod.prompt}`, mod.negativePrompt && `${t('cv.style.mod.negative')}: ${mod.negativePrompt}`].filter(Boolean).join('\n');
+  return <div className="cv-mods" role="group" aria-label={t('cv.style.mods.of', { name: preset.name })} data-testid={testId}>
+    {modules.map(mod => <button key={mod.id} type="button" className={clsx('cv-mod', mod.on && 'is-on')} aria-pressed={mod.on} title={tip(mod)} data-testid={`${testId}-${mod.id}`}
+      onClick={() => run({ mods: { ...match.mods, [mod.id]: !mod.on } }, t(mod.on ? 'cv.style.mod.off' : 'cv.style.mod.on', { name: mod.name }))}><span>{mod.name}</span></button>)}
+    {match.hasTextBlock && <button type="button" className={clsx('cv-mod cv-mod--text', match.allowText && 'is-on')} aria-pressed={match.allowText} title={t('cv.style.allowTextTip')} data-testid={`${testId}-text`}
+      onClick={() => run({ allowText: !match.allowText }, t(match.allowText ? 'cv.style.mod.textOff' : 'cv.style.mod.textOn'))}><span>{t('cv.style.mod.text')}</span></button>}
+    {!defaults && <button type="button" className="cv-mod-reset" title={t('cv.style.mod.resetTip', { name: preset.name })} data-testid={`${testId}-reset`}
+      onClick={() => run({ mods: {} }, t('cv.style.mod.resetDone', { name: preset.name }))}><Icon name="undo" size={12} />{t('cv.style.mod.reset')}</button>}
+  </div>;
 }
 
 /** The old confirmSaveStylePromptPreset: a new preset with this Style, a name (the Style's first 28 characters by default) and a group. */

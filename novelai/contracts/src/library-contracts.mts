@@ -217,6 +217,19 @@ export type PreviewImage = Static<typeof PreviewImageSchema>;
 export const StylePresetArtistSchema = Type.Object({ name: nonempty, weight: Type.Number(), enabled: Type.Boolean() });
 export type StylePresetArtist = Static<typeof StylePresetArtistSchema>;
 /**
+ * One toggleable module of a style preset: `id` names it in `mods` / `--mods`, `name` is its UI label (falls back to
+ * `id`), `enabled` is its default state (true when omitted), and `prompt` / `negativePrompt` are the positive Style and
+ * negative prompt fragments included while the module is on.
+ */
+export const StylePresetModuleSchema = Type.Object({
+  id: nonempty,
+  name: optional(text),
+  enabled: optional(Type.Boolean()),
+  prompt: optional(text),
+  negativePrompt: optional(text),
+});
+export type StylePresetModule = Static<typeof StylePresetModuleSchema>;
+/**
  * Sampling settings a style preset recommends; each one is optional and only a default for whoever uses the preset.
  * Stored records stay open (a field a later version adds is kept); the agent's own writes are checked field by field.
  */
@@ -236,6 +249,7 @@ export type StylePresetParams = Static<typeof StylePresetParamsSchema>;
 export const StylePresetPayloadSchema = Type.Object({
   id: nonempty, name: text, prompt: text, group: text, createdAt: text, previewImages: optional(Type.Array(PreviewImageSchema)),
   artists: optional(Type.Array(StylePresetArtistSchema, { maxItems: 64 })),
+  modules: optional(Type.Array(StylePresetModuleSchema, { maxItems: 64 })),
   negativePrompt: optional(text), textNegativePrompt: optional(text), characterStylePrompt: optional(text), textStylePrompt: optional(text),
   params: optional(StylePresetParamsSchema), notes: optional(text),
 });
@@ -329,6 +343,13 @@ const trashIds = Type.Array(Type.String({pattern:'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3
  */
 const stylePresetAuthoredFields = {
   artists:optional(Type.Array(closed({name:Type.String({...nonempty,maxLength:200}),weight:Type.Number(),enabled:Type.Boolean()}),{maxItems:64,description:'style_preset: [{name, weight, enabled}]; name as written in a prompt (artist:someone), weight 1 = plain, else weight::name::.'})),
+  modules:optional(Type.Array(closed({
+    id:Type.String({minLength:1,maxLength:64,pattern:'^(?![+-])[^\\s,]+$'}),
+    name:optional(Type.String({maxLength:120})),
+    enabled:optional(Type.Boolean()),
+    prompt:optional(Type.String()),
+    negativePrompt:optional(Type.String()),
+  }),{maxItems:64,description:'style_preset: [{id, name?, enabled?, prompt?, negativePrompt?}]; ordered toggleable style blocks (enabled defaults to true; prepare_recipe mods {id: boolean} overrides per call).'})),
   negativePrompt:optional(Type.String({description:'style_preset: negative text of the style.'})),
   textNegativePrompt:optional(Type.String({description:'style_preset: negative text that keeps writing out of the image; prepare_recipe allowText leaves it out.'})),
   characterStylePrompt:optional(Type.String({description:'style_preset: style text put before the prompt of the first character box.'})),
@@ -394,7 +415,7 @@ const referenceCreatePatch = closed({
   sourceAuthor: optional(text),
 });
 
-const assetUpdateDescription = 'Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; style_preset: name, group, prompt, artists, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, notes, referenceKind (precise or vibe), strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted, sourceUrl, sourceAuthor; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update.';
+const assetUpdateDescription = 'Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; style_preset: name, group, prompt, artists, modules, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, notes, referenceKind (precise or vibe), strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted, sourceUrl, sourceAuthor; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update.';
 // Internal/manual list and read retain their original limits and complete records.
 const assetHostList = closed({action:Type.Literal('list'),query:optional(text),kinds:optional(Type.Array(LibraryKindSchema,{maxItems:KIND_COUNT,uniqueItems:true})),collectionId:optional(nonempty),includeArchived:optional(Type.Boolean()),offset:optional(integer),limit:optional(Type.Integer({minimum:1,maximum:100})),sortBy:optional(values(['updatedAt','createdAt','name'])),sortDirection:optional(values(['asc','desc'])),historyTags:optional(Type.Array(Type.String({minLength:1,maxLength:256}),{maxItems:30})),historyTagMatch:optional(values(['all','any'])),historyTagSources:optional(Type.Array(HistoryTagSourceSchema,{minItems:1,maxItems:4,uniqueItems:true})),
   // History images a queued batch saved (2026-10-14, issue #1): queueOrigin.requestKey (namespaced host key) / batchId.

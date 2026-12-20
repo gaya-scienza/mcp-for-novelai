@@ -46,7 +46,7 @@ import { BridgeError } from './bridge-client.mjs';
 import { MAX_QUEUE_ITEMS, cleanedBatchInstruction, compactQueuedBatch } from './queue-control.mjs';
 import { buildMask } from './recipe-masks.mjs';
 import { RECIPE_SOURCE_HOST_METHODS, historyInputIdentity, libraryIdentity, maskProvenance, maskReadback, prepareMaskSpec, readAlphaImages, readHistoryMask, readSourceMetadata, sourceIdentity } from './recipe-sources.mjs';
-import { STYLE_PRESET_TEXT_FIELDS, applyStylePreset, readStylePreset } from './style-preset.mjs';
+import { STYLE_PRESET_MODULE_LIMIT, STYLE_PRESET_TEXT_FIELDS, applyStylePreset, readStylePreset } from './style-preset.mjs';
 
 export { RECIPE_SOURCE_HOST_METHODS } from './recipe-sources.mjs';
 export const RECIPE_HOST_METHODS = Object.freeze({ put: 'put_queue_recipe', read: 'read_queue_recipe', preview: 'preview_queue_recipe', lookup: 'lookup_queue_request', enqueue: 'enqueue_queue_recipes', list: 'list_queue', capture: 'capture_canvas_recipe' });
@@ -201,9 +201,10 @@ const GENERATION_FIELDS = ['model', 'steps', 'cfgScale', 'sampler', 'noiseSchedu
 /**
  * stylePresetId (issue #1): a style preset of the library written into the call before it is validated
  * (src/style-preset.mjs); allowText leaves out the preset's text-suppressing parts, applyCharacterStyle:false its
- * character style, negativeRemove takes exact tags out of its negative. The generation modes take them.
+ * character style, negativeRemove takes exact tags out of its negative, mods {id: boolean} switches its modules. The
+ * generation modes take them.
  */
-const STYLE_PRESET_FIELDS = Object.freeze(['stylePresetId', 'allowText', 'applyCharacterStyle', 'negativeRemove']);
+const STYLE_PRESET_FIELDS = Object.freeze(['stylePresetId', 'allowText', 'applyCharacterStyle', 'negativeRemove', 'mods']);
 export const NEGATIVE_REMOVE_MAX = 64;
 const NEGATIVE_REMOVE_TAG_MAX = 512;
 /**
@@ -481,10 +482,13 @@ function planHead(args) {
   if (args.negativeRemove !== undefined && (!Array.isArray(args.negativeRemove) || args.negativeRemove.length > NEGATIVE_REMOVE_MAX
     || !args.negativeRemove.every(tag => typeof tag === 'string' && /\S/.test(tag) && tag.length <= NEGATIVE_REMOVE_TAG_MAX)))
     invalid(`negativeRemove must be an array of at most ${NEGATIVE_REMOVE_MAX} tags, each a non-blank string of at most ${NEGATIVE_REMOVE_TAG_MAX} characters.`, { reason: 'negative_remove_invalid' });
+  if (args.mods !== undefined && (!record(args.mods) || Object.keys(args.mods).length > STYLE_PRESET_MODULE_LIMIT || !Object.values(args.mods).every(value => typeof value === 'boolean')))
+    invalid(`mods must be an object of at most ${STYLE_PRESET_MODULE_LIMIT} module ids of the style preset, each true (on) or false (off).`, { reason: 'mods_invalid' });
   if (args.stylePresetId === undefined) {
     if (args.allowText !== undefined) invalid('allowText only says whether the text-suppressing parts of a style preset are left out; it needs stylePresetId. Without a preset, write the prompts you want.', { reason: 'allow_text_without_preset' });
     if (args.applyCharacterStyle !== undefined) invalid('applyCharacterStyle only says whether the character style of a style preset is put before the first character; it needs stylePresetId. Without a preset, write the character prompt you want.', { reason: 'apply_character_style_without_preset' });
     if (args.negativeRemove !== undefined) invalid('negativeRemove only takes tags out of a style preset\'s negative; it needs stylePresetId. Without a preset, write the negative prompt you want.', { reason: 'negative_remove_without_preset' });
+    if (args.mods !== undefined) invalid('mods only switches the modules of a style preset; it needs stylePresetId. Without a preset, write the prompts you want.', { reason: 'mods_without_preset' });
     return { mode, fields, stylePresetId: null };
   }
   if (typeof args.stylePresetId !== 'string' || !/\S/.test(args.stylePresetId) || args.stylePresetId.length > 512) invalid('stylePresetId must be the id of a style preset (asset_library list {kinds:["style_preset"]}).', { reason: 'style_preset_id_invalid' });
@@ -520,6 +524,8 @@ export function resolveRecipe(given, { stylePreset = null } = {}) {
       invalid(`characters[0].prompt is ${firstCharacter.length} characters with the character style of style preset ${JSON.stringify(applied.name)} put before it; at most ${MAX_TEXT} fit. Shorten the prompt, or pass applyCharacterStyle:false.`, { reason: 'style_preset_text_too_long', field: 'characters[0].prompt' });
     if (applied.negative.notFound) warnings.push({ code: 'negative_remove_unmatched', field: 'negativeRemove', tags: applied.negative.notFound,
       message: `negativeRemove: ${applied.negative.notFound.map(tag => JSON.stringify(tag)).join(', ')} ${applied.negative.notFound.length === 1 ? 'is' : 'are'} not a top-level tag of style preset ${JSON.stringify(applied.name)}'s negative; nothing was removed for ${applied.negative.notFound.length === 1 ? 'it' : 'them'} (tags are matched exactly, never inside a weighted group).` });
+    if (applied.unknownModules?.length) warnings.push({ code: 'style_module_unknown', field: 'mods', unknownModules: applied.unknownModules, availableModules: applied.availableModules,
+      message: `mods: style preset ${JSON.stringify(applied.name)} has no module ${applied.unknownModules.map(id => JSON.stringify(id)).join(', ')}; ${applied.unknownModules.length === 1 ? 'it was' : 'they were'} ignored and the other modules applied (${applied.availableModules.length ? `its modules: ${applied.availableModules.join(', ')}` : 'it has no modules'}).` });
     if (applied.archived) warnings.push({ code: 'style_preset_archived', field: 'stylePresetId', message: `Style preset ${JSON.stringify(applied.name)} is archived; it was applied as it is.` });
   }
   const effort = effortOf(args, mode, warnings);

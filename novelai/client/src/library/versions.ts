@@ -19,7 +19,7 @@ export interface VersionField { key: string; label: UiStringKey; value: string; 
  */
 export const RESTORED_PAYLOAD_KEYS: Partial<Record<AssetKind, readonly string[]>> = {
   tag: ['name', 'notes', 'tag', 'links'], combo: ['name', 'notes', 'components', 'links'], note: ['name', 'notes', 'links'],
-  style_preset: ['name', 'prompt'], positive_preset: ['name', 'prompt'], prompt_chunk: ['name', 'content'],
+  style_preset: ['name', 'prompt', 'artists', 'modules', 'negativePrompt', 'textNegativePrompt', 'characterStylePrompt', 'textStylePrompt', 'params', 'notes'], positive_preset: ['name', 'prompt'], prompt_chunk: ['name', 'content'],
   reference_preset: ['name', 'kind', 'infoExtracted', 'strength', 'preciseType', 'fidelity', 'informationExtracted'],
 };
 /** The payload key a shown field is read from. */
@@ -28,6 +28,9 @@ const restores = (kind: AssetKind, key: string) => RESTORED_PAYLOAD_KEYS[kind]?.
 
 const text = (value: unknown) => typeof value === 'string' ? value : value === undefined || value === null ? '' : typeof value === 'number' || typeof value === 'boolean' ? String(value) : JSON.stringify(value);
 const list = (value: unknown) => Array.isArray(value) ? value.map(text).join(', ') : text(value);
+/** A style preset's modules in their order, each as its id and its default state: "rim(on), ambient(off)". */
+const modulesSummary = (value: unknown) => Array.isArray(value) ? value.filter(module => module && typeof module.id === 'string')
+  .map(module => `${module.id}(${module.enabled === false ? 'off' : 'on'})`).join(', ') : '';
 
 /** What a version of an item says, field by field (empty fields left out, except the name). */
 export function versionFields(item: Pick<AssetItem, 'kind' | 'name' | 'payload'>, projects: ReadonlyMap<string, string> = new Map()): VersionField[] {
@@ -43,7 +46,7 @@ export function versionFields(item: Pick<AssetItem, 'kind' | 'name' | 'payload'>
     case 'note':
       add('group', 'edit.group', text(payload.group)); add('notes', 'side.notes', text(payload.notes)); break;
     case 'style_preset':
-      add('prompt', 'edit.prompt', text(payload.prompt), true); add('group', 'edit.group', text(payload.group)); break;
+      add('prompt', 'edit.prompt', text(payload.prompt), true); add('modules', 'edit.members', modulesSummary(payload.modules), true); add('group', 'edit.group', text(payload.group)); break;
     case 'positive_preset':
       add('prompt', 'edit.prompt', text(payload.prompt), true); break;
     case 'prompt_chunk':

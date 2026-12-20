@@ -11,9 +11,9 @@ import { naiEffortOf, supportsNAIEffort, type NAIEffort } from '../../nai-effort
 import { PromptTextarea } from '../PromptTextarea';
 import { PromptBlockEditor } from '../PromptBlockEditor';
 import { usePromptView } from '../prompt-view';
-import { stylePresetAppliedStyle, stylePresetApplyOptions } from './style-presets';
+import { findActiveStylePreset, resolveStyleModules } from '../../style-preset';
 import { HeadAction, Section, Select, optionLabel } from '../controls';
-import { StylePresetPicker } from './style-presets';
+import { StyleModuleChips, StylePresetPicker, stylePresetApplyOptions } from './style-presets';
 import { setPromptField, useRecipe, type PositiveOverride, type RecipeScope } from '../scope';
 import { useDraftGroups, useDraftValue } from '../draft-model';
 import { DraftBadge } from '../DraftBadge';
@@ -212,11 +212,11 @@ export function StyleSection({ scope = 'base' }: { scope?: RecipeScope } = {}) {
   const settings = useAppStore(state => state.settings);
   const presets = settings?.stylePromptPresets;
   const allowText = stylePresetApplyOptions(settings).allowText;
-  const activePreset = useMemo(() => {
-    const trimmed = params.stylePrompt.trim();
-    if (!trimmed || !presets?.length) return undefined;
-    return presets.find(p => stylePresetAppliedStyle(p, allowText) === trimmed);
-  }, [params.stylePrompt, presets, allowText]);
+  // The preset in use, read back from the texts with its module switches (the pill stays while modules are switched).
+  const active = useMemo(() => findActiveStylePreset(presets, params.stylePrompt, params.negativePrompt, allowText), [params.stylePrompt, params.negativePrompt, presets, allowText]);
+  const activePreset = active?.preset;
+  const modules = active ? resolveStyleModules(active.preset, active.match.mods) : undefined;
+  const modulesOn = modules?.activeIds.length ?? 0, modulesTotal = modules?.modules.length ?? 0;
   const sampleThumb = activePreset?.previewImages?.[0]?.fileUrl;
   const marked = useDraftGroups().has(scope === 'inpaint' ? 'inpaintStyle' : 'style');
   const presetsButton = useRef<HTMLButtonElement>(null);
@@ -225,14 +225,17 @@ export function StyleSection({ scope = 'base' }: { scope?: RecipeScope } = {}) {
   const locked = useAppStore(state => scope !== 'inpaint' && (state.settings?.lockStylePrompt ?? false));
   const setStyle = (next: string) => setPromptField(scope, 'stylePrompt', next);
   return <Section testId="cv-style" title={t('cv.style')} summary={params.stylePrompt} compact={!locked} changed={marked} badge={marked ? <DraftBadge /> : undefined}
-    headerControl={activePreset ? <button type="button" className="cv-style-pill" onClick={() => setPickerOpen(true)}>
+    headerControl={activePreset ? <button type="button" className="cv-style-pill" onClick={() => setPickerOpen(true)} data-testid="cv-style-pill"
+      title={modulesTotal ? t('cv.style.mods.count', { on: modulesOn, total: modulesTotal }) : undefined}>
       {sampleThumb && <img src={sampleThumb} alt="" />}
       <span>{activePreset.name}</span>
+      {modulesOn !== modulesTotal && <small className="ui-num">{modulesOn}/{modulesTotal}</small>}
     </button> : undefined}
     actions={<>
       {scope === 'base' && <FieldLock which="style" />}
       <HeadAction buttonRef={presetsButton} icon="preset" pressed={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)} testId="cv-style-presets">{t('cv.presets')}</HeadAction>
     </>}>
+    {active && modulesTotal > 0 && <StyleModuleChips scope={scope} preset={active.preset} match={active.match} />}
     {isText ? <>
       <PromptTextarea value={params.stylePrompt} caret={caret} model={params.model} enabled={autoComplete} rows={1} ariaLabel={t('cv.style')} placeholder={t('cv.stylePlaceholder')} testId="cv-style-input" onChange={setStyle} />
       <div className="cv-pfoot"><PromptWeight value={params.stylePrompt} caret={caret} onChange={setStyle} /></div>

@@ -5,6 +5,7 @@
 import { CliUsageError } from './cli-spec.mjs';
 import { MAX_QUEUE_ITEMS } from './queue-control.mjs';
 import { preparedReceipt } from './cli-recipe.mjs';
+import { mergeStyleMods } from './style-preset.mjs';
 
 const usage = message => { throw new CliUsageError(message); };
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -57,6 +58,16 @@ function itemNames(items) {
   }
 }
 
+/**
+ * Two layers of style module switches ({id: boolean}) merged per id, `override` winning; undefined when neither holds
+ * one. A layer that is not such an object is refused here, never dropped.
+ */
+export function mergedStyleMods(base, override, label) {
+  for (const mods of [base, override]) if (mods !== undefined && (!record(mods) || !Object.values(mods).every(value => typeof value === 'boolean')))
+    usage(`${label}: mods must be an object of style module ids, each true (on) or false (off).`);
+  return mergeStyleMods(base, override);
+}
+
 function checkCount(count, label) {
   if (count !== undefined && (!Number.isSafeInteger(count) || count < 1 || count > MAX_QUEUE_ITEMS))
     usage(`${label} must be an integer 1–${MAX_QUEUE_ITEMS}.`);
@@ -81,8 +92,11 @@ export function batchItems(plan, { count } = {}) {
   const names = validateNames(itemNames(items));
   const counts = [];
   const recipes = items.map(({ name: _, ...fields }, index) => {
-    const { count: own, ...args } = { ...defaults, ...fields };
     const shown = `Item ${index} (${JSON.stringify(names[index])})`;
+    const { count: own, mods: _mods, ...args } = { ...defaults, ...fields };
+    // Module switches merge per id: an item turns one module off without dropping the defaults' other switches.
+    const mods = mergedStyleMods(defaults.mods, fields.mods, shown);
+    if (mods) args.mods = mods;
     const forbidden = FORBIDDEN.filter(key => Object.hasOwn(args, key));
     if (forbidden.length) usage(`${shown} has ${forbidden.join(', ')}: a batch saves new recipes; ask for several images with count.`);
     checkCount(own, `${shown} count`);
@@ -122,7 +136,7 @@ export function batchNames(items) {
 }
 
 /**
- * Prepares every item of {defaults?, items:[{name?, …recipe fields}]} (defaults merged shallowly) with
+ * Prepares every item of {defaults?, items:[{name?, …recipe fields}]} (defaults merged shallowly; mods per module id) with
  * `prepare(args)` → the prepare_recipe value, at most `jobs` (1–8) at a time. On the first failure no item starts,
  * running ones are awaited, and that error is thrown: a ToolFailure keeps its class and code and gains
  * error.batchItem {index, name} and the item in its message.

@@ -60,6 +60,8 @@ Outputs replace existing files and create missing folders. View them with your i
   unpositioned box. \`"characters":["a sailor","a merchant"]\` also accepts objects. The default applies to drafts even with a stylePrompt; a complete raw recipe stays as written.
 - Optional: \`--style <name-or-id>\`, \`--no-style\`, \`--character <prompt>\`, \`--negative-remove <tag>\` (repeatable),
   \`--allow-text\`. \`nai resolve -f draft.json [-o expanded.json]\` checks and expands a draft without generating.
+- Preset modules (\`modules\` in \`nai style show\`): \`--mods -rim,+ambient\` switches them for this run; in JSON
+  \`"mods":{"rim":false}\` (defaults, item and flag merge per id). An unknown id is a \`style_module_unknown\` warning.
 - Each keyless generate starts a NEW run. Recover with \`nai generate resume <key>\` to the same destination, or pass
   \`-o\` to change it. The key appears on stderr before enqueue and as \`key\` in the result. For scripted retries pass
   \`--key <key>\` from the start. Check \`batch.status\`, \`export.exported\` and any \`preparationWarnings\` (no extra step).

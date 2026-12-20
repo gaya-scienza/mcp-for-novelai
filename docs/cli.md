@@ -167,7 +167,9 @@ Give **one** of `--style`, the draft's `style` (name or id) or `stylePresetId` (
 default applies even if the draft has a `stylePrompt`: it is appended to the preset. Skip the default with `--no-style`.
 A complete raw recipe (all required fields, no scene or character shorthand), including an expanded plan or a
 recipe from history, does not get styled again. Upscale and Director never use presets.
-Write any sampling fields the preset lacks. `--allow-text` skips both text-suppression fields. `--negative-remove`
+Write any sampling fields the preset lacks. `--allow-text` skips both text-suppression fields. `--mods -rim,+ambient`
+(or `"mods": {"rim": false}` in `defaults` and `items`, merged per module id) switches the preset's toggleable
+`modules`; an unknown module id produces a `style_module_unknown` warning without failing the run. `--negative-remove`
 can be repeated for exact top-level preset tags; it never removes your own negatives. Use `applyCharacterStyle:false`
 to skip the first-character prefix. `resolve` checks the draft locally after reading presets and reference images;
 `-o` writes a plain plan containing the full prompts, the library revisions it pinned and local images as absolute

@@ -24,7 +24,25 @@ const kindOf = (value: unknown): LibraryKind => (LIBRARY_KINDS as readonly unkno
 const revision = (value: unknown): number => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : error('invalid_argument', 'The exact item revision is required.', 'library.revision_required');
 const fields = (value: Record<string, any>, allowed: string[]) => { const unknown = Object.keys(value).filter(key => !allowed.includes(key)); if (unknown.length) error('invalid_argument', `Unsupported fields: ${unknown.join(', ')}.`, 'library.unsupported_fields', { fields: unknown.join(', ') }); };
 /** What a style preset holds beside its name, group, prompt and notes (contracts StylePresetPayloadSchema); an agent writes them with create and update. */
-const STYLE_PRESET_AUTHORED = ['artists', 'negativePrompt', 'textNegativePrompt', 'characterStylePrompt', 'textStylePrompt', 'params'] as const;
+const STYLE_PRESET_AUTHORED = ['artists', 'modules', 'negativePrompt', 'textNegativePrompt', 'characterStylePrompt', 'textStylePrompt', 'params'] as const;
+// STYLE_MODULE_ID_RE of shared/prompt/style-preset-text.mjs (an ES module the CommonJS main process does not load).
+const STYLE_MODULE_ID_RE = /^(?![+-])[^\s,]{1,64}$/;
+/**
+ * The modules of a style preset as stored: each id trimmed, and refused when it is not a module id (no blanks or commas,
+ * no leading + or -, at most 64 characters) or names a module twice, since mods {id: boolean} switches them by id.
+ */
+const styleModules = (value: unknown) => {
+  if (!Array.isArray(value)) return value;
+  const seen = new Set<string>();
+  return value.map(module => {
+    if (!module || typeof module !== 'object' || typeof module.id !== 'string') return module;
+    const id = module.id.trim();
+    if (!STYLE_MODULE_ID_RE.test(id)) error('invalid_argument', `Invalid library fields: module id ${JSON.stringify(module.id)} must be 1–64 characters without blanks or commas, not starting with + or -.`, 'library.invalid_fields', { detail: `modules id ${JSON.stringify(module.id)}` });
+    if (seen.has(id)) error('invalid_argument', `Invalid library fields: module id ${JSON.stringify(id)} is used twice.`, 'library.invalid_fields', { detail: `modules id ${JSON.stringify(id)} repeated` });
+    seen.add(id);
+    return { ...module, id };
+  });
+};
 const PREVIEW_COMMANDS = ['add-preview', 'label-preview', 'remove-preview'];
 export function createAssetLibraryService(options: {
   repository: LibraryRepository;
@@ -70,6 +88,7 @@ export function createAssetLibraryService(options: {
     const updatedAt = new Date().toISOString();
     let payload = { ...item.payload, ...patch };
     if (item.kind === 'reference_preset') payload = referenceFields(item.payload, patch);
+    else if (item.kind === 'style_preset' && patch.modules !== undefined) payload = { ...payload, modules: styleModules(patch.modules) };
     else if (['tag','combo','note'].includes(item.kind)) payload = { ...payload, revision: item.revision + 1, updatedAt, ...(archived === undefined ? {} : { archived }) };
     // Imported payloads may also carry a timestamp. The host owns this edit's
     // time so stale authored metadata cannot keep a new revision in old sort order.
@@ -305,6 +324,7 @@ export function createAssetLibraryService(options: {
         if (!permitted[selected.namespace]?.includes(kind)) error('invalid_argument', 'This kind of item cannot go into that system collection.', 'library.collection_kind_mismatch');
         if (selected.namespace === 'style') payload.group = selected.name;
       }
+      if (kind === 'style_preset' && payload.modules !== undefined) payload.modules = styleModules(payload.modules);
       validateLibraryPayload(kind, payload);
       const item = repo.transaction(() => {
         const saved = repo.put(kind, id, payload, { expectedRevision, ...(!previous ? { source: { namespace: kind === 'artist_favorite' ? `artist-favorites:${payload.collection}` : kind, legacyId: payload.id, position: repo.all(kind).length } } : {}) });
@@ -330,7 +350,7 @@ export function createAssetLibraryService(options: {
       fields(args, ['action','kind','patch']);
       const patch = record(args.patch), id = randomUUID();
       const payload = { id, name: identifier(patch.name).trim(), prompt: typeof patch.prompt === 'string' ? patch.prompt : '', group: typeof patch.group === 'string' ? patch.group.trim() : '', createdAt: new Date().toISOString(),
-        ...Object.fromEntries([...STYLE_PRESET_AUTHORED, 'notes'].filter(key => patch[key] !== undefined).map(key => [key, patch[key]])) };
+        ...Object.fromEntries([...STYLE_PRESET_AUTHORED, 'notes'].filter(key => patch[key] !== undefined).map(key => [key, key === 'modules' ? styleModules(patch[key]) : patch[key]])) };
       validateLibraryPayload('style_preset', payload);
       const item = repo.put('style_preset', id, payload, { expectedRevision: 0, source: { namespace: 'style_preset', legacyId: id, position: repo.all('style_preset').length } });
       return { item, revision: repo.getRevision() };

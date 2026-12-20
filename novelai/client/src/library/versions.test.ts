@@ -26,13 +26,18 @@ describe('version history fields (step 4c1)', () => {
     const combo = item('combo', 'c', { components: [{ text: 'smile', source: 'english', target: 'base', weight: 1.2, category: null }, { text: 'night', source: 'english', target: 'base', weight: 1, category: null }] });
     expect(versionFields(combo).find(field => field.key === 'components')).toMatchObject({ value: '1.2::smile::, night', mono: true });
     expect(versionFields(item('style_preset', 's', { prompt: 'watercolor', group: 'g' })).map(field => field.key)).toEqual(['name', 'prompt', 'group']);
+    // A preset's modules: each id with its default state, in order; a restore puts them back.
+    const modular = item('style_preset', 's', { prompt: 'watercolor', modules: [{ id: 'rim', prompt: 'rim light' }, { id: 'ambient', enabled: false, negativePrompt: 'dark' }] });
+    expect(versionFields(modular).find(field => field.key === 'modules')).toEqual({ key: 'modules', label: 'edit.members', value: 'rim(on), ambient(off)', mono: true, restores: true });
+    expect(versionDifferences(modular, item('style_preset', 's', { prompt: 'watercolor', modules: [{ id: 'rim', enabled: false }] })).map(({ key, value, current }) => ({ key, value, current })))
+      .toEqual([{ key: 'modules', value: 'rim(on), ambient(off)', current: 'rim(off)' }]);
     const history = item('history', 'img', { groupId: 'cafe', customTags: ['best', 'keep'] });
     expect(versionFields(history, new Map([['history:cafe', 'Cafe']])).slice(1)).toEqual([
       { key: 'groupId', label: 'ver.f.project', value: 'Cafe', mono: false, restores: false },
       { key: 'customTags', label: 'ver.f.customTags', value: 'best, keep', mono: false, restores: false },
     ]);
     // Every label is a string of both languages.
-    for (const field of [...versionFields(combo), ...versionFields(history)]) { expect(uiText('zh', field.label)).not.toBe(field.label); expect(uiText('en', field.label)).not.toMatch(/[\u4e00-\u9fff]/); }
+    for (const field of [...versionFields(combo), ...versionFields(history), ...versionFields(modular)]) { expect(uiText('zh', field.label)).not.toBe(field.label); expect(uiText('en', field.label)).not.toMatch(/[\u4e00-\u9fff]/); }
   });
 
   it('restores what the host restores; 用这一版 is the drawer’s main action', () => {
@@ -47,7 +52,8 @@ describe('version history fields (step 4c1)', () => {
     const payloads: Record<string, Record<string, unknown>> = {
       tag: { name: 'a', notes: 'a', group: 'a', tag: { text: 'a', source: 'english', target: 'base' }, links: [{ referencePresetId: 'a' }] },
       combo: { name: 'a', notes: 'a', group: 'a', components: [], links: [] }, note: { name: 'a', notes: 'a', group: 'a', links: [] },
-      style_preset: { name: 'a', prompt: 'a', group: 'a' }, positive_preset: { name: 'a', prompt: 'a' }, prompt_chunk: { name: 'a', content: 'a' },
+      style_preset: { name: 'a', prompt: 'a', group: 'a', artists: [{ name: 'artist:a', weight: 1, enabled: true }], modules: [{ id: 'a', enabled: true, prompt: 'a' }], negativePrompt: 'a', textNegativePrompt: 'a', characterStylePrompt: 'a', textStylePrompt: 'a', params: { steps: 1 }, notes: 'a' },
+      positive_preset: { name: 'a', prompt: 'a' }, prompt_chunk: { name: 'a', content: 'a' },
       reference_preset: { name: 'a', kind: 'precise', infoExtracted: 1, strength: 1, preciseType: 'a', fidelity: 1, informationExtracted: 1, group: 'a' },
     };
     const changed = (value: unknown): unknown => typeof value === 'string' ? `${value}-old` : typeof value === 'number' ? value + 1 : Array.isArray(value) ? [...value, 'old'] : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, changed(inner)])) : value;

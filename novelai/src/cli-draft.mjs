@@ -1,10 +1,11 @@
 /** High-level drafts are CLI sugar. Expansion reads each style once per plan; the result is a plain batch plan. */
 import { CliUsageError } from './cli-spec.mjs';
-import { batchItems } from './cli-batch.mjs';
+import { batchItems, mergedStyleMods } from './cli-batch.mjs';
 import { imageFlag } from './cli-image-inputs.mjs';
 import { readJsonFile } from './cli-files.mjs';
 import { MEDIUM_FILLED, MODE_FIELDS, resolveRecipe } from './recipe-queue.mjs';
 import { BridgeError } from './bridge-client.mjs';
+import { parseStyleModsFlag } from './style-preset.mjs';
 
 const usage = message => { throw new CliUsageError(message); };
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -23,7 +24,10 @@ function imageOverrides({ options: o, cwd }) {
 }
 
 export function withImageOverrides(recipe, overrides) {
-  const args = { ...recipe, ...overrides };
+  const { mods: _mods, ...args } = { ...recipe, ...overrides };
+  // --mods lays its switches over the recipe's per module id; no mods key when neither has one.
+  const mods = mergedStyleMods(recipe.mods, overrides.mods, 'The recipe');
+  if (mods) args.mods = mods;
   if (recipe.references !== undefined && overrides.references !== undefined) {
     if (!Array.isArray(recipe.references)) usage('references must be an array.');
     args.references = [...recipe.references, ...overrides.references];
@@ -45,6 +49,12 @@ export async function readDraft(ctx) {
   for (const field of ['width', 'height', 'seed', 'model', 'steps']) if (o[field] !== undefined) overrides[field] = o[field];
   if (o['allow-text']) overrides.allowText = true;
   if (o['negative-remove']) overrides.negativeRemove = o['negative-remove'];
+  if (o.mods !== undefined) {
+    let mods;
+    try { mods = parseStyleModsFlag(o.mods); }
+    catch (error) { usage(error.message); }
+    if (mods) overrides.mods = mods;
+  }
   return { input, overrides, ...(o.count !== undefined && { count: o.count }), ...(o.style !== undefined && { style: o.style }), ...(o['no-style'] && { noStyle: true }) };
 }
 
@@ -60,7 +70,7 @@ function namedPlan(input) {
  * requires written out, stylePrompt and negativePrompt included. The CLI default style is not laid over it again.
  */
 const rawRecipe = (raw, args) => raw.scene === undefined && raw.character === undefined && !textCharacters(raw.characters)
-  && args.allowText === undefined && args.applyCharacterStyle === undefined && args.negativeRemove === undefined
+  && args.allowText === undefined && args.applyCharacterStyle === undefined && args.negativeRemove === undefined && args.mods === undefined
   && MODE_FIELDS[args.mode]?.required?.every(key => Object.hasOwn(args, key) || (args.effort === 'medium' && MEDIUM_FILLED.includes(key)));
 
 const textCharacters = characters => Array.isArray(characters) && characters.some(item => typeof item === 'string');

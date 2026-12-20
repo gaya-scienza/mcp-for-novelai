@@ -1940,6 +1940,60 @@ test('stylePresetId: the text style, the character style of the first character 
   assert.equal(alone.effective.stylePreset.characterStyle.status, 'no_character');
 });
 
+test('stylePresetId with modules: mods switches them per call, the stored recipe is plain text, an unknown id is a warning and negativeRemove reaches module negatives', async t => {
+  const h = await realHost(t);
+  const { call: agent } = await connect(t, h.bridge, { compact: true });
+  const preset = { ...STYLE_PRESET, payload: { ...STYLE_PRESET.payload, textStylePrompt: '-1::text::',
+    modules: [{ id: 'rim', name: 'Rim light', prompt: 'rim light', negativePrompt: 'flat lighting' }, { id: 'ambient', enabled: false, prompt: 'ambient occlusion', negativePrompt: 'harsh shadow' }] } };
+  const minimal = { mode: 't2i', stylePresetId: 'style-ink', positivePrompt: '1girl, garden', seed: 1234, width: 832, height: 1216 };
+  // The defaults: rim on, ambient off; the modules go after the preset's prompt, before its text style and the call's own.
+  libraryHasPreset(h, preset);
+  const defaults = ok(await agent('prepare_recipe', { ...minimal, stylePrompt: 'sketch' }));
+  assert.deepEqual([defaults.effective.stylePreset.stylePrompt, defaults.effective.stylePreset.negativePrompt, defaults.effective.stylePreset.modules],
+    [`${INK_STYLE}, rim light, -1::text::, sketch`, '3d, photo, flat lighting, text, speech bubble', { on: ['rim'], off: ['ambient'] }]);
+  assert.deepEqual(defaults.warnings, []);
+  // mods: rim off, ambient on, an unknown id reported (not refused); negativeRemove takes a tag of a module's negative out.
+  libraryHasPreset(h, preset);
+  const switched = ok(await agent('prepare_recipe', { ...minimal, mods: { rim: false, ambient: true, glow: true }, negativeRemove: ['harsh shadow'] }));
+  assert.deepEqual(omit(switched.effective.stylePreset, 'artists', 'params', 'notes', 'id', 'revision', 'name'), {
+    stylePrompt: `${INK_STYLE}, ambient occlusion, -1::text::`, negativePrompt: '3d, photo, text, speech bubble', textStyle: 'applied',
+    modules: { on: ['ambient'], off: ['rim'] }, unknownModules: ['glow'], availableModules: ['rim', 'ambient'],
+    negative: { style: 'applied', text: 'applied', removed: ['harsh shadow'] } });
+  assert.deepEqual(switched.warnings.map(({ code, field, unknownModules, availableModules }) => ({ code, field, unknownModules, availableModules })),
+    [{ code: 'style_module_unknown', field: 'mods', unknownModules: ['glow'], availableModules: ['rim', 'ambient'] }]);
+  assert.match(switched.warnings[0].message, /has no module "glow"; it was ignored/);
+  // The frozen recipe holds the texts and no switch: the same recipe as the one written out by hand.
+  const authored = json(await h.service.read_queue_recipe({ recipeId: switched.recipeId, recipeRevision: 1 })).snapshot.reviewInput.authored.params;
+  assert.deepEqual([authored.stylePrompt, authored.negativePrompt], [`${INK_STYLE}, ambient occlusion, -1::text::`, '3d, photo, text, speech bubble']);
+  assert.equal(JSON.stringify(json(await h.service.read_queue_recipe({ recipeId: switched.recipeId, recipeRevision: 1 }))).includes('"mods"'), false);
+  // allowText leaves out only the text parts; effort medium sends none of the negatives.
+  libraryHasPreset(h, preset);
+  const text = ok(await agent('prepare_recipe', { ...minimal, preview: true, allowText: true, mods: { ambient: true } }));
+  assert.deepEqual([text.effective.stylePreset.stylePrompt, text.effective.stylePreset.negativePrompt], [`${INK_STYLE}, rim light, ambient occlusion`, '3d, photo, flat lighting, harsh shadow']);
+  libraryHasPreset(h, { ...preset, payload: { ...preset.payload, params: { ...preset.payload.params, model: 'nai-diffusion-5-full' } } });
+  const medium = ok(await agent('prepare_recipe', { ...minimal, preview: true, effort: 'medium', mods: { ambient: true } }));
+  assert.deepEqual([medium.effective.stylePreset.negativePrompt, medium.effective.stylePreset.modules], ['', { on: ['rim', 'ambient'], off: [] }]);
+  // A preset without modules: mods are all unknown, the readback has no modules entry.
+  libraryHasPreset(h);
+  const none = ok(await agent('prepare_recipe', { ...minimal, preview: true, mods: { rim: false } }));
+  assert.deepEqual([none.effective.stylePreset.modules, none.effective.stylePreset.unknownModules, none.effective.stylePreset.availableModules], [undefined, ['rim'], []]);
+  assert.match(none.warnings[0].message, /it has no modules/);
+  // mods is refused before any host call where it cannot apply.
+  const source = h.addHistory('history-preset-mods', gradient(512, 512), { width: 512, height: 512 });
+  h.calls.length = 0;
+  for (const [args, pattern] of [
+    [{ ...omit(minimal, 'stylePresetId'), ...GEN, mods: { rim: false } }, /mods only switches .* needs stylePresetId/],
+    [{ ...minimal, mods: { rim: 'off' } }, /arguments|mods must be an object/],
+    [{ ...minimal, mods: ['rim'] }, /arguments|mods must be an object/],
+    [{ mode: 'upscale', source, mods: { rim: false } }, /mode upscale does not accept: mods/],
+  ]) {
+    const error = errorOf(await agent('prepare_recipe', args));
+    assert.equal(error.code, 'invalid_arguments', JSON.stringify(args));
+    assert.match(error.message, pattern);
+  }
+  assert.deepEqual(h.methods(), [], 'nothing reached the host');
+});
+
 test('stylePresetId: what cannot be applied is refused with nothing saved (a wrong field, an unknown preset, a reply that is not that preset, a text that no longer fits)', async t => {
   const h = await realHost(t);
   const { call: agent } = await connect(t, h.bridge, { compact: true });

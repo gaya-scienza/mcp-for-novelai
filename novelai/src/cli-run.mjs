@@ -266,7 +266,8 @@ const refCommand = async ctx => ok(await runRef(ctx, libraryCall(ctx), async (ar
 const expand = (ctx, draft) => expandDraft(draft, selector => resolveStyle(ctx, libraryCall(ctx), selector), ctx.images);
 
 // A resolved plan no longer names its style preset, so prepare_recipe cannot repeat these warnings.
-const styleWarnings = expanded => expanded.warnings.filter(w => w.code === 'style_preset_archived' || w.code === 'negative_remove_unmatched');
+const STYLE_WARNINGS = new Set(['style_preset_archived', 'negative_remove_unmatched', 'style_module_unknown']);
+const styleWarnings = expanded => expanded.warnings.filter(w => STYLE_WARNINGS.has(w.code));
 
 async function freeze(ctx, plan, jobs, normalizeImages) {
   const prepared = await prepareBatch(plan, async args => {
@@ -514,9 +515,9 @@ const HANDLERS = {
 
   async prepare(ctx) {
     const o = ctx.options;
-    let args;
+    let args, styleNotes = [];
     if (o.canvas !== undefined) {
-      const conflicting = ['file', 'seed', 'model', 'width', 'height', 'steps', 'set', 'unset', 'revise', 'scene', 'character', 'style', 'no-style', 'source', 'strength', 'ref'].filter(name => o[name] !== undefined);
+      const conflicting = ['file', 'seed', 'model', 'width', 'height', 'steps', 'set', 'unset', 'revise', 'scene', 'character', 'style', 'no-style', 'allow-text', 'negative-remove', 'mods', 'source', 'strength', 'ref'].filter(name => o[name] !== undefined);
       if (conflicting.length) usage(`--canvas takes only --expected-revision, --mode, --patch and --preview (not --${conflicting.join(', --')}).`);
       if (o['expected-revision'] === undefined) usage('--canvas needs --expected-revision (the revision read_workspace gave).');
       const patch = o.patch !== undefined ? await readJsonArgument(o.patch, '--patch', ctx.cwd) : undefined;
@@ -535,9 +536,13 @@ const HANDLERS = {
         args[assignment.slice(0, at)] = parseSetValue(assignment.slice(at + 1));
       }
       for (const name of o.unset ?? []) delete args[name];
-      if (hasDraftFields(args) || o.style !== undefined) {
-        const { name, count, ...recipe } = (await expand(ctx, { ...draft, input: args, overrides: {} })).items[0];
+      const needsPreset = !o['no-style'] && args.stylePresetId === undefined && args.preview === undefined && args.recipeId === undefined
+        && (args.mods !== undefined || args.allowText !== undefined || args.negativeRemove !== undefined);
+      if (hasDraftFields(args) || o.style !== undefined || needsPreset) {
+        const expanded = await expand(ctx, { ...draft, input: args, overrides: {} });
+        const { name, count, ...recipe } = expanded.items[0];
         args = recipe;
+        styleNotes = styleWarnings(expanded).map(({ name: _name, ...warning }) => warning);
       } else await ctx.images.normalize(args);
       if (o.revise !== undefined) { args.recipeId = o.revise; args.expectedRevision = o['expected-revision']; }
       if (o.preview) args.preview = true;
@@ -551,6 +556,8 @@ const HANDLERS = {
     if (o.out !== undefined && !args.preview) usage('--out saves the inpaint --preview picture.');
     const { value, saved } = await callWithImages(ctx, 'prepare_recipe', args, 'prepare-preview');
     let result = withSaved(value, saved);
+    // The expanded call no longer names its preset, so prepare_recipe cannot repeat the preset's warnings.
+    if (styleNotes.length) result = { ...result, warnings: [...styleNotes, ...(Array.isArray(result.warnings) ? result.warnings : [])] };
     if (o.output !== undefined) {
       try {
         const file = await writeOutputFile(receiptTarget, jsonFileText(preparedReceipt(value, args)), { display: o.output });

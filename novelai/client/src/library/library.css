@@ -299,6 +299,18 @@
 .lib-sp-label > svg { flex: none; opacity: 0; }
 .lib-sp-label:hover:not(:disabled) { background: var(--ui-bg-3); }
 .lib-sp-label:hover > svg, .lib-sp-label:focus-visible > svg { opacity: 1; }
+.lib-sp-mods { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lib-sp-mods > li { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 6px 10px; border-left: 2px solid var(--ui-accent); background: var(--ui-bg-2); }
+.lib-sp-mods > li.lib-sp-off { border-left-color: var(--ui-line-2); }
+.lib-sp-mod-h { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; }
+.lib-sp-mod-h b { font-weight: 600; }
+.lib-sp-off .lib-sp-mod-h b { color: var(--ui-text-3); }
+.lib-sp-mod-p { margin: 0; display: flex; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.5; }
+.lib-sp-mod-p > span { flex: none; color: var(--ui-text-3); }
+.lib-sp-mod-p > code { min-width: 0; color: var(--ui-text-2); overflow-wrap: anywhere; }
+.lib-sp-module { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 8px; border-bottom: 1px dashed var(--ui-line); }
+.lib-sp-module-h { display: grid; grid-template-columns: auto minmax(64px, 0.8fr) minmax(0, 1fr) auto auto auto; gap: 6px; align-items: center; }
+.lib-sp-up svg { transform: rotate(180deg); }
 .lib-sp-artist { display: grid; grid-template-columns: auto 1fr 72px auto; gap: 6px; align-items: center; }
 .lib-sp-pgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
 .lib-sp-param { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; color: var(--ui-text-2); }

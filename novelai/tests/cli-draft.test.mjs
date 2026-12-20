@@ -1,12 +1,14 @@
 // nai draft expansion (src/cli-draft.mjs) with a scripted style lookup. Offline; nothing is written.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expandDraft, readDraft } from '../src/cli-draft.mjs';
+import { expandDraft, readDraft, withImageOverrides } from '../src/cli-draft.mjs';
 import { CliUsageError } from '../src/cli-spec.mjs';
 
 const params = { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler', noiseSchedule: 'karras', ucPreset: 1, qualityPreset: 'light' };
 const preset = (id, prompt) => ({ id, revision: 1, name: `Name ${id}`, archived: false, payload: { id, name: `Name ${id}`, prompt, group: '', createdAt: 'now', negativePrompt: `${id}-neg`, params } });
-const presets = { def: preset('def', 'ink'), other: preset('other', 'oil') };
+const lit = preset('lit', 'ink');
+lit.payload.modules = [{ id: 'rim', prompt: 'rim light', negativePrompt: 'flat lighting' }, { id: 'ambient', enabled: false, prompt: 'ambient occlusion' }, { id: 'glow', prompt: 'glow' }];
+const presets = { def: preset('def', 'ink'), other: preset('other', 'oil'), lit };
 /** A lookup like resolveStyle: undefined is the default (null when none), else an id or exact name. */
 const lookupWith = (defaultId = 'def') => {
   const calls = [];
@@ -119,4 +121,36 @@ test('characters: plain descriptions become unpositioned characters and make a d
   assert.deepEqual(calls, [undefined]);
   const objects = await expand({ ...raw, characters: [{ prompt: 'cat ears', useCoords: false }] });
   assert.equal(objects.items[0].stylePrompt, 'pencil', 'written objects leave a raw recipe raw');
+});
+
+test('mods: --mods parses to switches, merges per id over defaults and items, and a raw recipe with mods takes the default style', async () => {
+  assert.deepEqual((await readDraft({ options: { scene: 'a', mods: ['-rim,+ambient', 'glow', '-glow'] } })).overrides, { mods: { rim: false, ambient: true, glow: false } });
+  assert.equal(Object.hasOwn((await readDraft({ options: { scene: 'a', mods: [' , '] } })).overrides, 'mods'), false, 'no switch, no mods');
+  for (const mods of [['+'], ['-'], ['a b'], ['--rim']]) await assert.rejects(readDraft({ options: { scene: 'a', mods } }), usageError(/--mods/), JSON.stringify(mods));
+  // Three layers: defaults, then the item, then the flag; each id keeps the last switch, the others stay.
+  const plan = { defaults: { ...size, mods: { rim: false, ambient: true } }, items: [{ scene: 'a' }, { scene: 'b', mods: { rim: true } }, { scene: 'c', mods: { ambient: false, glow: false } }] };
+  const { items, warnings } = await expand(plan, { style: 'lit' });
+  assert.deepEqual(items.map(item => item.stylePrompt), ['ink, ambient occlusion, glow', 'ink, rim light, ambient occlusion, glow', 'ink']);
+  assert.deepEqual(items.map(item => Object.hasOwn(item, 'mods')), [false, false, false], 'the expansion is plain text');
+  assert.deepEqual(warnings, []);
+  const flagged = await expand(plan, { style: 'lit', overrides: { mods: { glow: false, rim: true } } });
+  assert.deepEqual(flagged.items.map(item => item.stylePrompt), ['ink, rim light, ambient occlusion', 'ink, rim light, ambient occlusion', 'ink, rim light']);
+  // An unknown id: a warning, the other switches applied.
+  const unknown = await expand({ scene: 'a', ...size, mods: { rim: false, halo: true } }, { style: 'lit' });
+  assert.deepEqual([unknown.items[0].stylePrompt, unknown.warnings.map(warning => [warning.name, warning.code, warning.unknownModules])], ['ink, glow', [['image', 'style_module_unknown', ['halo']]]]);
+  // A complete raw recipe stays raw, unless it switches modules: then it takes the default style like any draft.
+  const switched = await expand({ ...raw, mods: { rim: false } }, { defaultId: 'lit' });
+  assert.deepEqual([switched.items[0].stylePrompt, switched.calls], ['ink, glow, pencil', [undefined]]);
+  // Without a preset, mods is refused as prepare_recipe refuses it; a malformed layer is refused, never dropped.
+  await assert.rejects(expand({ ...raw, mods: { rim: false } }, { defaultId: null }), usageError(/mods only switches/));
+  await assert.rejects(expand({ defaults: { ...size, mods: { rim: 'off' } }, items: [{ scene: 'a' }] }, { style: 'lit' }), usageError(/Item 0 .*mods must be an object/));
+  await assert.rejects(expand({ scene: 'a', ...size, mods: ['rim'] }, { style: 'lit' }), usageError(/mods must be an object/));
+});
+
+test('withImageOverrides: --mods lays its switches over the recipe per id; no mods key when neither has one', () => {
+  assert.deepEqual(withImageOverrides({ mode: 't2i', mods: { rim: false, glow: true } }, { mods: { glow: false } }), { mode: 't2i', mods: { rim: false, glow: false } });
+  assert.deepEqual(withImageOverrides({ mode: 't2i' }, { mods: { rim: true } }), { mode: 't2i', mods: { rim: true } });
+  assert.deepEqual(withImageOverrides({ mode: 't2i' }, { width: 832 }), { mode: 't2i', width: 832 });
+  assert.deepEqual(withImageOverrides({ mode: 't2i', mods: {} }, {}), { mode: 't2i' });
+  assert.throws(() => withImageOverrides({ mode: 't2i', mods: 'rim' }, {}), usageError(/mods must be an object/));
 });

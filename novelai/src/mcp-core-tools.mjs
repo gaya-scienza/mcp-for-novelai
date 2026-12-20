@@ -166,9 +166,9 @@ const { detail: _detail, ...assetLibraryPublicProperties } = assetLibraryFlatSch
 const assetLibraryPublicSchema = { ...assetLibraryFlatSchema, properties: assetLibraryPublicProperties };
 
 /** A request only a client with the style preset writes of issue #1 knows: create, the sample-image commands, an update of the structured fields
- * (characterStylePrompt and textStylePrompt came later; a client of issue #1 without them refuses them the same way). */
+ * (characterStylePrompt, textStylePrompt and modules came later; a client of issue #1 without them refuses them the same way). */
 const stylePresetWrite = request => (request.action === 'create' && request.kind === 'style_preset') || (request.action === 'mutate' && (['add-preview', 'label-preview', 'remove-preview'].includes(request.command)
-  || (request.command === 'update' && request.patch !== null && typeof request.patch === 'object' && ['artists', 'negativePrompt', 'textNegativePrompt', 'characterStylePrompt', 'textStylePrompt', 'params'].some(key => key in request.patch))));
+  || (request.command === 'update' && request.patch !== null && typeof request.patch === 'object' && ['artists', 'modules', 'negativePrompt', 'textNegativePrompt', 'characterStylePrompt', 'textStylePrompt', 'params'].some(key => key in request.patch))));
 const assetLibrary = core({
   // An agent's read has one answer per kind, so the public schema has no detail; the summary and full projections of
   // the response module stay reachable for its tests (wholeInputSchema).

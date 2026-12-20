@@ -74,6 +74,7 @@ const draftOptions = {
   width: { type: 'int', value: '<px>' }, height: { type: 'int', value: '<px>' }, seed: { type: 'seed', value: '<n|null>' },
   'allow-text': { type: 'flag', help: 'Skip both parts of a preset that suppress writing.' },
   'negative-remove': { type: 'string', repeat: true, value: '<tag>', help: 'Remove an exact standalone tag from preset negatives. Repeatable.' },
+  mods: { type: 'string', repeat: true, value: '<+id,-id,…>', help: 'Enable (+id or id) or disable (-id) style preset modules, comma-separated. Repeatable.' },
 };
 const deliveryOptions = {
   out: batchOut, zip, compact,
@@ -152,7 +153,7 @@ export const COMMANDS = Object.freeze([
     notes: 'For t2i supply width and height. Omit item names to number them. Retry with nai generate resume <key>, not a new run.' },
   { path: ['generate', 'resume'], positionals: [{ name: 'key', required: true }], summary: 'Continue a run to its original output or change it with -o. May GENERATE if not queued.', tools: 'enqueue_recipes, read_queue, get_queue_result', options: deliveryOptions },
   { path: ['prepare'], summary: 'Freeze a recipe (prepare_recipe) from JSON, --scene, or the live canvas.', tools: 'prepare_recipe',
-    options: { ...imageOptions, scene: draftOptions.scene, character: draftOptions.character, style: draftOptions.style, 'no-style': draftOptions['no-style'], file: { type: 'string', alias: 'f', value: '<recipe.json>', help: 'The recipe object (- for stdin).' }, output: { type: 'string', alias: 'o', value: '<prepared.json>', help: 'Write {recipeId, recipeRevision, inputHash, mode} here for nai enqueue -f (folders are created; never the -f file).' },
+    options: { ...imageOptions, scene: draftOptions.scene, character: draftOptions.character, style: draftOptions.style, 'no-style': draftOptions['no-style'], 'allow-text': draftOptions['allow-text'], 'negative-remove': draftOptions['negative-remove'], mods: draftOptions.mods, file: { type: 'string', alias: 'f', value: '<recipe.json>', help: 'The recipe object (- for stdin).' }, output: { type: 'string', alias: 'o', value: '<prepared.json>', help: 'Write {recipeId, recipeRevision, inputHash, mode} here for nai enqueue -f (folders are created; never the -f file).' },
       preview: { type: 'flag', help: 'Dry run: check and build without saving (inpaint: saves the mask preview image).' }, seed: { type: 'seed', value: '<n|null>', help: 'Override seed (null: random at enqueue).' },
       mode: { type: 'enum', values: RECIPE_MODES, value: '<mode>' }, model: { type: 'string', value: '<model>' }, width: { type: 'int', value: '<px>' }, height: { type: 'int', value: '<px>' }, steps: { type: 'int', value: '<n>' },
       set: { type: 'string', repeat: true, value: '<key>=<json>', help: 'Set a top-level field (value as JSON, else as text). Repeatable.' }, unset: { type: 'string', repeat: true, value: '<key>', help: 'Remove a top-level field. Repeatable.' },

@@ -165,7 +165,9 @@ and `notes`.
     with its `id` and `revision`. Every call makes another preset, so do not repeat it to be sure.
   - `mutate` `update` takes, beside `name`, `group` and `prompt`: `artists` `[{name, weight, enabled}]` (the name as
     it is written in a prompt, for example `artist:someone`; weight 1 is written plain, any other as
-    `weight::name::`, negative weights included; at most 64), `negativePrompt` (negative text of the style),
+    `weight::name::`, negative weights included; at most 64), `modules` `[{id, name?, enabled?, prompt?, negativePrompt?}]`
+    (ordered toggleable style/negative fragments; `enabled` defaults to `true`, switched per call by `prepare_recipe`
+    `mods`; at most 64), `negativePrompt` (negative text of the style),
     `textNegativePrompt` (negative text that keeps writing out of the image) and `textStylePrompt` (its positive
     counterpart), which `prepare_recipe` leaves out with `allowText`, `characterStylePrompt` (put before the first
     character's prompt), `params` (`model`, `steps` 1–50, `cfgScale` 0–10, `cfgRescale` 0–1, `sampler`, `noiseSchedule`,
@@ -287,7 +289,7 @@ parameters and seed) and from the queue (`read_queue` gives each image's status,
   elsewhere).
 - `references` (optional; t2i, i2i and enhance on V4.5 and V5 models): Precise Reference images. See
   [Precise references](#precise-references).
-- `stylePresetId`, with `allowText`, `applyCharacterStyle` and `negativeRemove` (optional; t2i, i2i, enhance and
+- `stylePresetId`, with `allowText`, `applyCharacterStyle`, `negativeRemove` and `mods` (optional; t2i, i2i, enhance and
   inpaint): a style preset of the library written into the call, so its text is not copied by hand. See [Style presets in a recipe](#style-presets-in-a-recipe).
 - `effort` (optional, default `high`): V5 Full's Effort toggle. `medium` runs NovelAI's distilled Medium model and
   exists only for `nai-diffusion-5-full` txt2img, img2img and inpaint; anywhere else the recipe runs on High (warning
@@ -418,11 +420,15 @@ recommended sampling settings. `stylePresetId` writes one into a `prepare_recipe
 
 - The id comes from `asset_library` (`list` with `kinds: ["style_preset"]`; `read` shows the whole preset; `create`
   and `update` write one, see [`asset_library`](#asset_library)).
-- **Style**: the preset's enabled artists, then its `prompt`, then the call's own `stylePrompt` if it writes one,
-  joined with `, `. An artist of weight 1 is written as its name, any other weight as `weight::name::` (negative
-  weights too, for example `-1.5::artist:someone::`).
-- **Negative**: the preset's `negativePrompt`, then its `textNegativePrompt`, then the call's own `negativePrompt`.
-  `textNegativePrompt` is the part that keeps writing out of the image (`text, speech bubble` and the like).
+- **Style**: the preset's enabled artists, then its `prompt`, then the `prompt` of each active module in `modules`, then
+  the call's own `stylePrompt` if it writes one, joined with `, `. An artist of weight 1 is written as its name, any
+  other weight as `weight::name::` (negative weights too, for example `-1.5::artist:someone::`).
+- **Modules**: **`mods`** `{moduleId: true|false}` (at most 64) overrides individual entries of the preset's `modules`
+  for this call; omitted ids keep their stored `enabled` default. An id the preset does not define is ignored with the
+  warning `style_module_unknown` (`unknownModules`, `availableModules`).
+- **Negative**: the preset's `negativePrompt`, then the `negativePrompt` of each active module, then its
+  `textNegativePrompt`, then the call's own `negativePrompt`. `textNegativePrompt` is the part that keeps writing out of
+  the image (`text, speech bubble` and the like).
 - **Text style**: the preset's `textStylePrompt` is the positive counterpart (weighted text against writing, for
   example `-1::text::`); it goes into the style after the preset's `prompt` and before the call's own `stylePrompt`.
 - `allowText: true` leaves out both `textStylePrompt` and `textNegativePrompt`, for an image that should have speech
@@ -437,7 +443,7 @@ recommended sampling settings. `stylePresetId` writes one into a `prepare_recipe
   inside a weighted group (`1.2::a, b::`), in braces or brackets, or one that merely contains the text stays; the rest
   of the preset's text stays as written, and the call's own `negativePrompt` is never touched. A tag that matches
   nothing is reported with the warning `negative_remove_unmatched` (`tags`).
-- `allowText`, `applyCharacterStyle` and `negativeRemove` without `stylePresetId` are refused.
+- `allowText`, `applyCharacterStyle`, `negativeRemove` and `mods` without `stylePresetId` are refused.
 - **Sampling settings**: a setting the preset recommends (`model`, `steps`, `cfgScale`, `cfgRescale`, `sampler`,
   `noiseSchedule`, `ucPreset`, `qualityPreset`) may be left out of the call; a value the call writes itself wins.
 - With a preset, `stylePrompt` and `negativePrompt` may be left out. A setting the preset does not recommend is still

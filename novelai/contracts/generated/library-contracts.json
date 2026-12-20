@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceSha256": "2c1720554a660151225d3e6fa64ff70d171b15b07cc2ed9f10eac6157d2ae801",
+  "sourceSha256": "021aab9940e4b19c1722dc7eb092f42b651db6783085883038be1c6f8c77de5b",
   "schemas": {
     "libraryPayloads": {
       "tag": {
@@ -4537,6 +4537,35 @@
                 },
                 "enabled": {
                   "type": "boolean"
+                }
+              }
+            },
+            "maxItems": 64
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "negativePrompt": {
+                  "type": "string"
                 }
               }
             },
@@ -11173,6 +11202,35 @@
                   },
                   "maxItems": 64
                 },
+                "modules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "prompt": {
+                        "type": "string"
+                      },
+                      "negativePrompt": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "maxItems": 64
+                },
                 "negativePrompt": {
                   "type": "string"
                 },
@@ -13894,6 +13952,39 @@
                     "maxItems": 64,
                     "description": "style_preset: [{name, weight, enabled}]; name as written in a prompt (artist:someone), weight 1 = plain, else weight::name::."
                   },
+                  "modules": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^(?![+-])[^\\s,]+$"
+                        },
+                        "name": {
+                          "type": "string",
+                          "maxLength": 120
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "prompt": {
+                          "type": "string"
+                        },
+                        "negativePrompt": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "maxItems": 64,
+                    "description": "style_preset: [{id, name?, enabled?, prompt?, negativePrompt?}]; ordered toggleable style blocks (enabled defaults to true; prepare_recipe mods {id: boolean} overrides per call)."
+                  },
                   "negativePrompt": {
                     "type": "string",
                     "description": "style_preset: negative text of the style."
@@ -14020,7 +14111,7 @@
                   }
                 },
                 "additionalProperties": false,
-                "description": "Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; style_preset: name, group, prompt, artists, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, notes, referenceKind (precise or vibe), strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted, sourceUrl, sourceAuthor; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update."
+                "description": "Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; style_preset: name, group, prompt, artists, modules, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, notes, referenceKind (precise or vibe), strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted, sourceUrl, sourceAuthor; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update."
               }
             },
             "additionalProperties": false
@@ -14155,6 +14246,39 @@
                     },
                     "maxItems": 64,
                     "description": "style_preset: [{name, weight, enabled}]; name as written in a prompt (artist:someone), weight 1 = plain, else weight::name::."
+                  },
+                  "modules": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^(?![+-])[^\\s,]+$"
+                        },
+                        "name": {
+                          "type": "string",
+                          "maxLength": 120
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "prompt": {
+                          "type": "string"
+                        },
+                        "negativePrompt": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "maxItems": 64,
+                    "description": "style_preset: [{id, name?, enabled?, prompt?, negativePrompt?}]; ordered toggleable style blocks (enabled defaults to true; prepare_recipe mods {id: boolean} overrides per call)."
                   },
                   "negativePrompt": {
                     "type": "string",
@@ -14849,7 +14973,7 @@
           }
         ],
         "type": "object",
-        "description": "AI list is summary-only (default 10, max 20, 12 KiB UTF-8 JSON). Explicit image reads one selected history original (by kind/id/exact revision/registered assetId) or reference_preset original (by kind/id/exact revision); input-image reads a captured input slot of a history image; variant defaults to thumbnail (max 384), original must be explicit. find-references looks up or pages reference images with exact selector/group/type filtering; uses lists history images that used a reference_preset. Read detail:summary|full; history defaults to summary, other kinds to full. Summaries are not recipes or verified images. Explicit full is untruncated and may be large. Create a mixed user collection with {action:\"create-collection\",name}; reuse its returned collection.id for explicit versioned membership changes. System namespaces are not public; mutate delete with a user collectionId moves that collection (not its items) to Recently Deleted. Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; style_preset: name, group, prompt, artists, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, notes, referenceKind (precise or vibe), strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted, sourceUrl, sourceAuthor; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update.",
+        "description": "AI list is summary-only (default 10, max 20, 12 KiB UTF-8 JSON). Explicit image reads one selected history original (by kind/id/exact revision/registered assetId) or reference_preset original (by kind/id/exact revision); input-image reads a captured input slot of a history image; variant defaults to thumbnail (max 384), original must be explicit. find-references looks up or pages reference images with exact selector/group/type filtering; uses lists history images that used a reference_preset. Read detail:summary|full; history defaults to summary, other kinds to full. Summaries are not recipes or verified images. Explicit full is untruncated and may be large. Create a mixed user collection with {action:\"create-collection\",name}; reuse its returned collection.id for explicit versioned membership changes. System namespaces are not public; mutate delete with a user collectionId moves that collection (not its items) to Recently Deleted. Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; style_preset: name, group, prompt, artists, modules, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, notes, referenceKind (precise or vibe), strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted, sourceUrl, sourceAuthor; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update.",
         "properties": {
           "action": {
             "anyOf": [
@@ -15745,6 +15869,39 @@
                     "maxItems": 64,
                     "description": "style_preset: [{name, weight, enabled}]; name as written in a prompt (artist:someone), weight 1 = plain, else weight::name::."
                   },
+                  "modules": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^(?![+-])[^\\s,]+$"
+                        },
+                        "name": {
+                          "type": "string",
+                          "maxLength": 120
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "prompt": {
+                          "type": "string"
+                        },
+                        "negativePrompt": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "maxItems": 64,
+                    "description": "style_preset: [{id, name?, enabled?, prompt?, negativePrompt?}]; ordered toggleable style blocks (enabled defaults to true; prepare_recipe mods {id: boolean} overrides per call)."
+                  },
                   "negativePrompt": {
                     "type": "string",
                     "description": "style_preset: negative text of the style."
@@ -15871,7 +16028,7 @@
                   }
                 },
                 "additionalProperties": false,
-                "description": "Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; style_preset: name, group, prompt, artists, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, notes, referenceKind (precise or vibe), strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted, sourceUrl, sourceAuthor; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update."
+                "description": "Allowed update fields by kind: history: groupId only (existing history-group raw ID; never name or group); tag/combo/note: name, group, notes; style_preset: name, group, prompt, artists, modules, negativePrompt, textNegativePrompt, characterStylePrompt, textStylePrompt, params, notes (each one replaces the stored value as a whole); positive_preset: name, prompt; prompt_chunk: name, content, updatedAt; reference_preset: name, group, notes, referenceKind (precise or vibe), strength (precise 0–5, V4.5 uses at most 1; vibe 0–1), infoExtracted, preciseType (character, character_mainoutfit, style, costume = outfit, character&style, character&style_anyoutfit; the outfit ones are V5-only), fidelity (V4.5 only), informationExtracted, sourceUrl, sourceAuthor; artist_favorite: none. Note prose belongs in notes; do not invent fields. To collect history and notes together, create-collection then add-to-collection with its returned collectionId, not update."
               },
               {
                 "type": "object",
@@ -15921,6 +16078,39 @@
                     },
                     "maxItems": 64,
                     "description": "style_preset: [{name, weight, enabled}]; name as written in a prompt (artist:someone), weight 1 = plain, else weight::name::."
+                  },
+                  "modules": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^(?![+-])[^\\s,]+$"
+                        },
+                        "name": {
+                          "type": "string",
+                          "maxLength": 120
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "prompt": {
+                          "type": "string"
+                        },
+                        "negativePrompt": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "maxItems": 64,
+                    "description": "style_preset: [{id, name?, enabled?, prompt?, negativePrompt?}]; ordered toggleable style blocks (enabled defaults to true; prepare_recipe mods {id: boolean} overrides per call)."
                   },
                   "negativePrompt": {
                     "type": "string",

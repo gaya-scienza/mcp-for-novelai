@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { artistPromptText, characterStylePrefixed, stylePresetAppliedStyle, stylePresetApplication, joinPromptParts, splitArtists, splitTextNegative, stylePresetHas, stylePresetNegativeText, stylePresetParamsPatch, stylePresetStyleText } from './style-preset';
+import { artistPromptText, characterStylePrefixed, findActiveStylePreset, stylePresetAppliedStyle, stylePresetApplication, joinPromptParts, splitArtists, splitTextNegative, stylePresetHas, stylePresetNegativeText, stylePresetParamsPatch, stylePresetStyleText } from './style-preset';
 
 // The window's side of a Style preset's rules (issue #1). The server's tests compare these functions with its own
 // (novelai/tests/style-preset.test.mjs), so the canvas and prepare_recipe stylePresetId write the same text.
@@ -52,8 +52,47 @@ describe('a Style preset as prompt text and settings', () => {
   it('gives the recommended settings in the order they are applied, the model first, and says what a preset holds', () => {
     expect(Object.keys(stylePresetParamsPatch({ prompt: '', params: { qualityPreset: 'light', steps: 23, model: 'nai-diffusion-5-full' } }))).toEqual(['model', 'steps', 'qualityPreset']);
     expect(stylePresetParamsPatch({ prompt: '' })).toEqual({});
-    expect(stylePresetHas(preset)).toEqual({ artists: 4, negative: true, textNegative: true, params: 7, textStyle: false, character: false });
-    expect(stylePresetHas({ prompt: 'ink', artists: [], negativePrompt: ' ', params: {} })).toEqual({ artists: 0, negative: false, textNegative: false, params: 0, textStyle: false, character: false });
+    expect(stylePresetHas(preset)).toEqual({ artists: 4, negative: true, textNegative: true, params: 7, textStyle: false, character: false, modules: 0 });
+    expect(stylePresetHas({ prompt: 'ink', artists: [], negativePrompt: ' ', params: {} })).toEqual({ artists: 0, negative: false, textNegative: false, params: 0, textStyle: false, character: false, modules: 0 });
+    // Only modules with a valid, unique id count.
+    expect(stylePresetHas({ prompt: '', modules: [{ id: 'rim' }, { id: 'rim' }, { id: '-x' }, { id: 'a b' }, { id: 'grain', enabled: false }] }).modules).toBe(2);
+  });
+});
+
+describe('a Style preset with modules', () => {
+  const moduled = {
+    prompt: 'ink lineart', artists: [{ name: 'artist:alpha', weight: 1, enabled: true }], negativePrompt: '3d',
+    textStylePrompt: 'no text', textNegativePrompt: 'text, speech bubble',
+    modules: [
+      { id: 'rim', name: '轮廓光', prompt: 'rim lighting', negativePrompt: 'flat lighting' },
+      { id: 'grain', name: 'Grain', enabled: false, prompt: 'film grain' },
+      { id: 'clean', negativePrompt: 'jpeg artifacts' },
+    ],
+  };
+  it('writes the modules that are on after the prompt and before the text-suppressing tags, each switchable over its default', () => {
+    expect(stylePresetAppliedStyle(moduled)).toBe('artist:alpha, ink lineart, rim lighting, no text');
+    expect(stylePresetNegativeText(moduled)).toBe('3d, flat lighting, jpeg artifacts, text, speech bubble');
+    expect(stylePresetAppliedStyle(moduled, true, { rim: false, grain: true })).toBe('artist:alpha, ink lineart, film grain');
+    expect(stylePresetNegativeText(moduled, true, { rim: false, grain: true })).toBe('3d, jpeg artifacts');
+    expect(stylePresetApplication(moduled, { mods: { clean: false, rim: false } })).toEqual({ stylePrompt: 'artist:alpha, ink lineart, no text', negativePrompt: '3d, text, speech bubble', params: {} });
+    // A preset whose only negative text is in a module that is off writes no negative prompt.
+    expect(stylePresetApplication({ prompt: 'x', modules: [{ id: 'n', negativePrompt: 'blurry' }] }, { mods: { n: false } })).toEqual({ stylePrompt: 'x', params: {} });
+    // Without mods (or null) every module takes its default, as the server applies a preset.
+    expect(stylePresetApplication(moduled, { mods: null })).toEqual(stylePresetApplication(moduled));
+  });
+  it('finds the preset in use from the texts, with its switches, the exact negative first', () => {
+    const plain = { prompt: 'ink lineart', artists: moduled.artists, negativePrompt: 'lowres' };
+    const presets = [{ ...plain, id: 'plain' }, { ...moduled, id: 'moduled' }];
+    // Rim off, grain on: still the moduled preset, read back with its switches.
+    const style = stylePresetAppliedStyle(moduled, false, { rim: false, grain: true }), negative = stylePresetNegativeText(moduled, false, { rim: false, grain: true });
+    expect(findActiveStylePreset(presets, style, negative)).toMatchObject({ preset: { id: 'moduled' }, match: { mods: { rim: false, grain: true, clean: true }, allowText: false, negativeMatched: 'exact' } });
+    // Both match the bare Style (every module of the second off, text allowed): the one whose negative is exact wins.
+    expect(findActiveStylePreset(presets, 'artist:alpha, ink lineart', '3d', true)).toMatchObject({ preset: { id: 'moduled' }, match: { negativeMatched: 'exact', allowText: true } });
+    expect(findActiveStylePreset(presets, 'artist:alpha, ink lineart', 'lowres, bad hands')).toMatchObject({ preset: { id: 'plain' }, match: { negativeMatched: 'prefix', negativeTail: 'bad hands' } });
+    expect(findActiveStylePreset(presets, 'artist:alpha, ink lineart', 'my own')?.preset.id).toBe('plain');
+    expect(findActiveStylePreset(presets, 'watercolor', '3d')).toBeUndefined();
+    expect(findActiveStylePreset(presets, '', '')).toBeUndefined();
+    expect(findActiveStylePreset(undefined, style)).toBeUndefined();
   });
 });
 

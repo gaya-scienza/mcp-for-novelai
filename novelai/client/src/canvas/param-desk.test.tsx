@@ -20,7 +20,9 @@ import type { AssetItem } from '../asset-library/types';
 import { undoStep } from './guarded-undo';
 import { DeskBody, ParamStrip, ParamsSection, TECHNICAL_PARAM_KEYS, deskViewOf, pressStrip, resetTechnicalParams, toggleStripSeed } from './sections/params';
 import { StylePresetPicker } from './sections/style-presets';
-import { applyStylePresetToCanvas, stylePresetApplyOptions, writeRecipeFields } from './style-preset-apply';
+import { StyleSection } from './sections/prompt';
+import { findActiveStylePreset } from '../style-preset';
+import { applyStylePresetToCanvas, stylePresetApplyOptions, toggleStylePresetOnCanvas, writeRecipeFields } from './style-preset-apply';
 
 const zh = (key: Parameters<typeof uiText>[1], params?: Parameters<typeof uiText>[2]) => uiText('zh', key, params);
 const en = (key: Parameters<typeof uiText>[1], params?: Parameters<typeof uiText>[2]) => uiText('en', key, params);
@@ -231,6 +233,128 @@ describe('applying a Style preset from the canvas', () => {
     expect(source).toContain('keepLocked: true');
     expect(source).toContain('await applyStylePresetToCanvas(preset, scope, options)');
     expect(source).toContain('showStepToast(');
+  });
+});
+
+describe('switching the modules of the Style preset in use', () => {
+  const moduled = (extra: Partial<StylePromptPreset> = {}) => ({ id: 'mod', name: 'Ink', group: '', createdAt: '', prompt: 'ink lineart', negativePrompt: '3d', characterStylePrompt: 'brush',
+    textStylePrompt: 'no text', textNegativePrompt: 'text', params: { steps: 23 },
+    modules: [{ id: 'rim', name: 'Rim', prompt: 'rim lighting', negativePrompt: 'flat lighting' }, { id: 'grain', name: 'Grain', enabled: false, prompt: 'film grain' }, { id: 'clean', name: 'Clean', negativePrompt: 'jpeg artifacts' }], ...extra }) as unknown as StylePromptPreset;
+  const canvas = { withParams: false, allowText: false, keepLocked: true };
+  const live = (scope: 'base' | 'inpaint' = 'base') => { const recipe = scope === 'inpaint' ? state().inpaintRecipe! : state().params; return findActiveStylePreset([moduled()], recipe.stylePrompt, recipe.negativePrompt)!; };
+
+  it('rewrites only the texts a switch changes, leaves settings and characters, and undoes in one step', async () => {
+    await applyStylePresetToCanvas(moduled(), 'base', canvas);
+    expect(state().params).toMatchObject({ stylePrompt: 'ink lineart, rim lighting, no text', negativePrompt: '3d, flat lighting, jpeg artifacts, text' });
+    const applied = { ...state().params }, captions = state().charCaptions.map(caption => caption.prompt);
+    const { preset, match } = live();
+    expect(match).toMatchObject({ mods: { rim: true, grain: false, clean: true }, negativeMatched: 'exact', allowText: false });
+    const off = toggleStylePresetOnCanvas(preset, match, { mods: { ...match.mods, rim: false } }, 'base');
+    expect(off).toMatchObject({ style: true, negative: true, kept: [] });
+    expect(state().params).toEqual({ ...applied, stylePrompt: 'ink lineart, no text', negativePrompt: '3d, jpeg artifacts, text' });
+    expect(state().charCaptions.map(caption => caption.prompt)).toEqual(captions);
+    expect(setSetting.mock.calls.filter(([key]) => key !== 'lastGenerationState')).toEqual([]);
+    // Read back from the texts: the same preset, rim off.
+    expect(live().match.mods).toEqual({ rim: false, grain: false, clean: true });
+    // A module with Style tags only leaves the negative prompt as it is.
+    const grain = toggleStylePresetOnCanvas(preset, live().match, { mods: { ...live().match.mods, grain: true } }, 'base');
+    expect(grain).toMatchObject({ style: true, negative: false });
+    expect(state().params.stylePrompt).toBe('ink lineart, film grain, no text');
+    expect(undoStep(grain.step!, zh)).toBe(true);
+    expect(undoStep(off.step!, zh)).toBe(true);
+    expect(state().params).toEqual(applied);
+    // Back to the defaults and the text choice: both channels at once.
+    toggleStylePresetOnCanvas(preset, live().match, { mods: { rim: false, grain: true, clean: false } }, 'base');
+    toggleStylePresetOnCanvas(preset, live().match, { mods: {} }, 'base');
+    expect(state().params).toEqual(applied);
+    const text = toggleStylePresetOnCanvas(preset, live().match, { allowText: true }, 'base');
+    expect(state().params).toMatchObject({ stylePrompt: 'ink lineart, rim lighting', negativePrompt: '3d, flat lighting, jpeg artifacts' });
+    expect(live().match.allowText).toBe(true);
+    expect(undoStep(text.step!, zh)).toBe(true);
+  });
+
+  it('keeps the user’s own negative tags after the preset’s, and leaves a negative written by hand alone', async () => {
+    await applyStylePresetToCanvas(moduled({ textNegativePrompt: '' }), 'base', canvas);
+    useAppStore.setState({ params: { ...state().params, negativePrompt: '3d, flat lighting, jpeg artifacts, bad hands' } });
+    const preset = moduled({ textNegativePrompt: '' });
+    const at = () => findActiveStylePreset([preset], state().params.stylePrompt, state().params.negativePrompt)!.match;
+    expect(at()).toMatchObject({ negativeMatched: 'prefix', negativeTail: 'bad hands' });
+    toggleStylePresetOnCanvas(preset, at(), { mods: { ...at().mods, rim: false } }, 'base');
+    expect(state().params.negativePrompt).toBe('3d, jpeg artifacts, bad hands');
+    // With every negative part off only the user’s tags stay.
+    toggleStylePresetOnCanvas({ ...preset, negativePrompt: '' }, { ...at(), negativeMatched: 'prefix', negativeTail: 'bad hands' }, { mods: { rim: false, grain: false, clean: false } }, 'base');
+    expect(state().params.negativePrompt).toBe('bad hands');
+    // A negative of the user’s own: the Style switches, the negative stays and is reported kept.
+    useAppStore.setState({ params: { ...state().params, stylePrompt: 'ink lineart, rim lighting, no text', negativePrompt: 'my own words' } });
+    expect(at().negativeMatched).toBe('none');
+    const done = toggleStylePresetOnCanvas(preset, at(), { mods: { ...at().mods, rim: false } }, 'base');
+    expect(done).toMatchObject({ style: true, negative: false, kept: ['negativePrompt'] });
+    expect(state().params).toMatchObject({ stylePrompt: 'ink lineart, no text', negativePrompt: 'my own words' });
+  });
+
+  it('keeps a locked Style or negative of the base recipe, and has no locks in the separate inpaint recipe', async () => {
+    await applyStylePresetToCanvas(moduled(), 'base', canvas);
+    const applied = { ...state().params };
+    useAppStore.setState({ settings: settings({ lockStylePrompt: true, stylePromptPresets: [moduled()] }) });
+    const { preset, match } = live();
+    const kept = toggleStylePresetOnCanvas(preset, match, { mods: { ...match.mods, rim: false } }, 'base');
+    expect(kept).toMatchObject({ style: false, negative: true, kept: ['stylePrompt'] });
+    expect(state().params.stylePrompt).toBe(applied.stylePrompt);
+    expect(setSetting.mock.calls.map(([key]) => key)).not.toContain('savedStylePrompt');
+    useAppStore.setState({ params: applied, settings: settings({ lockStylePrompt: true, lockNegativePrompt: true }) });
+    expect(toggleStylePresetOnCanvas(preset, match, { mods: { ...match.mods, rim: false } }, 'base')).toMatchObject({ kept: ['stylePrompt', 'negativePrompt'], step: null });
+    expect(state().params).toEqual(applied);
+    useAppStore.setState({ inpaintRecipe: { ...applied } });
+    const inpaint = toggleStylePresetOnCanvas(preset, live('inpaint').match, { mods: { ...match.mods, rim: false } }, 'inpaint');
+    expect(inpaint).toMatchObject({ style: true, negative: true, kept: [] });
+    expect(state().inpaintRecipe).toMatchObject({ stylePrompt: 'ink lineart, no text', negativePrompt: '3d, jpeg artifacts, text' });
+    expect(state().params).toEqual(applied);
+    expect(undoStep(inpaint.step!, zh)).toBe(true);
+    expect(state().inpaintRecipe).toMatchObject({ stylePrompt: applied.stylePrompt, negativePrompt: applied.negativePrompt });
+  });
+
+  it('takes the character prefix of the preset in use off when switching presets, whatever its modules', async () => {
+    useAppStore.setState({ settings: settings({ stylePromptPresets: [moduled()] }) });
+    await applyStylePresetToCanvas(moduled(), 'base', canvas);
+    expect(state().charCaptions[0].prompt).toBe('brush, adult archer');
+    const { preset, match } = live();
+    toggleStylePresetOnCanvas(preset, match, { mods: { rim: false, grain: true, clean: false }, allowText: true }, 'base');
+    await applyStylePresetToCanvas({ prompt: 'watercolor', characterStylePrompt: 'soft' }, 'base', canvas);
+    expect(state().charCaptions[0].prompt).toBe('soft, adult archer');
+  });
+
+  it('shows the switches under the Style and in the picker, keeps the pill with a count, and offers the defaults back', async () => {
+    useAppStore.setState({ settings: settings({ stylePromptPresets: [moduled()] }) });
+    await applyStylePresetToCanvas(moduled(), 'base', canvas);
+    const html = () => renderToStaticMarkup(<StyleSection />);
+    let section = html();
+    expect(section).toContain('data-testid="cv-style-modules"');
+    expect(section).toMatch(/aria-pressed="true"[^>]*data-testid="cv-style-modules-rim"/);
+    expect(section).toMatch(/aria-pressed="false"[^>]*data-testid="cv-style-modules-grain"/);
+    expect(section).toMatch(/aria-pressed="false"[^>]*data-testid="cv-style-modules-text"/);
+    expect(section).toContain('title="Rim · rim\n风格: rim lighting\n负面: flat lighting"');
+    expect(section).not.toContain('cv-style-modules-reset');
+    expect(text(section)).toContain('Ink 2/3');
+    const { preset, match } = live();
+    toggleStylePresetOnCanvas(preset, match, { mods: { ...match.mods, rim: false } }, 'base');
+    section = html();
+    expect(section).toMatch(/aria-pressed="false"[^>]*data-testid="cv-style-modules-rim"/);
+    expect(section).toContain('data-testid="cv-style-modules-reset"');
+    expect(text(section)).toContain('Ink 1/3');
+    const picker = renderToStaticMarkup(<StylePresetPicker open anchor={{ current: null }} onClose={() => {}} />);
+    expect(picker).toContain('data-testid="cv-style-pop-modules"');
+    expect(picker).toMatch(/class="cv-pop-item is-on"/);
+    expect(text(picker)).toContain(zh('cv.style.mods'));
+    // A Style that is no preset's: no pill, no switches.
+    useAppStore.setState({ params: { ...state().params, stylePrompt: 'watercolor' } });
+    expect(html()).not.toContain('cv-style-modules');
+    useAppStore.setState({ params: { ...state().params, stylePrompt: 'ink lineart, rim lighting, no text' }, settings: settings({ language: 'en-US', stylePromptPresets: [moduled()] }) });
+    // The tag chips gloss tags in Chinese whatever the language; the switches and the pill have none.
+    const english = html();
+    expect(english.match(/data-testid="cv-style-pill".*?<\/button>/s)![0].match(CJK)).toBeNull();
+    expect(english.match(/<div class="cv-mods".*?<\/div>/s)![0].match(CJK)).toBeNull();
+    expect(english).toContain('Allow text');
+    for (const key of ['cv.style.mods', 'cv.style.mods.of', 'cv.style.mod.on', 'cv.style.mod.text', 'cv.style.mod.reset', 'cv.style.mod.nothing', 'cv.style.hasModules'] as const) expect(CJK.test(en(key)), key).toBe(false);
   });
 });
 

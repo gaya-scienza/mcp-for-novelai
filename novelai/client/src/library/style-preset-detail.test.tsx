@@ -12,7 +12,7 @@ import { assetQueryClient } from '../asset-library/query';
 import type { AssetDetail, AssetItem } from '../asset-library/types';
 import { useAppStore } from '../store';
 import { uiText } from '../ui/i18n';
-import { StylePresetFields, StylePresetView, stylePresetDraftError, stylePresetDraftOf, stylePresetDraftParams, stylePresetPatch } from './StylePresetDetail';
+import { StylePresetFields, StylePresetView, stylePresetDraftError, stylePresetDraftModules, stylePresetDraftOf, stylePresetDraftParams, stylePresetPatch } from './StylePresetDetail';
 import { saveEdit } from './MaterialDetail';
 
 // A Style preset in the library (issue #1): the structured fields shown, edited and saved, and a preset made from an
@@ -37,7 +37,7 @@ const api = { assetLibrary: vi.fn(async () => ({})) };
 describe('the edit draft of a Style preset', () => {
   it('reads the stored fields, numbers as the text being typed, and writes back only what changed', () => {
     const draft = stylePresetDraftOf(stored);
-    expect(draft).toEqual({ artists: stored.artists, textStylePrompt: '', characterStylePrompt: '', negativePrompt: '3d, photo', textNegativePrompt: 'text, speech bubble', params: { model: 'nai-diffusion-5-full', steps: '28', cfgScale: '5', sampler: 'k_euler_ancestral', noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'standard' } });
+    expect(draft).toEqual({ artists: stored.artists, modules: [], textStylePrompt: '', characterStylePrompt: '', negativePrompt: '3d, photo', textNegativePrompt: 'text, speech bubble', params: { model: 'nai-diffusion-5-full', steps: '28', cfgScale: '5', sampler: 'k_euler_ancestral', noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'standard' } });
     expect(stylePresetPatch(draft, stored)).toEqual({});
     expect(stylePresetDraftParams(draft)).toEqual(stored.params);
     // One artist switched off, one setting cleared, one changed: each changed field as a whole value.
@@ -46,13 +46,31 @@ describe('the edit draft of a Style preset', () => {
       params: { model: 'nai-diffusion-5-full', steps: 23, cfgScale: 5, noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'standard' } });
     // A preset from before the structured fields keeps its plain shape when nothing of them is filled in.
     const plain = { id: 'old', name: 'Old', prompt: 'watercolor', group: '', createdAt: stored.createdAt };
-    expect(stylePresetDraftOf(plain)).toEqual({ artists: [], textStylePrompt: '', characterStylePrompt: '', negativePrompt: '', textNegativePrompt: '', params: {} });
+    expect(stylePresetDraftOf(plain)).toEqual({ artists: [], modules: [], textStylePrompt: '', characterStylePrompt: '', negativePrompt: '', textNegativePrompt: '', params: {} });
     expect(stylePresetPatch(stylePresetDraftOf(plain), plain)).toEqual({});
     expect(stylePresetPatch({ ...stylePresetDraftOf(plain), negativePrompt: 'blurry' }, plain)).toEqual({ negativePrompt: 'blurry' });
     expect(stylePresetPatch({ ...stylePresetDraftOf(plain), textStylePrompt: 'no text', characterStylePrompt: 'chibi' }, plain)).toEqual({ textStylePrompt: 'no text', characterStylePrompt: 'chibi' });
     const withTexts = { ...plain, textStylePrompt: 'no text', characterStylePrompt: 'chibi' };
     expect(stylePresetDraftOf(withTexts)).toMatchObject({ textStylePrompt: 'no text', characterStylePrompt: 'chibi' });
     expect(stylePresetPatch({ ...stylePresetDraftOf(withTexts), characterStylePrompt: '' }, withTexts)).toEqual({ characterStylePrompt: '' });
+  });
+  it('reads, normalizes and writes back the modules: an old preset never gets an empty list, an emptied one does', () => {
+    const moduled = { ...stored, modules: [{ id: 'rim', name: '轮廓光', prompt: 'rim lighting ', negativePrompt: 'flat lighting' }, { id: 'grain', enabled: false, prompt: 'film grain' }] };
+    const draft = stylePresetDraftOf(moduled);
+    expect(draft.modules).toEqual([
+      { id: 'rim', name: '轮廓光', enabled: true, prompt: 'rim lighting ', negativePrompt: 'flat lighting' },
+      { id: 'grain', name: '', enabled: false, prompt: 'film grain', negativePrompt: '' },
+    ]);
+    // Read as stored (a trailing blank, no name, no enabled): nothing to write.
+    expect(stylePresetPatch(draft, moduled)).toEqual({});
+    expect(stylePresetDraftModules(draft)).toEqual([{ id: 'rim', name: '轮廓光', enabled: true, prompt: 'rim lighting', negativePrompt: 'flat lighting' }, { id: 'grain', enabled: false, prompt: 'film grain' }]);
+    // Reordered and one switched on by default: the whole list, normalized.
+    const reordered = { ...draft, modules: [{ ...draft.modules[1], enabled: true, name: ' Grain ' }, draft.modules[0]] };
+    expect(stylePresetPatch(reordered, moduled)).toEqual({ modules: [{ id: 'grain', name: 'Grain', enabled: true, prompt: 'film grain' }, { id: 'rim', name: '轮廓光', enabled: true, prompt: 'rim lighting', negativePrompt: 'flat lighting' }] });
+    // Every module removed: written as an empty list. A preset that never had modules gets none.
+    expect(stylePresetPatch({ ...draft, modules: [] }, moduled)).toEqual({ modules: [] });
+    expect(stylePresetPatch(stylePresetDraftOf(stored), stored)).toEqual({});
+    expect(stylePresetPatch({ ...stylePresetDraftOf(stored), modules: [{ id: ' rim ', name: '', enabled: true, prompt: 'rim lighting', negativePrompt: ' ' }] }, stored)).toEqual({ modules: [{ id: 'rim', enabled: true, prompt: 'rim lighting' }] });
   });
   it('names the first thing that cannot be saved', () => {
     const draft = stylePresetDraftOf(stored);
@@ -62,6 +80,11 @@ describe('the edit draft of a Style preset', () => {
     for (const [params, message] of [[{ steps: '0' }, '步数要是 1–50 的整数'], [{ steps: '27.5' }, '步数要是 1–50 的整数'], [{ steps: 'x' }, '步数要是 1–50 的整数'], [{ cfgScale: '11' }, '引导要在 0–10 之间'], [{ cfgRescale: '-0.1' }, '引导缩放要在 0–1 之间']] as const)
       expect(stylePresetDraftError({ ...draft, params }, t), JSON.stringify(params)).toBe(message);
     expect(stylePresetDraftError({ ...draft, params: { steps: '', cfgScale: ' ' } }, t)).toBe('');
+    const mod = (id: string) => ({ id, name: '', enabled: true, prompt: 'x', negativePrompt: '' });
+    expect(stylePresetDraftError({ ...draft, modules: [mod('rim'), mod('film-grain'), mod('光')] }, t)).toBe('');
+    expect(stylePresetDraftError({ ...draft, modules: [mod('  ')] }, t)).toBe('模块 ID 不能为空');
+    for (const id of ['rim light', 'a,b', '-rim', '+rim', 'x'.repeat(65)]) expect(stylePresetDraftError({ ...draft, modules: [mod(id)] }, t), id).toContain(`模块 ID「${id}」不能含空格或逗号`);
+    expect(stylePresetDraftError({ ...draft, modules: [mod('rim'), mod(' rim ')] }, t)).toBe('模块 ID「rim」重复了');
   });
   it('saves through one update of the preset: name, group, the rest of the Style and the changed structured fields', async () => {
     const calls: Array<Record<string, unknown>> = [], library = { assetLibrary: async (args: Record<string, unknown>) => { calls.push(args); return {}; } };
@@ -103,6 +126,28 @@ describe('the Style preset in the drawer (SSR)', () => {
     for (const part of ['无字控制词', '>no text<', 'ink, no text', '第一角色画风前缀', '>chibi<']) expect(form, part).toContain(part);
     setLanguage('en-US');
     expect(renderToStaticMarkup(<StylePresetFields draft={stylePresetDraftOf(texted)} prompt="ink" onChange={() => undefined} onPrompt={() => undefined} />).match(CJK)).toBeNull();
+  });
+  it('shows the modules with their defaults and edits them in order; the applied Style takes the ones on by default', () => {
+    const moduled = { ...stored, textStylePrompt: 'no text', modules: [{ id: 'rim', name: '轮廓光', prompt: 'rim lighting', negativePrompt: 'flat lighting' }, { id: 'grain', enabled: false, prompt: 'film grain' }] };
+    setLanguage('zh-CN');
+    const view = renderToStaticMarkup(<StylePresetView api={api} detail={detail(moduled)} />), read = textOf(view);
+    expect(view).toContain('data-testid="style-preset-module-list"');
+    for (const part of ['模块开关', '1/2', '轮廓光', 'rim', 'rim lighting', 'flat lighting', 'grain', '默认关', 'film grain', 'artist:alpha, 1.3::artist:beta::, ink lineart, flat color, rim lighting, no text']) expect(read, part).toContain(part);
+    expect(read).not.toContain('flat color, rim lighting, film grain');
+    expect(renderToStaticMarkup(<StylePresetView api={api} detail={detail()} />)).not.toContain('模块开关');
+    const form = renderToStaticMarkup(<StylePresetFields draft={stylePresetDraftOf(moduled)} prompt="ink" onChange={() => undefined} onPrompt={() => undefined} />);
+    expect(form).toContain('data-testid="style-preset-modules"');
+    for (const part of ['默认开启模块 1', 'value="rim"', 'value="轮廓光"', 'value="rim lighting"', 'value="flat lighting"', '上移模块 2', '下移模块 1', '移除模块 2', '添加模块', 'placeholder="rim"', 'artist:alpha, 1.3::artist:beta::, ink, rim lighting, no text']) expect(form, part).toContain(part);
+    // The first cannot move up, the last cannot move down.
+    expect(form).toMatch(/<button[^>]*disabled=""[^>]*aria-label="上移模块 1"|aria-label="上移模块 1"[^>]*disabled=""/);
+    expect(form).toMatch(/<button[^>]*disabled=""[^>]*aria-label="下移模块 2"|aria-label="下移模块 2"[^>]*disabled=""/);
+    // A form without modules still offers to add one; at the limit it cannot.
+    expect(renderToStaticMarkup(<StylePresetFields draft={stylePresetDraftOf(stored)} prompt="ink" onChange={() => undefined} onPrompt={() => undefined} />)).toContain('添加模块');
+    const full = { ...stylePresetDraftOf(stored), modules: Array.from({ length: 64 }, (_, index) => ({ id: `m${index}`, name: '', enabled: true, prompt: '', negativePrompt: '' })) };
+    expect(renderToStaticMarkup(<StylePresetFields draft={full} prompt="ink" onChange={() => undefined} onPrompt={() => undefined} />)).toMatch(/disabled=""[^>]*>(<[^>]+>)*添加模块/);
+    setLanguage('en-US');
+    expect(renderToStaticMarkup(<StylePresetView api={api} detail={detail({ ...moduled, modules: [{ id: 'rim', name: 'Rim', prompt: 'rim lighting' }], previewImages: [] })} />).match(CJK)).toBeNull();
+    expect(renderToStaticMarkup(<StylePresetFields draft={stylePresetDraftOf({ ...moduled, modules: [{ id: 'rim', prompt: 'rim lighting' }] })} prompt="ink" onChange={() => undefined} onPrompt={() => undefined} />).match(CJK)).toBeNull();
   });
   it('edits the artists, the rest of the Style with the applied text, the negatives and the settings; English has no Chinese', () => {
     setLanguage('zh-CN');

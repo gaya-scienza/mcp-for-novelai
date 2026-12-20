@@ -1252,7 +1252,10 @@ async function restoreStylePreviews(
   return reconcileStylePromptPreviewImages(presetId, previews, app.getPath("userData"));
 }
 
-const STYLE_PRESET_STRUCTURED_FIELDS = ["artists", "negativePrompt", "textNegativePrompt", "characterStylePrompt", "textStylePrompt", "params", "notes"] as const;
+const STYLE_PRESET_STRUCTURED_FIELDS = ["artists", "modules", "negativePrompt", "textNegativePrompt", "characterStylePrompt", "textStylePrompt", "params", "notes"] as const;
+/** The modules of a style preset as comparable text: key order ignored, none and an empty list alike. */
+const styleModulesKey = (modules: unknown) => JSON.stringify(Array.isArray(modules) ? modules : [], (_key, value) =>
+  value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.keys(value).sort().map((name) => [name, value[name]])) : value);
 
 async function restorePromptPresets(
   zip: ReadableBackupZip,
@@ -1309,8 +1312,10 @@ async function restorePromptPresets(
   const styleIds = new Set(styles.map((item) => item.id));
   for (const raw of payload.stylePromptPresets ?? []) {
     if (!raw || typeof raw.name !== "string" || typeof raw.prompt !== "string") continue;
+    // The same preset: the same prompt and modules, and the same name or id (other modules are another preset, kept beside it).
     let target = styles.find((item) =>
       item.prompt === raw.prompt
+      && styleModulesKey(item.modules) === styleModulesKey(raw.modules)
       && (item.name === raw.name || (Boolean(raw.id) && item.id === raw.id)));
     if (!target && inTrash('style_preset', raw.id)) continue;
     if (!target) {

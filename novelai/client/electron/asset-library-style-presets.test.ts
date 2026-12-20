@@ -95,6 +95,33 @@ it('update writes the structured fields, each replacing the stored value as a wh
   expect(f.preset(item.id).revision).toBe(4);
 });
 
+it('modules: create and update store them with trimmed ids and replace them whole; a repeated or invalid id is refused; a restore brings an older list back', async () => {
+  const f = await fixture();
+  const modules = [{ id: 'rim', name: 'Rim light', prompt: 'rim light', negativePrompt: 'flat lighting' }, { id: 'ambient', enabled: false, prompt: 'ambient occlusion' }];
+  const { item } = await f.call({ action: 'create', kind: 'style_preset', patch: { name: 'Lit', prompt: 'ink', modules } });
+  expect(item.payload.modules).toEqual(modules);
+  const update = async (patch: Record<string, unknown>) => (await f.call({ action: 'mutate', command: 'update', items: [{ kind: 'style_preset', id: item.id, expectedRevision: f.preset(item.id).revision }], patch })).items[0];
+  const next = [{ id: 'ambient', enabled: true }];
+  expect((await update({ modules: next })).payload).toEqual({ ...item.payload, modules: next });
+  // The window's save trims ids too (the public contract already refuses blanks in an agent's write).
+  const saved = await f.repository.get('style_preset', item.id)!;
+  await createAssetLibraryService({ repository: f.repository }).asset_library({ action: 'save', kind: 'style_preset', id: item.id, expectedRevision: saved.revision, payload: { ...saved.payload, modules: [{ id: ' glow ', prompt: 'glow' }] } }, { window: true });
+  expect(f.preset(item.id).payload.modules).toEqual([{ id: 'glow', prompt: 'glow' }]);
+  const revision = f.preset(item.id).revision;
+  const service = createAssetLibraryService({ repository: f.repository });
+  const save = (moduleList: unknown[]) => service.asset_library({ action: 'save', kind: 'style_preset', id: item.id, expectedRevision: revision, payload: { ...saved.payload, modules: moduleList } }, { window: true });
+  for (const moduleList of [[{ id: 'rim' }, { id: ' rim ' }], [{ id: '-rim' }], [{ id: 'a,b' }], [{ id: 'x'.repeat(65) }]])
+    await expect(save(moduleList), JSON.stringify(moduleList)).rejects.toMatchObject({ code: 'invalid_argument', reason: 'library.invalid_fields' });
+  await expect(update({ modules: [{ id: 'rim' }, { id: 'rim', enabled: false }] })).rejects.toMatchObject({ code: 'invalid_argument', reason: 'library.invalid_fields' });
+  for (const moduleList of [[{ id: '+rim' }], [{ id: 'a b' }], [{ id: 'rim', extra: 1 }], Array.from({ length: 65 }, (_, index) => ({ id: `m${index}` }))])
+    await expect(update({ modules: moduleList }), JSON.stringify(moduleList).slice(0, 80)).rejects.toMatchObject({ code: 'invalid_argument' });
+  await expect(f.call({ action: 'create', kind: 'style_preset', patch: { name: 'Twice', modules: [{ id: 'a' }, { id: 'a' }] } })).rejects.toMatchObject({ code: 'invalid_argument', reason: 'library.invalid_fields' });
+  expect(f.preset(item.id).revision).toBe(revision);
+  // Restoring revision 1 puts its modules back (and the structured fields with them).
+  const restored = await service.asset_library({ action: 'restore-content', kind: 'style_preset', id: item.id, expectedRevision: revision, revision: 1 }, { window: true });
+  expect(restored.item.payload.modules).toEqual(modules);
+});
+
 it('add-preview copies a history original or an imported image into the preset as a labelled sample that outlives its source; label-preview and remove-preview change one', async () => {
   const f = await fixture();
   const { item } = await f.call({ action: 'create', kind: 'style_preset', patch: { name: 'Ink', prompt: 'ink lineart' } });

@@ -161,3 +161,17 @@ test('export writes a create patch with the new fields; create and update send i
   assert.deepEqual(calls, [], 'a bad patch sends nothing');
   await assert.rejects(runStyle(ctx('style nope'), call), CliUsageError);
 });
+
+test('modules go through export, create and update whole, after the artists', async () => {
+  const modules = [{ id: 'rim', name: 'Rim light', prompt: 'rim light', negativePrompt: 'flat lighting' }, { id: 'ambient', enabled: false, prompt: 'ambient occlusion' }];
+  const { call, calls } = fakeLibrary([preset('m1', 'Lit', { payload: { artists: [], modules, negativePrompt: '3d' } })]);
+  const out = await runStyle(ctx('style export', { style: 'Lit' }, { output: 'lit.json' }), call);
+  const patch = JSON.parse(await readFile(out.file, 'utf8'));
+  assert.deepEqual(Object.keys(patch), ['name', 'group', 'prompt', 'characterStylePrompt', 'textStylePrompt', 'artists', 'modules', 'negativePrompt']);
+  assert.deepEqual(patch.modules, modules);
+  assert.deepEqual((await runStyle(ctx('style show', { style: 'm1' }), call)).item.payload.modules, modules);
+  calls.length = 0;
+  await runStyle(ctx('style create', {}, { file: 'lit.json' }), call);
+  await runStyle(ctx('style update', { style: 'm1' }, { file: 'lit.json' }), call);
+  assert.deepEqual(calls.filter(args => args.action !== 'list' && args.action !== 'read').map(args => args.patch.modules), [modules, modules]);
+});

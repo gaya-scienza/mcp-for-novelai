@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STYLE_PRESET_PARAM_FIELDS, applyStylePreset, artistPromptText, containsPromptRun, joinPromptParts, topLevelPromptParts, readStylePreset, stylePresetStyleText } from '../src/style-preset.mjs';
+import * as serverStyle from '../src/style-preset.mjs';
+import * as sharedStyle from '../client/shared/prompt/style-preset-text.mjs';
 import { BridgeError } from '../src/bridge-client.mjs';
 import { validateContract, contractSchemas } from '../contracts/validate.mjs';
 
@@ -101,8 +103,36 @@ test('the three text-suppression and character parts: textStylePrompt, character
   assert.deepEqual(Object.keys(applyStylePreset(call, item({ prompt: 'ink' })).applied), ['id', 'revision', 'name', 'stylePrompt', 'negativePrompt', 'negative']);
 });
 
+test('modules: on by default unless enabled:false, switched per call by mods, after the prompt and before the text style; the switch is not frozen', () => {
+  // The server passes on the module rules of the shared text module, the same functions.
+  for (const name of ['STYLE_MODULE_ID_RE', 'STYLE_PRESET_MODULE_LIMIT', 'writableModules', 'mergeStyleMods', 'parseStyleModsFlag', 'resolveStyleModules', 'renderStylePreset', 'matchStylePresetApplication'])
+    assert.equal(serverStyle[name], sharedStyle[name], name);
+  const preset = item({ prompt: 'ink', textStylePrompt: '-1::text::', negativePrompt: '3d', textNegativePrompt: 'text',
+    modules: [{ id: 'rim', prompt: 'rim light', negativePrompt: 'flat lighting, photo' }, { id: 'ambient', enabled: false, prompt: 'ambient occlusion', negativePrompt: 'harsh shadow' }, { id: 'empty' }] });
+  const call = { mode: 't2i', stylePresetId: 'p', positivePrompt: '1girl', stylePrompt: 'sketch', negativePrompt: 'hat' };
+  const plain = applyStylePreset(call, preset);
+  assert.deepEqual([plain.args.stylePrompt, plain.args.negativePrompt], ['ink, rim light, -1::text::, sketch', '3d, flat lighting, photo, text, hat']);
+  assert.deepEqual([plain.applied.modules, plain.applied.unknownModules], [{ on: ['rim', 'empty'], off: ['ambient'] }, undefined]);
+  // mods per id; an id the preset does not have is reported with the ids it has; the switches are not frozen.
+  const switched = applyStylePreset({ ...call, mods: { rim: false, ambient: true, glow: false } }, preset);
+  assert.deepEqual([switched.args.stylePrompt, switched.args.negativePrompt], ['ink, ambient occlusion, -1::text::, sketch', '3d, harsh shadow, text, hat']);
+  assert.deepEqual([switched.applied.modules, switched.applied.unknownModules, switched.applied.availableModules], [{ on: ['ambient', 'empty'], off: ['rim'] }, ['glow'], ['rim', 'ambient', 'empty']]);
+  assert.equal('mods' in switched.args, false);
+  // negativeRemove reaches the negatives of the modules that are on, never the call's own; allowText keeps the module parts.
+  const removed = applyStylePreset({ ...call, negativePrompt: 'photo', negativeRemove: ['photo', 'harsh shadow'] }, preset);
+  assert.deepEqual([removed.args.negativePrompt, removed.applied.negative], ['3d, flat lighting, text, photo', { style: 'applied', text: 'applied', yours: 'appended', removed: ['photo'], notFound: ['harsh shadow'] }]);
+  const allowed = applyStylePreset({ ...call, allowText: true, mods: { ambient: true } }, preset);
+  assert.deepEqual([allowed.args.stylePrompt, allowed.args.negativePrompt, allowed.applied.textStyle], ['ink, rim light, ambient occlusion, sketch', '3d, flat lighting, photo, harsh shadow, hat', 'skipped']);
+  // A module negative alone is the style negative: removing all of it says so.
+  const only = applyStylePreset({ ...call, negativePrompt: '', negativeRemove: ['flat lighting', 'photo'] }, item({ modules: [{ id: 'rim', negativePrompt: 'flat lighting, photo' }] }));
+  assert.deepEqual([only.args.negativePrompt, only.applied.negative.style], ['', 'removed']);
+  // A preset without modules reads back as before, also with mods (all unknown).
+  assert.equal('modules' in applyStylePreset(call, item({ prompt: 'ink' })).applied, false);
+  assert.deepEqual(applyStylePreset({ ...call, mods: { rim: true } }, item({ prompt: 'ink' })).applied.availableModules, []);
+});
+
 test('every sampling value a stored preset may hold is one the call may take, and the payload the examples use is a valid stored preset', () => {
-  const payload = { id: 'p', name: 'Preset', prompt: 'ink', group: '', createdAt: 'now', artists: [{ name: 'artist:a', weight: -1.5, enabled: true }], negativePrompt: '3d', textNegativePrompt: 'text', params: { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler', noiseSchedule: 'karras', ucPreset: 1, qualityPreset: 'light' }, notes: 'x' };
+  const payload = { id: 'p', name: 'Preset', prompt: 'ink', group: '', createdAt: 'now', artists: [{ name: 'artist:a', weight: -1.5, enabled: true }], negativePrompt: '3d', textNegativePrompt: 'text', modules: [{ id: 'rim', name: 'Rim light', enabled: false, prompt: 'rim light', negativePrompt: 'flat' }, { id: 'glow' }], params: { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler', noiseSchedule: 'karras', ucPreset: 1, qualityPreset: 'light' }, notes: 'x' };
   validateContract(payload, contractSchemas.libraryPayloads.style_preset);
   assert.deepEqual(Object.keys(contractSchemas.libraryPayloads.style_preset.properties.params.properties).sort(), [...STYLE_PRESET_PARAM_FIELDS].sort());
 });
@@ -132,13 +162,14 @@ test('parity: the window writes a preset as this server does (client src/style-p
   assert.deepEqual([...client.STYLE_PRESET_PARAM_FIELDS].sort(), [...STYLE_PRESET_PARAM_FIELDS].sort());
   const presets = [
     { prompt: ' ink lineart, flat color, ', artists: [{ name: ' artist:alpha ', weight: 1, enabled: true }, { name: 'artist:beta', weight: 1.3, enabled: true }, { name: 'artist:gamma', weight: -1.5, enabled: true }, { name: 'artist:off', weight: 1, enabled: false }, { name: ' ', weight: 1, enabled: true }, { name: 'artist:third', weight: 0.1 + 0.2, enabled: true }],
+      modules: [{ id: 'rim', name: '轮廓光', enabled: true, prompt: '0.8::rim lighting::' }, { id: 'noDots', enabled: true, prompt: '-1::dithering::', negativePrompt: 'dithering, screentones' }, { id: 'lush', enabled: false, prompt: 'soft glow' }],
       negativePrompt: ' 3d, photo ,', textNegativePrompt: 'text, speech bubble', textStylePrompt: ' -1::text::, ', characterStylePrompt: 'flat color,thick outline', params: { model: 'nai-diffusion-5-full', steps: 28, cfgScale: 5, cfgRescale: 0, sampler: 'k_euler', noiseSchedule: 'karras', ucPreset: 0, qualityPreset: 'light' } },
     { prompt: 'watercolor' }, { prompt: '', artists: [{ name: 'artist:only', weight: 2, enabled: true }], textNegativePrompt: 'text' }, { prompt: ' , ', negativePrompt: '', params: { steps: 23 } },
   ];
   const call = { mode: 't2i', stylePresetId: 'p', positivePrompt: '1girl', seed: null, width: 832, height: 1216 };
-  for (const payload of presets) for (const allowText of [false, true]) {
-    const server = applyStylePreset({ ...call, allowText }, item(payload)), window = client.stylePresetApplication(payload, { allowText, withParams: true });
-    const label = `${JSON.stringify(payload).slice(0, 60)} allowText ${allowText}`;
+  for (const payload of presets) for (const allowText of [false, true]) for (const mods of [undefined, { rim: false, lush: true }, { noDots: false }]) {
+    const server = applyStylePreset({ ...call, allowText, ...(mods ? { mods } : {}) }, item(payload)), window = client.stylePresetApplication(payload, { allowText, mods, withParams: true });
+    const label = `${JSON.stringify(payload).slice(0, 60)} allowText ${allowText} mods ${JSON.stringify(mods)}`;
     assert.equal(window.stylePrompt, server.args.stylePrompt, label);
     assert.equal(window.negativePrompt ?? '', server.args.negativePrompt, label);
     assert.deepEqual(window.params, Object.fromEntries((server.applied.params ?? []).map(key => [key, server.args[key]])), label);
